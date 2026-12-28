@@ -13,7 +13,7 @@ use std::{
 
 fn usage() {
     println!(
-        "Agent Xuexitong {VERSION}  ·  Rust\n\n  axxt ui [--demo]            本机图形界面\n  axxt serve                  自托管 Web 和 HTTP MCP\n  axxt access-key             查看本机服务密钥，仅供本人使用\n  axxt login [--no-open]      扫码登录\n  axxt mcp [--read-only]      启动 stdio MCP\n  axxt schema                 导出工具定义\n  axxt stage FILE             暂存待交文件\n  axxt import-session FILE    核实并导入本人的兼容会话\n\n用 axxt <操作> --help 查看参数，--json 输出紧凑 JSON。"
+        "Agent Xuexitong {VERSION}  ·  用 Rust 重写学习通的开源第三方客户端\n\n  axxt ui [--demo]            本机图形界面\n  axxt serve                  自托管 Web 和 HTTP MCP\n  axxt access-key             查看本机服务密钥，仅供本人使用\n  axxt login [--no-open]      扫码登录\n  axxt mcp [--read-only]      启动 stdio MCP\n  axxt schema                 导出工具定义\n  axxt stage FILE             暂存待交文件\n  axxt import-session FILE    核实并导入本人的兼容会话\n\n用 axxt <操作> --help 查看参数，--json 输出紧凑 JSON。"
     );
     for t in tools() {
         println!("  {:<22} {}", t.name.replace('_', "-"), t.description);

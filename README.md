@@ -2,7 +2,9 @@
 
 # Agent Xuexitong · Agent 学习通
 
-**在你自己的 AI Agent 里使用学习通。** 用一句话整理课程、核对作业、收集资料。需要亲自操作时，打开桌面或手机界面，继续处理同一件事。
+**用 Rust 重写学习通，让你的 AI Agent 成为学习通的操作入口。**
+
+Agent Xuexitong 是开源第三方学习通客户端。你可以直接在常用的 Agent 里说出目标，也可以打开桌面或手机界面亲自处理。课程、作业、考试和消息共用一套 Rust 核心。
 
 Rust 共享核心 · MCP 优先 · CLI · macOS · Android · iOS · Docker
 

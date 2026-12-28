@@ -1,6 +1,6 @@
 [package]
 name = "axxt"
-description = "Agent Xuexitong CLI, MCP server and local web application"
+description = "用 Rust 重写学习通客户端，支持 MCP、CLI、桌面、移动端和自托管。"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
