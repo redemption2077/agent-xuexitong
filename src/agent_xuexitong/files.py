@@ -206,8 +206,8 @@ def materials(client, course: str, folder: str = "", search: str = ""):
     """列出指定目录的课程资料，folder 使用斜杠分隔的目录编号。搜索会下钻最多 30 个目录。"""
     c = client.course(course)
     queue = [(folder, material_rows(client, c, folder))]
-    hits = []
-    visited = set()
+    hits: list[dict] = []
+    visited: set[str] = set()
     while queue and len(visited) < 30 and len(hits) < 200:
         path, rows = queue.pop(0)
         visited.add(path.rsplit("/", 1)[-1])

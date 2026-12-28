@@ -78,7 +78,7 @@ def conversation(rows, chat_id):
 @contextmanager
 def im_page(client, visible=False):
     with window(client, visible=visible) as page:
-        urls = set()
+        urls: set[str] = set()
 
         def observe(req):
             if len(urls) < 200 and ENDPOINT.match(req.url):
@@ -120,7 +120,7 @@ def read_history(frame, urls, chat, count):
     )
     messages = {}
     skipped = 0
-    for record in raw:
+    for record in raw or []:
         try:
             r = decode(record)
         except (ValueError, TypeError, RecursionError):
@@ -156,7 +156,8 @@ def messages(
         data, skipped = read_history(frame, urls, chat, limit)
         if anchor:
             ix = next((i for i, x in enumerate(data) if x["id"] == anchor), None)
-            require(ix is not None, "NOT_FOUND", "本页未找到目标消息。")
+            if ix is None:
+                raise Problem("NOT_FOUND", "本页未找到目标消息。")
             data = data[max(0, ix - radius) : ix + radius + 1]
         if query:
             data = [

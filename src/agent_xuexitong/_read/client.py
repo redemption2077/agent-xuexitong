@@ -12,6 +12,8 @@ from datetime import date, datetime, timedelta, timezone
 from datetime import time as dtime
 from urllib.parse import unquote, urlsplit
 
+from ..network import Transport
+
 COURSES_CACHE_TTL = 300.0  # 课程列表缓存 5 分钟（同一对话内反复查课名免重复拉全页）
 HOMEWORK_CACHE_TTL = 120.0  # 单课作业列表缓存 2 分钟（截止看板会连查多课，重复调用免重拉）
 SCHEDULE_FULL_TTL = 600.0  # 全学期课表（逐周合并）缓存 10 分钟（一次要拉 ~20 周数据）
@@ -133,7 +135,7 @@ def parse_homework_detail(html: str) -> dict:
     解析不到的字段保持 None（不同题型页面结构有差异，尽力而为不报错）。
     """
     text = strip_tags(html)
-    out = {
+    out: dict[str, str | int | None] = {
         "title": None,
         "question_count": None,
         "full_score": None,
@@ -351,8 +353,8 @@ def parse_notice_attachments(raw) -> list[dict]:
         if not isinstance(item, dict):
             continue
         att_type = item.get("attachmentType")
-        web = item.get("att_web") if isinstance(item.get("att_web"), dict) else {}
-        cloud = item.get("att_clouddisk") if isinstance(item.get("att_clouddisk"), dict) else {}
+        web = item["att_web"] if isinstance(item.get("att_web"), dict) else {}
+        cloud = item["att_clouddisk"] if isinstance(item.get("att_clouddisk"), dict) else {}
         kind = str(web.get("examOrWork") or "").strip().lower()
         if not kind:
             if cloud:
@@ -542,7 +544,7 @@ def build_ics(lessons: list[dict], curriculum: dict, cal_name: str = "课表") -
         name = les.get("name") or les.get("displayCourseName") or "课程"
         where = les.get("location") or les.get("onlineLocation") or "待定"
         dow = int(les.get("dayOfWeek") or 1)
-        for w in expand_weeks(les.get("weeks")):
+        for w in expand_weeks(str(les.get("weeks") or "")):
             day = first_monday + timedelta(days=(w - 1) * 7 + dow - 1)
             uid = f"{les.get('lessonId') or 'l'}-{begin}-{w}@xuexitong-cli"
             lines += [
@@ -565,11 +567,13 @@ def build_ics(lessons: list[dict], curriculum: dict, cal_name: str = "课表") -
     return "\r\n".join(lines)
 
 
-class Reader:
+class Reader(Transport):
     """HTTP methods get and post are supplied by the authenticated client."""
 
-    def __init__(self):
-        self._base_html = None
+    who: dict[str, str]
+
+    def __init__(self, cookies=(), agent=None):
+        super().__init__(cookies, agent)
         self._courses_cache = None
         self._courses_cache_at = 0.0
         self._sched_full_cache = None
@@ -853,7 +857,7 @@ class Reader:
             )
             j = r.json()
             if j.get("status") not in (True, 1, "1", "true"):
-                raise RuntimeError("通知接口返回失败: " + str(j.get("msg") or j)[:120])
+                raise RuntimeError("通知接口返回失败: " + "返回格式不完整")
             data = j.get("notices") or {}
             page_items = data.get("list") or []
             matched.extend(it for it in page_items if match(it))
@@ -926,10 +930,10 @@ class Reader:
         )
         try:
             j = r.json()
-        except Exception as e:
-            raise RuntimeError(f"课堂活动接口返回非 JSON：{e}") from None
+        except ValueError:
+            raise RuntimeError("课堂活动接口未返回 JSON") from None
         if j.get("result") != 1:
-            raise RuntimeError("课堂活动接口返回失败: " + str(j.get("msg") or j)[:120])
+            raise RuntimeError("课堂活动接口返回失败: " + "返回格式不完整")
         return parse_activities(j)
 
     def fetch_pan_files(self, folder_id: str = "", max_pages: int = 10) -> dict:

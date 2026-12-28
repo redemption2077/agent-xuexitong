@@ -56,13 +56,15 @@ def identity(http):
         "ACCOUNT_UNVERIFIED",
         "未能从个人空间确认账号或机构，请重新登录。",
     )
+    if uid is None or fid is None:
+        raise Problem("ACCOUNT_UNVERIFIED", "平台没有返回账号标识。")
     soup = BeautifulSoup(page, "html.parser")
     name = soup.select_one('[aria-label^="账号："]')
     school = soup.select_one("#siteName")
     return {
         "uid": uid[1],
         "fid": fid[1],
-        "name": name.get("aria-label")[3:].strip() if name else "",
+        "name": str(name.get("aria-label") or "")[3:].strip() if name else "",
         "school": (school.get("title") or school.get_text(strip=True)) if school else "",
     }, page
 
@@ -115,7 +117,8 @@ def start_qr():
             if raw.startswith(b"\xff\xd8\xff")
             else None
         )
-        require(ext, "NO_QR", "二维码图像无效。")
+        if not ext:
+            raise Problem("NO_QR", "二维码图像无效。")
         clear_qr()
         path = home() / ("login-qr." + ext)
         save_private(path, raw)
@@ -159,7 +162,7 @@ def poll_qr():
         if result.get("status") not in (True, 1, "true", "1"):
             if str(result.get("type")) == "2":
                 clear_qr()
-                return {"status": "expired"}
+                raise Problem("EXPIRED", "二维码已失效，请重新登录。")
             put_json(home() / QR, {**state, "cookies": serialize(h.session)})
             return {"status": "confirm_on_phone" if str(result.get("type")) == "4" else "waiting"}
         # Never follow an arbitrary return URL. Only verify on the fixed HTTPS account page.
@@ -178,9 +181,32 @@ def session_state():
 
 
 def logout():
-    clear_qr()
+    """Remove only files owned by this app. Never erase user-selected documents."""
     from .journal import Journal
+    from .study import LIVE, launch_lock
 
-    Journal().wipe()
-    (home() / SESSION).unlink(missing_ok=True)
-    return {"local_session": "removed", "note": "仅清理本机登录和操作记录，保留用户文件。"}
+    with launch_lock():
+        root = home()
+        windows = root / "windows"
+        require(not windows.is_symlink(), "UNSAFE_DIR", "窗口目录不能为符号链接。")
+        jobs = [p for p in windows.glob("*.json") if re.fullmatch("[a-f0-9]{24}", p.stem)]
+        for file in jobs:
+            state = get_json(file) or {}
+            require(
+                not (state.get("status") in LIVE and time.time() - state.get("updated", 0) < 150),
+                "BUSY",
+                "请先停止活动窗口，再退出本机登录。",
+            )
+        Journal().wipe()
+        clear_qr()
+        (root / SESSION).unlink(missing_ok=True)
+        for file in jobs:
+            file.unlink(missing_ok=True)
+            file.with_suffix(".stop").unlink(missing_ok=True)
+        for path in root.glob("term-*.json"):
+            if re.fullmatch(r"term-[a-f0-9]{64}", path.stem):
+                path.unlink(missing_ok=True)
+    return {
+        "local_session": "removed",
+        "note": "本机登录、选课偏好和操作记录已清除。保留待交文件和下载内容。",
+    }

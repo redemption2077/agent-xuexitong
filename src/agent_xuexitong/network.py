@@ -183,7 +183,6 @@ class Transport:
                         data.extend(part)
                         require(len(data) <= limit, "TOO_LARGE", "平台响应过大，读取已停止。")
                     res._content = bytes(data)
-                    res._content_consumed = True
                     if not res.encoding or res.encoding.lower() == "iso-8859-1":
                         res.encoding = "utf-8"
                     if "image/" not in res.headers.get("Content-Type", ""):

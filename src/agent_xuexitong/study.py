@@ -175,7 +175,8 @@ def wait_frame(page, task):
         if value == task["job_id"]:
             require(target is None, "AMBIGUOUS", "页面中任务编号重复。")
             target = iframe
-    require(target is not None, "FRAME_MISSING", "未找到目标资源，请用官方页面完成。")
+    if target is None:
+        raise Problem("FRAME_MISSING", "未找到目标资源，请用官方页面完成。")
     target.scroll_into_view_if_needed()
     frame = target.content_frame()
     if frame and frame.url in ("", "about:blank"):

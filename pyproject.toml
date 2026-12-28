@@ -24,7 +24,7 @@ Issues = "https://github.com/redemption2077/agent-xuexitong/issues"
 
 [project.optional-dependencies]
 browser = ["playwright>=1.54,<2"]
-dev = ["pytest>=8,<10", "ruff>=0.12", "build>=1.2"]
+dev = ["pytest>=8,<10", "ruff>=0.12", "build>=1.2", "mypy>=1.16", "types-requests>=2.32"]
 
 [project.scripts]
 axxt = "agent_xuexitong.cli:main"
@@ -49,3 +49,7 @@ line-length = 103
 
 [tool.ruff.lint]
 select = ["E4","E7","E9","F","I","B","S102","S307","S506","S602","S605","S608","UP"]
+
+[tool.mypy]
+check_untyped_defs = true
+files = ["src/agent_xuexitong"]

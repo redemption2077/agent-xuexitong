@@ -31,7 +31,7 @@ def questions_of(activity, payload):
         "请使用官方课程页查看此活动。",
     )
     questions = []
-    for row in items:
+    for row in items or []:
         options = [
             {"value": str(opt.get("name", "")), "content": clean_html(opt.get("content"))}
             for opt in row.get("answer") or []

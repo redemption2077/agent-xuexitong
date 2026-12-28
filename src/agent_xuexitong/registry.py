@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import get_type_hints
+from typing import Any, get_type_hints
 
 import requests
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
@@ -34,7 +34,7 @@ def command(fn=None, *, access="read", online=True):
     def register(func):
         params = inspect.signature(func).parameters
         hints = get_type_hints(func)
-        fields = {
+        fields: dict[str, Any] = {
             k: (hints[k], ... if v.default is inspect.Parameter.empty else v.default)
             for k, v in params.items()
             if k != "client"
@@ -48,7 +48,7 @@ def command(fn=None, *, access="read", online=True):
         if name in commands or not func.__doc__:
             raise ValueError(name)
         commands[name] = Command(
-            name, func, model, inspect.getdoc(func), access, online, "client" in params
+            name, func, model, inspect.getdoc(func) or name, access, online, "client" in params
         )
         return func
 
@@ -110,6 +110,19 @@ def dispatch(name: str, data: dict, *, factory=None):
 
 
 def load_commands():
-    from . import actions, attendance, chapters, files, interaction, messages, reads, study, work  # noqa: F401
+    from importlib import import_module
 
+    for name in (
+        "reads",
+        "files",
+        "actions",
+        "work",
+        "chapters",
+        "attendance",
+        "study",
+        "messages",
+        "interaction",
+        "overview",
+    ):
+        import_module("." + name, __package__)
     return commands

@@ -167,6 +167,19 @@ def get_json(path):
 def filename(name: str) -> str:
     safe = re.sub(r'[/\\:*?"<>|\x00-\x1f\u202a-\u202e\u2066-\u2069]', "_", str(name)).strip(" .")
     require(safe and len(safe.encode()) <= 210, "BAD_NAME", "文件名为空或过长，请重命名。")
+    require(
+        safe.split(".")[0].upper()
+        not in {
+            "CON",
+            "AUX",
+            "NUL",
+            "PRN",
+            *(f"COM{i}" for i in range(1, 10)),
+            *(f"LPT{i}" for i in range(1, 10)),
+        },
+        "BAD_NAME",
+        "保留文件名，请重命名。",
+    )
     return safe
 
 

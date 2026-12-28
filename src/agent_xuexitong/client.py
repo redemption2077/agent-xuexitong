@@ -8,14 +8,13 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 from . import auth
 from ._read.client import Reader
 from .common import digits, fingerprint, require
-from .network import MOOC, Transport, safe_url
+from .network import MOOC, safe_url
 
 
-class Client(Reader, Transport):
+class Client(Reader):
     def __init__(self):
         state = auth.session_state()
-        Reader.__init__(self)
-        Transport.__init__(self, state["cookies"], state.get("agent"))
+        super().__init__(state["cookies"], state.get("agent"))
         self.generation = state["generation"]
         self.who = state["identity"]
         self.owner = fingerprint([self.who["uid"], self.who["fid"]])
@@ -28,13 +27,12 @@ class Client(Reader, Transport):
             "ACCOUNT_CHANGED",
             "请重新预览操作。",
         )
-        who, html = auth.identity(self)
+        who, _ = auth.identity(self)
         require(
             fingerprint([who["uid"], who["fid"]]) == self.owner,
             "ACCOUNT_CHANGED",
             "登录身份或学校发生变化。",
         )
-        self._base_html = html
         self.who = who
 
     def begin_write(self):

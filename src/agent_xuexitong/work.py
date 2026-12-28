@@ -45,7 +45,7 @@ def _page(client, c, item, *, writing=False, preview=False):
     raise Problem("REDIRECT", "作业跳转次数过多。")
 
 
-@command
+@command(access="preview")
 def assignment(client, course: str, work_id: str, open_form: bool = False):
     """查看作业要求、题号、选项和附件。open_form 为真会打开作答页，可能记录开始时间。"""
     c = client.course(course)
@@ -73,11 +73,15 @@ def deadlines(
     limit: Annotated[int, Field(ge=1, le=30)] = 10,
 ):
     """未交作业截止时间。跨课程分批查询，明确返回失败课程、未知时间和下一页。"""
-    all_courses = [client.course(course)] if course else client.fetch_courses()
-    rows = []
+    from .overview import scoped_courses
+
+    all_courses = [client.course(course)] if course else scoped_courses(client)
+    rows: list[dict] = []
     errors = []
     today = datetime.now(CN).date()
-    for c in all_courses[offset : offset + limit]:
+    for n, c in enumerate(all_courses[offset : offset + limit]):
+        if n:
+            time.sleep(0.45)
         try:
             items = client.work_items(c)
         except Problem as exc:
@@ -94,6 +98,8 @@ def deadlines(
             detail = {}
             try:
                 if item["work_id"] and len(rows) < 40:
+                    if rows:
+                        time.sleep(0.35)
                     detail = _page(client, c, item, preview=True)
                 else:
                     errors.append({"course": course_key(c), "reason": "DETAIL_LIMIT_OR_NO_ID"})
@@ -134,8 +140,8 @@ def grades(
 ):
     """读取已发布的作业分数。没有显示的分数保留为空，不作为零分。"""
     c = client.course(course)
-    items = [i for i in client.work_items(c) if i["status"] in forms.FINISHED]
-    results = []
+    items = [i for i in client.work_items(c) if i["status"] in {"已批阅", "已批改", "已完成"}]
+    results: list[dict] = []
     for item in items[offset : offset + limit]:
         if results:
             time.sleep(0.35)

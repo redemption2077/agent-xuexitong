@@ -128,6 +128,8 @@ def main():
             result = dispatch(name, kwargs)
     except Problem as exc:
         result = exc.result()
+    except OSError:
+        result = Problem("LOCAL_ERROR", "无法访问本机路径或启动应用。").result()
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     print(canonical(result) if compact else json.dumps(result, indent=2, ensure_ascii=False))

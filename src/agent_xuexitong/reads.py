@@ -78,7 +78,7 @@ def login_poll():
 
 @command(online=False, access="session")
 def logout():
-    """删除本机会话和操作记录，已下载文件保留。"""
+    """删除本机会话、选课偏好和操作记录，保留下载和待交文件。"""
     return auth.logout()
 
 

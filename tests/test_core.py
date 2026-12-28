@@ -166,3 +166,39 @@ def test_resume_approved_qr_without_polling_again(monkeypatch):
     monkeypatch.setattr(auth, "save_session", lambda h: {"uid": "1"})
     assert auth.poll_qr()["status"] == "verified"
     assert not (home() / auth.QR).exists()
+
+
+def test_logout_removes_only_app_data(tmp_path, student):
+    from agent_xuexitong import auth
+    from agent_xuexitong.common import put_json
+    from agent_xuexitong.files import stage
+    from agent_xuexitong.study import job_file, update
+
+    kept = tmp_path / "保留.txt"
+    kept.write_text("fixture")
+    inbox_item = stage(kept)
+    custom = home() / "term-mine.json"
+    put_json(custom, {"example": True})
+    put_json(home() / auth.SESSION, {})
+    put_json(home() / ("term-" + "a" * 64 + ".json"), ["2:3"])
+    key = "e" * 24
+    update(key, status="playing")
+    with pytest.raises(Problem):
+        auth.logout()
+    assert (home() / auth.SESSION).exists()
+    update(key, status="finished")
+    j = Journal()
+    j.prepare(student, "preview", "label", "test", {"s": "x"})
+    auth.logout()
+    assert not j.records(student.owner)
+    assert not (home() / auth.SESSION).exists() and not job_file(key).exists()
+    assert kept.exists() and Path(inbox_item["path"]).exists() and custom.exists()
+    assert not (home() / ("term-" + "a" * 64 + ".json")).exists()
+
+
+def test_no_disguised_preview(student):
+    from agent_xuexitong.actions import prepare
+
+    for bad in ["https://site.invalid/?token=example", "a\u202eb", "a\x00"]:
+        with pytest.raises(Problem, match="预览"):
+            prepare(student, "draft", "target", "safe", {}, {"answer": bad})

@@ -44,3 +44,5 @@ build/
 dist/
 .idea/
 .vscode/
+
+.dev/

@@ -29,6 +29,7 @@ class Journal:
             target TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, issued INTEGER NOT NULL,
             expires INTEGER NOT NULL, state TEXT NOT NULL, body TEXT, result TEXT)""")
             db.execute("CREATE INDEX IF NOT EXISTS lookup ON actions(owner, target, state)")
+            self.clean(db)
 
     @contextmanager
     def transaction(self):

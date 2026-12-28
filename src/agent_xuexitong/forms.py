@@ -78,6 +78,8 @@ class Form:
                 self.title,
                 self.item_id,
                 self.questions,
+                [r["ref"] for r in self.resources],
+                {k: v for k, v in self.fields.items() if re.fullmatch(r"answer(?:Editor)?[0-9]+", k)},
                 self.meta.get("deadline"),
                 self.fields.get("workAnswerId"),
                 self.fields.get("workRelationId"),
@@ -139,11 +141,11 @@ def parse_form(source, url, title, item_id, *, quiz=False, allow_write=False):
     form = Form(url, title, item_id, [], parse_homework_detail(source), quiz=quiz)
     holder = soup.select_one("form#form1, form[action*='addStudentWorkNewWeb']") or soup
     inputs = holder.select('input[type="hidden"]')
-    for tag in inputs:
-        key = tag.get("name") or tag.get("id") or ""
+    for hidden in inputs:
+        key = str(hidden.get("name") or hidden.get("id") or "")
         if not key or not re.fullmatch("[A-Za-z_][a-zA-Z0-9_]{0,60}", key):
             continue
-        val = tag.get("value", "")
+        val = str(hidden.get("value") or "")
         if (
             key in form.fields
             and val != form.fields[key]
@@ -158,7 +160,7 @@ def parse_form(source, url, title, item_id, *, quiz=False, allow_write=False):
     total = re.search(r"totalQuestionNum=([a-zA-Z0-9_-]+)", source)
     if total:
         form.fields.setdefault("totalQuestionNum", total[1])
-    action = holder.get("action", "") if holder.name == "form" else ""
+    action = str(holder.get("action") or "") if holder.name == "form" else ""
     if allow_write and action:
         target = safe_url(urljoin(url, action), hosts={"mooc1.chaoxing.com"})
         require(URL_RE.fullmatch(urlsplit(target).path), "BAD_FORM", "未知提交地址，已停止。")
@@ -172,9 +174,9 @@ def parse_form(source, url, title, item_id, *, quiz=False, allow_write=False):
     ids = set()
     for index, node in enumerate(nodes, 1):
         tag = node.select_one('input[id^="answertype"],input[name^="answertype"]')
-        qid = node.get("id", "").removeprefix("question") or node.get("data") or ""
+        qid = str(node.get("id") or "").removeprefix("question") or str(node.get("data") or "")
         if not qid.isdecimal() and tag:
-            qid = (tag.get("id") or tag.get("name", "")).removeprefix("answertype")
+            qid = str(tag.get("id") or tag.get("name") or "").removeprefix("answertype")
         qid = qid if re.fullmatch(r"[0-9]{1,24}", qid) else ""
         kind = str(tag.get("value", "")) if tag else form.fields.get("answertype" + qid, "")
         kind = int(kind) if kind.isdecimal() else -1
@@ -185,7 +187,7 @@ def parse_form(source, url, title, item_id, *, quiz=False, allow_write=False):
             form.issues.append(f"第 {index} 题的控件需在官方页面处理。")
         _assets(node, form.resources)
         stem = node.select_one(".mark_name,.Zy_TItle,.qtContent,.question-title,.stem,.questionStem")
-        if not stem and "mark_name" in node.get("class", []):
+        if not stem and "mark_name" in (node.get("class") or []):
             stem = node
         options = node.select(".qtDetail li, li[qid]") or node.select(
             ".option-content,.optionContent,.num_option"
@@ -447,7 +449,7 @@ def receipt(res):
     if res.status_code != 200:
         return "uncertain"
     raw = res.text.strip()
-    if raw == "success":
+    if raw in ("success", "提交成功", "保存成功", "暂存成功", "签到成功", "已签到"):
         return "accepted"
     try:
         data = res.json()

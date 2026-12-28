@@ -30,8 +30,10 @@ def parse_tree(html):
     ):
         value = params(tag.get("href", "")).get("chapterid", [""])[0]
         if not value:
-            m = re.search(r"""toOld\(\s*['"]\d+['"]\s*,\s*['"](\d+)['"]""", tag.get("onclick", ""))
-            value = m[1] if m else tag.get("id", "").removeprefix("cur")
+            m = re.search(
+                r"""toOld\(\s*['"]\d+['"]\s*,\s*['"](\d+)['"]""", str(tag.get("onclick") or "")
+            )
+            value = m[1] if m else str(tag.get("id") or "").removeprefix("cur")
         if not re.fullmatch(r"\d{1,24}", value):
             continue
         number = tag.select_one(".catalog_sbar,.chapterNumber")

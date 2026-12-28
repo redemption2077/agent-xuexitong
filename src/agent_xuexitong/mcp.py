@@ -24,12 +24,12 @@ def definitions():
         types.Tool(
             name="ax_" + spec.name,
             description=spec.description,
-            inputSchema=spec.model.model_json_schema(),
+            input_schema=spec.model.model_json_schema(),
             annotations=types.ToolAnnotations(
-                readOnlyHint=spec.access == "read",
-                destructiveHint=spec.access in {"commit", "session"},
-                idempotentHint=spec.access == "read",
-                openWorldHint=spec.online,
+                read_only_hint=spec.access == "read",
+                destructive_hint=spec.access in {"commit", "session"},
+                idempotent_hint=spec.access == "read",
+                open_world_hint=spec.online,
             ),
         )
         for spec in load_commands().values()
@@ -50,8 +50,8 @@ def create_server():
             result = await asyncio.to_thread(dispatch, name, params.arguments or {})
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=canonical(result))],
-            structuredContent=result,
-            isError=not result["ok"],
+            structured_content=result,
+            is_error=not result["ok"],
         )
 
     return Server(

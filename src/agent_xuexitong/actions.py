@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from .common import Problem, require, text
+from collections.abc import Callable
+
+from .common import Problem, public, require, text
 from .journal import Journal
 from .registry import command
 
-handlers = {}
+handlers: dict[str, Callable] = {}
 
 
 def executor(*kinds):
@@ -21,7 +23,14 @@ def executor(*kinds):
 
 
 def prepare(client, kind, target, label, body, preview, ttl=600):
-    label = text(label, 256)
+    require(
+        label == text(label, 512) and "\n" not in label,
+        "INVALID_TARGET",
+        "操作对象含有无法安全显示的字段。",
+    )
+    require(
+        public(preview) == preview, "INVALID_PREVIEW", "内容过长、含隐藏字符或敏感链接，无法原样预览。"
+    )
     require(kind in handlers and label, "NO_HANDLER", "没有对应的操作。")
     return {**Journal().prepare(client, kind, target, label, body, ttl=ttl), "preview": preview}
 

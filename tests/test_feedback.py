@@ -64,3 +64,55 @@ def test_course_dedup_keeps_same_name_different_classes():
     snippet = '<a href="/stucoursemiddle?courseid=123&clazzid={}&cpi=44"><span class="course-name" title="素描"></span></a>'
     rows = parse_courses(snippet.format(1) * 2 + snippet.format(2))
     assert len(rows) == 2 and rows[0]["name"] == rows[1]["name"] == "素描"
+
+
+def test_term_scope_cannot_switch_silently(student):
+    from agent_xuexitong.overview import scoped_courses, set_term
+
+    courses = [
+        {"name": "One", "courseid": "1", "clazzid": "2"},
+        {"name": "Two", "courseid": "3", "clazzid": "4"},
+    ]
+    student.fetch_courses = lambda: courses
+    assert len(scoped_courses(student)) == 2
+    set_term(student, ["3:4"])
+    assert [c["name"] for c in scoped_courses(student)] == ["Two"]
+    with pytest.raises(Problem):
+        set_term(student, ["X"])
+    courses.pop()
+    with pytest.raises(Problem):
+        scoped_courses(student)
+    assert set_term(student, [])["selection"] == "all"
+
+
+def test_brief_never_hides_failure(student, monkeypatch):
+    from agent_xuexitong import overview, work
+
+    def fail(*args, **kwargs):
+        raise Problem("NETWORK", "timeout")
+
+    monkeypatch.setattr(overview, "notices", fail)
+    monkeypatch.setattr(overview, "schedule", lambda *a, **k: [])
+    monkeypatch.setattr(work, "deadlines", lambda *a, **k: {"complete": True})
+    r = overview.brief(student)
+    assert not r["complete"] and r["errors"] == {"notices": "NETWORK"}
+    assert r["homework"]["complete"]
+
+
+def test_commands_loaded():
+    from agent_xuexitong.registry import load_commands
+
+    names = load_commands().keys()
+    assert {
+        "brief",
+        "courses",
+        "poll",
+        "prepare_checkin",
+        "prepare_message",
+        "confirm",
+        "tasks",
+        "login_qr",
+        "drive",
+        "assignment",
+        "prepare_study",
+    } <= names

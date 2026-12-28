@@ -1,0 +1,57 @@
+# 命令参考
+
+CLI 与 MCP 共用 47 个操作。带星号的参数必填，具体类型和默认值可以通过 `axxt schema` 查看。
+
+CLI 另有 login、mcp、schema、stage、reviewed 和 --version。文件选择和待核实记录的人工解锁仅在终端提供。
+
+| CLI | MCP | 范围 | 参数 | 用途 |
+| --- | --- | --- | --- | --- |
+| `axxt actions` | `ax_actions` | 查询 | `--ticket` | 本机近 30 条操作记录。只读，不会重新发起操作。 |
+| `axxt activities` | `ax_activities` | 查询 | `--course`∗ `--ongoing` | 查看课堂签到、随堂练习、讨论、投票等活动的编号、参与状态和时间。 |
+| `axxt announcements` | `ax_announcements` | 查询 | `--course`∗ | 查询指定课程的公告。 |
+| `axxt assignment` | `ax_assignment` | 预览或打开页面 | `--course`∗ `--work-id`∗ `--open-form` | 查看作业要求、题号、选项和附件。open_form 为真会打开作答页，可能记录开始时间。 |
+| `axxt assignment-file` | `ax_assignment_file` | 本机文件 | `--course`∗ `--work-id`∗ `--ref`∗ `--open-form` | 按 assignment 返回的 ref 下载一份教师附件或题图。仅支持页面公开给本人的直链。 |
+| `axxt brief` | `ax_brief` | 查询 | `--offset` `--limit` | 今日课程、近期未读通知和分批未交作业。部分来源失败时保留其他数据并返回原因。 |
+| `axxt cancel` | `ax_cancel` | 本机状态 | `--ticket`∗ | 取消未执行的预览，不能撤回已发出的请求。 |
+| `axxt chapters` | `ax_chapters` | 查询 | `--course`∗ | 列出课程章节、章节编号和平台报告的完成进度。 |
+| `axxt chats` | `ax_chats` | 查询 | `--query` `--unread` | 列出本人课程群与会话编号。读取会话列表，不逐个点击。 |
+| `axxt checkin-info` | `ax_checkin_info` | 查询 | `--course`∗ `--activity-id`∗ | 查看指定签到的当前类型和现场要求，不发出签到请求。 |
+| `axxt confirm` | `ax_confirm` | 远端写入 | `--ticket`∗ `--target`∗ | 实际执行一次。必须先展示预览并经本人同意，原样提供 ticket 和 target。未核实时不得重发。 |
+| `axxt courses` | `ax_courses` | 查询 | `--query` | 课程列表，key 为课程编号和班号。后续命令优先使用 key，重名会停止。 |
+| `axxt deadlines` | `ax_deadlines` | 查询 | `--course` `--offset` `--limit` | 未交作业截止时间。跨课程分批查询，明确返回失败课程、未知时间和下一页。 |
+| `axxt doctor` | `ax_doctor` | 查询 | — | 检查依赖、私有目录和可选浏览器，绝不显示会话内容。 |
+| `axxt download` | `ax_download` | 本机文件 | `--course`∗ `--file-id`∗ `--folder` | 从指定课程和目录下载一个已列出的资料，返回本地路径、大小、SHA-256。 |
+| `axxt drive` | `ax_drive` | 查询 | `--folder` | 列出个人云盘文件和子文件夹，使用返回的文件夹编号继续浏览。 |
+| `axxt drive-download` | `ax_drive_download` | 本机文件 | `--file-id`∗ `--folder` | 下载本人云盘中小于 500 MiB 的单个文件，保存前检查长度。 |
+| `axxt exams` | `ax_exams` | 查询 | `--query` | 查询考试安排、状态和已公布的成绩。不会进入考试。 |
+| `axxt export-calendar` | `ax_export_calendar` | 本机文件 | — | 全学期课表保存为 iCalendar 文件，写入专用下载目录，不覆盖同名文件。 |
+| `axxt grades` | `ax_grades` | 查询 | `--course`∗ `--offset` `--limit` | 读取已发布的作业分数。没有显示的分数保留为空，不作为零分。 |
+| `axxt homework` | `ax_homework` | 查询 | `--course`∗ `--pending` | 查询指定班级作业，返回稳定 work_id。查看详情或作答请使用 work_id。 |
+| `axxt inbox` | `ax_inbox` | 查询 | — | 列出用户用 axxt stage 选定的待交文件。不会读取个人目录或自动上传。 |
+| `axxt login-poll` | `ax_login_poll` | 登录会话 | — | 检查一次用户扫码与手机确认状态。成功后验证并保存本机会话。 |
+| `axxt login-qr` | `ax_login_qr` | 登录会话 | — | 在本人设备上申请临时登录二维码。向用户展示本地路径，绝不转发二维码。 |
+| `axxt logout` | `ax_logout` | 登录会话 | — | 删除本机会话、选课偏好和操作记录，保留下载和待交文件。 |
+| `axxt materials` | `ax_materials` | 查询 | `--course`∗ `--folder` `--search` | 列出指定目录的课程资料，folder 使用斜杠分隔的目录编号。搜索会下钻最多 30 个目录。 |
+| `axxt messages` | `ax_messages` | 查询 | `--chat-id`∗ `--query` `--limit` `--anchor` `--radius` | 单个会话的最近消息，支持正文、发送人编号或卡片关键词检索，anchor 指定消息编号查看上下文。 |
+| `axxt mistakes` | `ax_mistakes` | 查询 | `--course`∗ `--query` `--question-type` | 课程错题集，可按词与题型过滤。 |
+| `axxt notices` | `ax_notices` | 查询 | `--keyword` `--unread` `--limit` | 最近的个人通知，支持未读及关键词过滤，最多检索近 100 条。 |
+| `axxt poll` | `ax_poll` | 查询 | `--course`∗ `--activity-id`∗ | 读取本人课程中投票或问卷的题干、选项和参与状态。 |
+| `axxt prepare-checkin` | `ax_prepare_checkin` | 预览或打开页面 | `--course`∗ `--activity-id`∗ `--code` `--qr-link` `--photo-id` `--folder` | 预览本人的单次现场签到。仅用老师给出的码、手势、当前二维码或本人现场照片。设备核验交官方端。 |
+| `axxt prepare-homework` | `ax_prepare_homework` | 预览或打开页面 | `--course`∗ `--work-id`∗ `--answers`∗ `--mode` `--files` | 预览草稿或正式交卷，不上传。answers 为题号到答案的映射，填空用数组，files 为题号到待交文件名。 |
+| `axxt prepare-message` | `ax_prepare_message` | 预览或打开页面 | `--chat-id`∗ `--message`∗ | 预览发送一条指定会话的单行纯文本。实验功能，确认时会打开该会话，可能标记已读。 |
+| `axxt prepare-poll` | `ax_prepare_poll` | 预览或打开页面 | `--course`∗ `--activity-id`∗ `--answers`∗ | 预览自己在进行中的投票或问卷中的选择。以题号为键，多选用选项 value 数组。 |
+| `axxt prepare-quiz` | `ax_prepare_quiz` | 预览或打开页面 | `--course`∗ `--chapter-id`∗ `--job-id`∗ `--answers`∗ | 预览本人的章节测验答案，尚未提交。仅限指定章节的常规测验。 |
+| `axxt prepare-study` | `ax_prepare_study` | 预览或打开页面 | `--course`∗ `--chapter-id`∗ `--job-id` | 在独立可见窗口学习。可选单个任务，否则按顺序播放至下一测验。保持原速，遇弹题请本人在窗口处理。 |
+| `axxt prepare-window` | `ax_prepare_window` | 预览或打开页面 | `--course`∗ `--activity-id` | 预览打开独立官方课程窗口，便于本人处理主题讨论、现场核验、问卷或其他复杂互动。不会自动提交。 |
+| `axxt profile` | `ax_profile` | 查询 | — | 在线核对当前登录人和学校。 |
+| `axxt progress` | `ax_progress` | 查询 | `--offset` `--limit` | 跨课任务点完成情况。未返回总数或失败的条目独立标出，不计为完成。 |
+| `axxt quiz` | `ax_quiz` | 预览或打开页面 | `--course`∗ `--chapter-id`∗ `--job-id`∗ | 打开指定章节测验并读取可见题目。平台可能记录打开时间。 |
+| `axxt schedule` | `ax_schedule` | 查询 | `--week` `--view` | 周课表，week 为 0 表示本周。today 和 next 按北京时间读取当天和下一节课。 |
+| `axxt set-term` | `ax_set_term` | 本机状态 | `--keys`∗ | 按 courses 中精确的 key 设置本人本学期跨课查询范围。空数组恢复全部课程，仅修改本机。 |
+| `axxt status` | `ax_status` | 查询 | — | 本机状态。未访问学习通，不代表会话仍有效。 |
+| `axxt stop-window` | `ax_stop_window` | 本机状态 | `--window-id`∗ | 向本人指定窗口发送关闭请求。不会将未完成任务标成已完成。 |
+| `axxt tasks` | `ax_tasks` | 查询 | `--course`∗ `--chapter-id`∗ `--pending` | 列出指定章节的视频、文档、图书和测验。unknown 也保留在待核实列表中。 |
+| `axxt term` | `ax_term` | 查询 | — | 当前跨课查询范围。本机没有选课记录时使用全部课程。 |
+| `axxt window-status` | `ax_window_status` | 查询 | `--window-id`∗ | 查询独立窗口状态及每项平台确认结果。只有 verified 列表表示已完成。 |
+
+由 tools/reference.py 生成。请修改工具说明后重新生成。
