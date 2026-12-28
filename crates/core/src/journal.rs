@@ -1,0 +1,275 @@
+//! SQLite gives every process the same single-use action state. Only a claim reads the body.
+use crate::{Core, auth::Client, common::*, net::Response, storage};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde_json::{Value, json};
+
+const DB: &str = "rust-actions.sqlite3";
+
+pub(crate) struct Preview<'a> {
+    pub kind: &'static str,
+    pub target: Value,
+    pub label: String,
+    pub payload: Value,
+    pub display: Value,
+    pub ttl: i64,
+    pub client: &'a Client<'a>,
+}
+
+impl Core {
+    fn transact<T>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let file = self.paths.root.join(DB);
+        let _file = storage::private_rw(&file)?;
+        let mut db = Connection::open(file)?;
+        db.busy_timeout(std::time::Duration::from_secs(4))?;
+        db.execute_batch("PRAGMA secure_delete=ON; PRAGMA trusted_schema=OFF;")?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS actions(
+            ticket TEXT PRIMARY KEY,owner TEXT NOT NULL,scope TEXT NOT NULL,
+            target TEXT NOT NULL,kind TEXT NOT NULL,label TEXT NOT NULL,
+            issued INTEGER NOT NULL,expires INTEGER NOT NULL,state TEXT NOT NULL,
+            body TEXT,result TEXT);
+            CREATE INDEX IF NOT EXISTS by_target ON actions(owner,target,state);",
+        )?;
+        let t = now();
+        tx.execute(
+            "UPDATE actions SET state='expired',body=NULL WHERE state='pending' AND expires<=?1",
+            [t],
+        )?;
+        tx.execute(
+            "UPDATE actions SET state='uncertain',body=NULL WHERE state='running' AND issued<?1",
+            [t - 1800],
+        )?;
+        tx.execute(
+            "DELETE FROM actions WHERE issued<?1 AND state NOT IN('running','uncertain')",
+            [t - 604800],
+        )?;
+        let result = f(&tx)?;
+        tx.commit()?;
+        Ok(result)
+    }
+    pub(crate) fn clear_history(&self) -> Result<()> {
+        if !self.paths.root.join(DB).try_exists()? {
+            return Ok(());
+        }
+        self.transact(|tx| {
+            let active = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM actions WHERE state='running')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )?;
+            require(!active, "BUSY", "请等待正在执行的操作结束。")?;
+            tx.execute("DELETE FROM actions", [])?;
+            Ok(())
+        })
+    }
+    /// Local CLI only, after the user has checked the platform record. Never replay.
+    pub fn reviewed(&self, ticket: &str, target: &str) -> Result {
+        let _guard = self.paths.lock("account.lock")?;
+        let owner = self.session()?.identity.owner()?;
+        self.transact(|tx|{
+            let count=tx.execute("UPDATE actions SET state='reviewed' WHERE ticket=?1 AND owner=?2 AND label=?3 AND state='uncertain'",params![ticket,owner,target])?;
+            require(count==1,"NOT_UNCERTAIN","未找到对应的待核实记录。")?;
+            Ok(json!({"state":"reviewed","replayed":false}))
+        })
+    }
+}
+impl Preview<'_> {
+    pub fn save(self) -> Result {
+        let Self {
+            kind,
+            target,
+            label,
+            payload,
+            display,
+            ttl,
+            client: c,
+        } = self;
+        require(
+            !label.is_empty()
+                && !label.contains(['\n', '\r'])
+                && label == clean(&label, 512)
+                && public(display.clone()) == display,
+            "INVALID_PREVIEW",
+            "对象或预览含有无法完整显示的字段。",
+        )?;
+        let body = payload.to_string();
+        require(body.len() <= 1024 * 1024, "TOO_LARGE", "预览过大。")?;
+        c.verify_generation()?;
+        let target = fingerprint(&target)?;
+        let now = now();
+        let ticket = random_id()?;
+        c.app.transact(|tx|{
+            let blocked=tx.query_row("SELECT ticket FROM actions WHERE owner=?1 AND target=?2 AND state IN ('running','uncertain') LIMIT 1",params![c.owner,target],|r|r.get::<_,String>(0)).optional()?;
+            if let Some(old)=blocked {return Err(err("CHECK_PREVIOUS","请先核实同一目标的历史记录。").with(json!({"ticket":old})));}
+            tx.execute("UPDATE actions SET state='replaced',body=NULL WHERE owner=?1 AND target=?2 AND state='pending'",params![c.owner,target])?;
+            tx.execute("INSERT INTO actions VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'pending',?9,NULL)",
+                params![ticket,c.owner,c.scope,target,kind,label,now,now+ttl,body])?;
+            Ok(())
+        })?;
+        Ok(
+            json!({"state":"preview","ticket":ticket,"action":kind,"target":label,"account":c.who.name,
+            "valid_seconds":ttl,"preview":display,"instruction":"请核对账号、对象与内容，确认本人授权后执行一次。"}),
+        )
+    }
+}
+impl Client<'_> {
+    pub fn actions(&self, ticket: &str) -> Result {
+        self.app.transact(|tx|{
+            let mut q=tx.prepare("SELECT ticket,kind,label,issued,expires,state,result FROM actions
+                WHERE owner=?1 AND (?2='' OR ticket=?2) ORDER BY issued DESC,rowid DESC LIMIT 30")?;
+            let rows=q.query_map(params![self.owner,ticket],|r|{
+                let result=r.get::<_,Option<String>>(6)?.and_then(|s|serde_json::from_str::<Value>(&s).ok());
+                Ok(json!({"ticket":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"label":r.get::<_,String>(2)?,
+                    "issued":r.get::<_,i64>(3)?,"expires":r.get::<_,i64>(4)?,"state":r.get::<_,String>(5)?,"result":result}))
+            })?.collect::<std::result::Result<Vec<_>,_>>()?;
+            Ok(json!(rows))
+        })
+    }
+    pub fn cancel(&self, ticket: &str) -> Result {
+        self.app.transact(|tx|{
+            let n=tx.execute("UPDATE actions SET state='cancelled',body=NULL WHERE ticket=?1 AND owner=?2 AND state='pending'",params![ticket,self.owner])?;
+            require(n==1,"NOT_PENDING","只能取消尚未执行的预览。")?;
+            Ok(json!({"state":"cancelled"}))
+        })
+    }
+    fn claim(&self, ticket: &str, label: &str) -> Result<(String, Value)> {
+        self.app.transact(|tx|{
+            let row=tx.query_row("SELECT label,kind,body,state,issued,expires FROM actions WHERE ticket=?1 AND owner=?2 AND scope=?3",
+                params![ticket,self.owner,self.scope],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?))).optional()?;
+            let (expected,kind,body,state,issued,expires)=row.ok_or_else(||err("UNKNOWN_TICKET","当前账号和登录会话下找不到该预览。"))?;
+            require(expected==label,"TARGET_CHANGED","对象必须和预览完全一致。")?;
+            require(state=="pending"&&(issued..expires).contains(&now()),"NOT_PENDING","预览已失效或已使用。")?;
+            let payload=serde_json::from_str(&body.ok_or_else(bad)?).map_err(|_|bad())?;
+            tx.execute("UPDATE actions SET state='running',body=NULL WHERE ticket=?1",[ticket])?;
+            Ok((kind,payload))
+        })
+    }
+    pub fn confirm(&self, ticket: &str, label: &str) -> Result {
+        let (kind, body) = self.claim(ticket, label)?;
+        let result = match kind.as_str() {
+            "draft" | "submit" | "quiz" => self.commit_work(&kind, &body),
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            "message" => self.commit_message(&body),
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            "window" | "study" => self.open_window(&kind, &body),
+            "poll" => self.commit_poll(&body),
+            "checkin" => self.commit_checkin(&body),
+            _ => Err(err("UNKNOWN", "未知操作类型。")),
+        };
+        let mut result = match result {
+            Ok(r)
+                if matches!(
+                    r["state"].as_str(),
+                    Some("verified" | "uncertain" | "accepted" | "rejected" | "opened")
+                ) =>
+            {
+                r
+            }
+            Err(e) if !self.started.get() => {
+                json!({"state":"stale","message":e.message,"code":e.code})
+            }
+            _ => {
+                json!({"state":"uncertain","message":"操作可能已经生效。请核对平台记录，不要重复操作。","verified":false})
+            }
+        };
+        let mut summary = json!({});
+        for k in ["state", "message", "code", "verified"] {
+            if !result[k].is_null() {
+                summary[k] = result[k].clone();
+            }
+        }
+        self.app
+            .transact(|tx| {
+                let n = tx.execute(
+                    "UPDATE actions SET state=?1,result=?2 WHERE ticket=?3 AND state='running'",
+                    params![string(&result["state"]), summary.to_string(), ticket],
+                )?;
+                require(n == 1, "UNCERTAIN", "操作记录写入异常，请核实结果。")
+            })
+            .map_err(|_| {
+                err(
+                    "UNCERTAIN",
+                    "结果未能写入本机记录。请核实平台状态，勿重复执行。",
+                )
+            })?;
+        result["ticket"] = json!(ticket);
+        result["action"] = json!(kind);
+        result["target"] = json!(label);
+        Ok(result)
+    }
+}
+pub(crate) fn receipt(response: Result<Response>) -> Result<&'static str> {
+    match response {
+        Ok(r) if r.status == 200 => Ok(parse_receipt(r.text().unwrap_or_default())),
+        Err(e) if e.fatal() => Err(e),
+        _ => Ok("uncertain"),
+    }
+}
+fn parse_receipt(s: &str) -> &'static str {
+    let success = |s: &str| {
+        matches!(
+            s,
+            "success" | "操作成功" | "提交成功" | "保存成功" | "暂存成功" | "签到成功" | "已签到"
+        )
+    };
+    if success(s.trim()) {
+        return "accepted";
+    }
+    let Ok(v) = serde_json::from_str::<Value>(s) else {
+        return "uncertain";
+    };
+    let flags = [&v["success"], &v["result"], &v["status"]];
+    let message = first(&v, &["msg", "message"]).trim().to_lowercase();
+    if flags
+        .iter()
+        .any(|v| matches!(string(v).as_str(), "0" | "false"))
+        || [
+            "unsuccess",
+            "fail",
+            "error",
+            "失败",
+            "未成功",
+            "不成功",
+            "无此",
+            "拒绝",
+            "超时",
+            "截止",
+            "错误",
+        ]
+        .iter()
+        .any(|s| message.contains(s))
+    {
+        "rejected"
+    } else if flags.iter().any(|v| truth(v)) || success(&message) {
+        "accepted"
+    } else {
+        "uncertain"
+    }
+}
+pub(crate) fn readback(reply: &str, verified: bool) -> Value {
+    let state = if verified {
+        "verified"
+    } else if reply == "rejected" {
+        "rejected"
+    } else {
+        "uncertain"
+    };
+    json!({"state":state,"verified":verified,"response":reply,"message":match state{
+        "verified"=>"平台已记录本人操作。","rejected"=>"平台拒绝了操作。",_=>"未能核实平台记录，请勿重复操作。"
+    }})
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn acknowledgements_are_not_verification() {
+        assert_eq!(
+            parse_receipt(r#"{"success":true,"msg":"操作失败"}"#),
+            "rejected"
+        );
+        assert_eq!(parse_receipt("<html>提交成功</html>"), "uncertain");
+        assert_eq!(readback("accepted", false)["state"], "uncertain");
+        assert_eq!(readback("uncertain", true)["state"], "verified");
+    }
+}

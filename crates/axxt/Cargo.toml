@@ -1,0 +1,23 @@
+[package]
+name = "axxt"
+description = "Agent Xuexitong CLI, MCP server and local web application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+axxt-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+base64.workspace = true
+sha2.workspace = true
+getrandom.workspace = true
+tokio.workspace = true
+axum.workspace = true
+rmcp = { version = "3.17", default-features = false, features = ["server","transport-io","transport-streamable-http-server"] }
+
+[dev-dependencies]
+tempfile.workspace = true

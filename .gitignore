@@ -46,3 +46,25 @@ dist/
 .vscode/
 
 .dev/
+
+# Rust and native clients
+/target/
+**/target/
+**/.gradle/
+**/.swiftpm/
+**/.build/
+*.xcuserstate
+xcuserdata/
+local.properties
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.ipa
+*.apk
+*.aab
+*.dmg
+*.app/
+.axxt/
+pair-*.png
+*.axpair
