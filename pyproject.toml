@@ -41,6 +41,7 @@ agent_xuexitong = ["licenses/*.txt", "assets/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["browser: isolated offline Chromium integration tests (requires a local browser)"]
 pythonpath = ["src"]
 
 [tool.ruff]
