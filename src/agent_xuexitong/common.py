@@ -70,6 +70,7 @@ def public(value):
             "cpi",
             "stuenc",
             "encrypted_id",
+            "object_id",
             "token",
             "puid",
             "standardenc",

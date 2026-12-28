@@ -27,6 +27,11 @@ def parser():
     app = argparse.ArgumentParser(prog="axxt", description="Agent Xuexitong · 本地 CLI 与 MCP")
     app.add_argument("--version", action="version", version=__version__)
     sub = app.add_subparsers(dest="action", required=True)
+    stage = sub.add_parser("stage", help="将本人指定的文件复制到私有待交目录，不上传")
+    stage.add_argument("path")
+    review = sub.add_parser("reviewed", help="本人已在平台核实一笔待定记录，仅解锁本地预览，绝不重发")
+    review.add_argument("--ticket", required=True)
+    review.add_argument("--target", required=True)
     sub.add_parser("mcp", help="启动 stdio MCP 服务")
     sub.add_parser("schema", help="导出所有工具的 JSON Schema")
     login = sub.add_parser("login", help="本人在本机扫码或使用独立浏览器登录")
@@ -98,7 +103,23 @@ def main():
             from .mcp import main as start
 
             return start()
-        if name == "schema":
+        if name == "reviewed":
+            from .client import Client
+            from .journal import Journal
+
+            client = Client()
+            try:
+                result = {
+                    "ok": True,
+                    "data": Journal().acknowledge(client.owner, kwargs["ticket"], kwargs["target"]),
+                }
+            finally:
+                client.close()
+        elif name == "stage":
+            from .files import stage
+
+            result = {"ok": True, "data": stage(kwargs["path"])}
+        elif name == "schema":
             result = {name: s.model.model_json_schema() for name, s in load_commands().items()}
         elif name == "login":
             result = login(**kwargs)

@@ -110,6 +110,6 @@ def dispatch(name: str, data: dict, *, factory=None):
 
 
 def load_commands():
-    from . import reads  # noqa: F401
+    from . import actions, attendance, chapters, files, reads, work  # noqa: F401
 
     return commands

@@ -119,7 +119,7 @@ def parse_cd_filename(content_disposition: str) -> str:
         return ""
     raw = m.group(1).strip()
     try:
-        return raw.encode("latin-1").decode("utf-8")
+        return unquote(raw.encode("latin-1").decode("utf-8"))
     except (UnicodeEncodeError, UnicodeDecodeError):
         return unquote(raw)
 
@@ -180,8 +180,9 @@ def expand_weeks(weeks_str: str) -> list[int]:
         if "-" in part:
             a, _, b = part.partition("-")
             if a.strip().isdigit() and b.strip().isdigit():
-                weeks.extend(range(int(a), int(b) + 1))
-        elif part.isdigit():
+                if 1 <= int(a) <= int(b) <= 60:
+                    weeks.extend(range(int(a), int(b) + 1))
+        elif part.isdigit() and 1 <= int(part) <= 60:
             weeks.append(int(part))
     return sorted(set(weeks))
 
@@ -984,6 +985,7 @@ class Reader:
                             "id": str(it.get("id") or ""),
                             "puid": str(it.get("puid") or puid.group(1)),
                             "encrypted_id": str(it.get("encryptedId") or ""),
+                            "object_id": str(it.get("objectId") or it.get("objectid") or ""),
                         }
                     )
                 else:
