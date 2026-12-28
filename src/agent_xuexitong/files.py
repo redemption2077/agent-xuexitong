@@ -148,10 +148,18 @@ def download_stream(client, url, *, params=None, referer=None, suggested="", exp
                     continue
                 if res.status_code in (202, 403, 429):
                     blocked()
-                media = res.headers.get("Content-Type", "")
+                media = res.headers.get("Content-Type", "").partition(";")[0].strip().casefold()
+                subtype = media.partition("/")[2].split("+")
                 require(
                     res.status_code == 200
-                    and not re.search("html|xml|json|javascript", media, re.I)
+                    and not {
+                        "html",
+                        "xml",
+                        "xhtml",
+                        "json",
+                        "javascript",
+                        "x-javascript",
+                    }.intersection(subtype)
                     and res.headers.get("Content-Encoding", "identity").lower() == "identity",
                     "NOT_FILE",
                     "平台未返回可保存的文件。",
@@ -161,8 +169,15 @@ def download_stream(client, url, *, params=None, referer=None, suggested="", exp
                     or parse_cd_filename(res.headers.get("Content-Disposition", ""))
                     or "download.bin"
                 )
+                extension = {
+                    "image/png": ".png",
+                    "image/jpeg": ".jpg",
+                    "image/gif": ".gif",
+                    "application/pdf": ".pdf",
+                    "image/webp": ".webp",
+                }.get(media, ".bin")
                 if Path(name).suffix.lower() not in ALLOWED:
-                    name = filename(name) + ".bin"
+                    name = filename(name) + extension
                 n = res.headers.get("Content-Length")
                 if n:
                     require(
