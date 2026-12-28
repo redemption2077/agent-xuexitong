@@ -1,25 +1,33 @@
-# 开发与验证
+# 参与开发
 
-使用 Python 3.11 或更新版本。请在独立虚拟环境中工作，默认测试不需要学习通账号。
+Rust 工作区由 `crates/core`、`crates/axxt` 和 `crates/mobile` 组成。优先从[架构说明](docs/ARCHITECTURE.md)和[验证范围](docs/REVIEW.md)了解实现。请使用人工构造的数据，禁止提交账号、二维码、签名地址、真实页面或私聊。
 
-```bash
-python3 -m venv .dev
-source .dev/bin/activate
-python -m pip install -e ".[dev,browser]"
-python -m pytest -q -m "not browser"
-python -m ruff check src tests tools
-python -m ruff format --check src tests tools
-python -m mypy
-python tools/reference.py --check
-python -m build
+## 本机检查
+
+需要稳定版 Rust、Rustfmt、Clippy 和 C 工具链。Node 仅用于可选的界面脚本检查。使用锁文件构建。
+
+```sh
+cargo build --locked --workspace
+scripts/check.sh
+AXXT_TEST_CHROME=1 scripts/check.sh
+cargo run --locked -p axxt -- ui --demo
 ```
 
-有 Chrome 或 Edge 时可以运行 `python -m pytest -q`，也可先安装 `python -m playwright install chromium`。浏览器用例只使用临时上下文和本地虚构网页，请求由测试代码拦截。测试禁止 Python 客户端进行真实网络连接。
+带 `AXXT_TEST_CHROME` 的测试仅在 macOS 和 Linux 上使用本机 Chromium，针对内存内的虚构页面，禁用站点 DNS。模拟平台拦截整个 HTTP 发送层，不会回落到学习通。测试创建独立私有目录，不需要个人登录。可另用 `cargo audit` 审查依赖。
 
-## 扩展接口
+修改工具参数或说明后重新生成参考文档。
 
-- 在对应业务模块中用 `@command` 声明操作，参数写明类型和默认值。需要有效登录时第一个参数为 `client`。新增模块还需加入 `registry.load_commands`。
-- 新的远端写入必须明确标记为预览或确认。预览绑定稳定编号，复核页面和文件后只能执行一次。网络异常时保留不确定状态，不能根据 HTTP 成功或本地任务结束就宣布完成。
-- 请为缺失字段、重名、状态变化、过期、部分失败、网络中断和重复请求添加测试。测试材料必须使用虚构值。禁止提交账号配置、二维码或来自真实课程的 HTML。
-- 修改参数后运行 `python tools/reference.py` 更新命令表。引入上游代码前先检查许可和来源，将版本、改动与许可文本记录在 THIRD_PARTY.md。
-- 仓库以 MIT 发布原创代码，请只贡献有权提交的内容。
+```sh
+cargo run --locked --quiet -p axxt --example reference > docs/COMMANDS.md
+```
+
+## 增加功能
+
+1. 在工具目录声明类型、参数、读写范围和是否联网。优先使用稳定的课程、班级和任务编号，不接受 Agent 提供任意平台接口或任意本机路径。
+2. 在核心增加解析和处理逻辑。各端通过同一条路径调用。不要在界面内维护另一套学习通业务逻辑。
+3. 新写操作需覆盖预览、同一身份和对象复核、并发领取、超时及平台状态不明确的情况。把正常页面、结构变动、提示词注入和截断响应放入测试。
+4. 更新工具文档、支持范围与上游版本。只使用可以再分发的代码，保留原始授权。更新依赖时同步更新打包用许可声明。
+
+## 构建客户端
+
+参见[桌面与手机](docs/DEVICES.md)和[自托管](docs/HOSTING.md)。Linux 静态版可用 `cargo zigbuild --release --locked -p axxt --target aarch64-unknown-linux-musl` 后运行 `scripts/bundle-linux.sh aarch64`。x86_64 使用相应的 Rust 目标和参数。

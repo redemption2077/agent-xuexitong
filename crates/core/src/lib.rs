@@ -15,9 +15,11 @@ mod feeds;
 mod files;
 mod forms;
 mod journal;
+mod link;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod messages;
 mod net;
+pub use link::{LinkCertificate, Remote};
 mod polls;
 #[cfg(test)]
 mod scenarios;
@@ -83,6 +85,10 @@ impl Core {
         };
         use Command::*;
         match cmd {
+            Devices(_) => self.devices(),
+            RequestFile(q) => self.request_file(q.device_id, q.reason, &q.kind),
+            TransferStatus(q) => self.transfer_status(&q.request_id, false),
+            CancelTransfer(q) => self.transfer_status(&q.request_id, true),
             Status(_) => self.status(false),
             Doctor(_) => self.status(true),
             LoginQr(_) => self.start_qr(),
@@ -140,10 +146,6 @@ impl Client<'_> {
             Messages(q) => self.messages(q),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             PrepareMessage(q) => self.prepare_message(&q.chat_id, &q.message),
-            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-            Chats(_) | Messages(_) | PrepareMessage(_) => {
-                Err(err("DESKTOP_REQUIRED", "网页消息功能需要已配对的桌面端。"))
-            }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             PrepareWindow(q) => self.prepare_window(&q.course, &q.activity_id),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -152,10 +154,6 @@ impl Client<'_> {
             WindowStatus(q) => self.window_status(&q.window_id, false),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             StopWindow(q) => self.window_status(&q.window_id, true),
-            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-            PrepareWindow(_) | PrepareStudy(_) | WindowStatus(_) | StopWindow(_) => {
-                Err(err("DESKTOP_REQUIRED", "学习窗口需要已配对的桌面端。"))
-            }
             Profile(_) => {
                 let mut v = json!(self.who);
                 v["verified"] = json!(true);
@@ -172,7 +170,8 @@ impl Client<'_> {
             }
             Term(_) => self.term(None),
             SetTerm(q) => self.term(Some(q.keys)),
-            Status(_) | Doctor(_) | LoginQr(_) | LoginPoll(_) | Logout(_) | Inbox(_) => {
+            Devices(_) | RequestFile(_) | TransferStatus(_) | CancelTransfer(_) | Status(_)
+            | Doctor(_) | LoginQr(_) | LoginPoll(_) | Logout(_) | Inbox(_) => {
                 Err(err("INTERNAL", "错误的身份验证范围。"))
             }
         }

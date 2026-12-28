@@ -1,0 +1,23 @@
+services:
+  axxt:
+    build: .
+    image: agent-xuexitong:local
+    ports:
+      - "127.0.0.1:6176:6176"
+    environment:
+      AXXT_PUBLIC_ORIGIN: ${AXXT_PUBLIC_ORIGIN:-}
+    volumes:
+      - user-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=96m,nosuid,nodev,noexec
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/axxt", "health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+volumes:
+  user-data: {}

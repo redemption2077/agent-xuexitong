@@ -6,7 +6,6 @@ use crate::{
     schedule::china,
     storage::Paths,
 };
-use chrono::{Datelike, Days, TimeZone, Utc};
 use reqwest::{
     blocking::Request,
     header::{HeaderMap, HeaderValue},
@@ -19,6 +18,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     },
 };
+use time::Duration;
 
 pub(crate) struct Campus {
     pub _dir: tempfile::TempDir,
@@ -102,15 +102,13 @@ fn form(quiz: bool, changed: bool) -> String {
     )
 }
 fn timetable() -> Value {
-    let day = Utc::now().with_timezone(&china()).date_naive();
+    let day = crate::schedule::beijing().date();
     let monday = day
-        .checked_sub_days(Days::new(day.weekday().num_days_from_monday().into()))
+        .checked_sub(Duration::days(
+            day.weekday().number_days_from_monday().into(),
+        ))
         .unwrap();
-    let ms = china()
-        .from_local_datetime(&monday.and_hms_opt(0, 0, 0).unwrap())
-        .single()
-        .unwrap()
-        .timestamp_millis();
+    let ms = monday.midnight().assume_offset(china()).unix_timestamp() * 1000;
     json!({"result":1,"data":{"curriculum":{"maxWeek":3,"currentWeek":1,"firstWeekDate":ms,
         "lessonTimeConfigArray":["8:15-9:00","9:15-10:00","10:15-11:00","14:00-14:45","15:00-15:45"]},
         "lessonArray":[
@@ -129,8 +127,8 @@ impl Wire for Campus {
                 .unwrap_or_default()
         };
         let course = arg("courseId");
-        let today = Utc::now().with_timezone(&china()).date_naive();
-        let tomorrow = today.succ_opt().unwrap();
+        let today = crate::schedule::beijing().date();
+        let tomorrow = today.next_day().unwrap();
         let reply=match path{
             "/mooc/accountManage"=>format!("<div id='uid'>{}</div><span id='messageName'>林澈</span><ul id='messageFid'><li>示例学院</li></ul>",if self.wrong_id.load(SeqCst){"999"}else{"101"}),
             "/mooc2-ans/visit/courselistdata"=>["色彩与构成","现代文学选读","高等数学","计算机基础","设计史","大学英语"].iter().zip(["林老师","沈老师","陈老师","胡老师","李老师","张老师"]).enumerate().map(|(i,(name,teacher))|format!(r#"<a href="/visit/stucoursemiddle?courseid={}&clazzid={}&cpi=300"><span class="course-name" title="{name}"></span><p class="line2 color3" title="{teacher}"></p></a>"#,11+i,21+i)).collect(),

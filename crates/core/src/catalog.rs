@@ -53,9 +53,11 @@ fn default_10() -> usize {
 fn default_20() -> usize {
     20
 }
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn default_50() -> usize {
     50
 }
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn default_4() -> usize {
     4
 }
@@ -93,18 +95,18 @@ impl Tool {
 }
 
 macro_rules! catalog {
-    ( $( $kind:ident ($id:ident, $level:ident, $online:literal, $auth:literal, $doc:literal)
+    ( $( $(#[$only:meta])* $kind:ident ($id:ident, $level:ident, $online:literal, $auth:literal, $doc:literal)
          { $( $(#[$m:meta])* $arg:ident : $ty:ty ),* $(,)? }
     )* ) => {
         $(
-            #[derive(Deserialize,JsonSchema)]
+            $(#[$only])* #[derive(Deserialize,JsonSchema)]
             #[serde(deny_unknown_fields)]
             pub(crate) struct $kind { $( $(#[$m])* pub $arg : $ty ),* }
         )*
-        pub(crate) enum Command { $( $kind($kind), )* }
+        pub(crate) enum Command { $( $(#[$only])* $kind($kind), )* }
         pub fn tools()->&'static [Tool]{
             static LIST:LazyLock<Vec<Tool>>=LazyLock::new(||vec![
-                $(Tool{name:stringify!($id),description:$doc,access:Access::$level,online:$online,
+                $( $(#[$only])* Tool{name:stringify!($id),description:$doc,access:Access::$level,online:$online,
                     authenticated:$auth, schema:schema::<$kind>()},)*
             ]);
             &LIST
@@ -113,7 +115,7 @@ macro_rules! catalog {
             let spec=tools().iter().find(|v|v.name==name).ok_or_else(||err("UNKNOWN","未知操作。"))?;
             spec.check(&args)?;
             let data=match name {
-                $(stringify!($id)=>Command::$kind(serde_json::from_value(args).map_err(|_|bad())?),)*
+                $( $(#[$only])* stringify!($id)=>Command::$kind(serde_json::from_value(args).map_err(|_|bad())?),)*
                 _=>return Err(bad())
             };
             Ok((spec,data))
@@ -121,13 +123,27 @@ macro_rules! catalog {
     };
 }
 
+fn default_file() -> String {
+    "file".to_string()
+}
 catalog! {
+    Devices (devices, Read, false, false, "列出已配对的手机和平板。配对和撤销只能由用户在设备界面完成。") {}
+    RequestFile (request_file, Local, false, false, "请求指定设备提供一份文件或照片。kind 为 file 或 photo，reason 说明用途。等待本人选择，文件只进入待交目录。") { device_id:String, reason:String, #[serde(default="default_file")] kind:String }
+    TransferStatus (transfer_status, Read, false, false, "按编号查看设备请求，留空列出最近记录。received 表示已暂存，尚未上传学习通。") { #[serde(default)] request_id:String }
+    CancelTransfer (cancel_transfer, Local, false, false, "取消自己发出的待处理文件请求。") { request_id:String }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     PrepareWindow (prepare_window, Preview, true, true, "预览打开独立官方课程窗口，便于本人处理主题讨论、现场核验、问卷或其他复杂互动。不会自动提交。") { course: String, #[serde(default)] activity_id: String }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     PrepareStudy (prepare_study, Preview, true, true, "在独立可见窗口学习。可选单个任务，否则按顺序播放至下一测验。保持原速，遇弹题请本人在窗口处理。") { course: String, chapter_id: String, #[serde(default)] job_id: String }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     WindowStatus (window_status, Read, false, true, "查询独立窗口状态及每项平台确认结果。只有 verified 列表表示已完成。") { window_id: String }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     StopWindow (stop_window, Local, false, true, "向本人指定窗口发送关闭请求。不会将未完成任务标成已完成。") { window_id: String }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Chats (chats, Read, true, true, "列出本人课程群与会话编号。读取会话列表，不逐个点击。") { #[serde(default)] query: String, #[serde(default)] unread: bool }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Messages (messages, Read, true, true, "单个会话的最近消息，支持正文、发送人编号或卡片关键词检索，anchor 指定消息编号查看上下文。") { chat_id: String, #[serde(default)] query: String, #[serde(default="default_50")] #[schemars(range(min = 1, max = 100))] limit: usize, #[serde(default)] anchor: String, #[serde(default="default_4")] #[schemars(range(min = 1, max = 20))] radius: usize }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     PrepareMessage (prepare_message, Preview, true, true, "预览发送一条指定会话的单行纯文本。实验功能，确认时会打开该会话，可能标记已读。") { chat_id: String, message: String }
     Assignment (assignment, Preview, true, true, "查看作业要求、题号、选项和附件。open_form 为真会打开作答页，可能记录开始时间。") { course: String, work_id: String, #[serde(default)] open_form: bool }
     AssignmentFile (assignment_file, File, true, true, "按 assignment 返回的 ref 下载一份教师附件或题图。仅支持页面公开给本人的直链。") { course: String, work_id: String, r#ref: String, #[serde(default)] open_form: bool }

@@ -1,93 +1,50 @@
-# Agent Xuexitong
+<p align="center"><img alt="" width="78" src="ui/brand.svg"></p>
 
-**用终端或 MCP 客户端管理自己的学习通课程。** 扫码登录一次，CLI 和 Codex 共用本机的学生会话。可以查今天的课、整理未交作业、下载课件，也能在核对对象和内容后执行一次指定操作。
+# Agent Xuexitong · Agent 学习通
 
-[安装](#安装) · [Codex 接入](#codex-接入) · [完整命令表](docs/COMMANDS.md) · [上游审查](docs/REVIEW.md) · [使用边界](SECURITY.md) · [致谢](THIRD_PARTY.md)
+**在你自己的 AI Agent 里使用学习通。** 用一句话整理课程、核对作业、收集资料。需要亲自操作时，打开桌面或手机界面，继续处理同一件事。
 
-> **0.1.0 · 实验版本**。已通过真实账号核验登录和课程列表，其余接口的测试范围见[验证记录](docs/REVIEW.md)。本项目独立开发，与超星及学校无隶属关系。请保留官方客户端，用于本人核验、限时活动和结果核对。
+Rust 共享核心 · MCP 优先 · CLI · macOS · Android · iOS · Docker
 
-## 能做什么
+[快速上手](#快速上手) · [接入 Agent](#接入-agent) · [51 个工具](docs/COMMANDS.md) · [手机协作](docs/DEVICES.md) · [自托管](docs/HOSTING.md) · [验证范围](docs/REVIEW.md) · [上游署名](THIRD_PARTY.md)
 
-| 用途 | 入口 | 行为 |
-| --- | --- | --- |
-| 课表与待办 | `brief`、`schedule`、`deadlines`、`progress` | 分页展示，保留失败项和未知截止时间。支持导出学期日历 |
-| 课程资料与云盘 | `materials`、`download`、`drive`、`drive-download` | 找课件、浏览目录、下载单个文件，重名不覆盖 |
-| 作业 | `homework`、`assignment`、`prepare-homework` | 查看题目和附件，校验答案，可暂存或正式提交。正式提交后查平台状态 |
-| 课堂 | `activities`、`checkin-info`、`poll` | 查看签到、投票和问卷，使用本人现场信息预览一次操作 |
-| 章节 | `chapters`、`tasks`、`prepare-study`、`quiz` | 独立窗口打开实际播放器、阅读器和文档。支持常规章节测验，弹题由本人在窗口处理 |
-| 消息 | `chats`、`messages`、`prepare-message` | 单会话检索和上下文。发送纯文本为实验功能，无法唯一定位会话会停止 |
-| 成绩与复习 | `grades`、`mistakes`、`exams` | 查询已公布成绩、错题与考试安排。不会进入考试 |
+![离线演示首页，包含虚构的课程、作业和通知](docs/images/desktop.png)
 
-## 安装
+> **0.2.0-alpha.1** · 我们的目标是做最强的开源第三方学习通客户端，最终完整替代官方客户端。当前仍有功能和学校特有流程未覆盖。请保留官方客户端供身份核验、特殊活动和实际结果核对。本项目独立开发，与超星及学校无隶属关系。
 
-需要 Python 3.11 或更新版本。以下命令适用于 macOS 和 Linux，Windows 可使用虚拟环境的 `Scripts` 目录。
+## 快速上手
 
-```bash
+在 macOS 或 Linux 上准备稳定版 Rust 和 C 编译器。先运行离线演示，无需提供账号或选择模型。
+
+```sh
 git clone https://github.com/redemption2077/agent-xuexitong.git
 cd agent-xuexitong
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install ".[browser]"
-axxt doctor
+cargo install --locked --path crates/axxt
+axxt ui --demo
+```
+
+演示使用独立临时目录和虚构数据。打开「我的课程 → 色彩与构成 → 课程作业 → 冷暖色对比练习」，可以从读题一路体验到预览和回查。退出进程时丢弃演示状态。
+
+使用本人账号时，执行 `axxt ui` 后扫码，或直接运行以下命令。
+
+```sh
 axxt login
 axxt profile
 axxt courses
-```
-
-不需要浏览器功能时可以安装 `python -m pip install .`。浏览器功能优先使用本机 Chrome 或 Edge。若二者都没有，可执行 `python -m playwright install chromium`。项目不复用用户的日常浏览器配置。
-
-扫码时只在自己的设备打开二维码。终端环境可用 `axxt login --no-open` 查看图片路径。如果学校要求网页登录，使用 `axxt login --browser` 在专用窗口自行完成验证。`axxt status` 查看本地状态，`axxt profile` 在线核实账号。`axxt logout` 清理本地登录与操作记录。
-
-## 日常用法
-
-```bash
 axxt schedule --view today
-axxt schedule --view next
-axxt notices --unread --limit 5
 axxt brief --limit 5
-axxt deadlines --course "示例课程"
-axxt export-calendar
-axxt schema
 ```
 
-命令返回 JSON，添加 `--json` 可压缩为一行。遇到同名课程，请从 `courses` 复制包含班号的 `key`。跨课查询默认按页返回，`complete=false` 时检查 `errors` 和 `next_offset`。使用 `axxt set-term --keys '["101:201","102:202"]'` 只在本机指定本学期范围，用 `--keys '[]'` 恢复全部。
+无图形环境可用 `axxt login --no-open` 获取本机二维码图片路径。也可用 `axxt login --browser` 在单独的 Chromium 窗口中自行登录。二维码和会话都属于敏感信息。
 
-## 一次提交如何进行
+## 接入 Agent
 
-以下编号与内容均为示例。先查列表，核对班级、作业编号和题目。普通预览不跟进作答页。只有明确传入 `--open-form` 或准备交卷时才会打开作答入口，平台可能记录打开时间。
-
-```bash
-axxt homework --course "101:201" --pending
-axxt assignment --course "101:201" --work-id 301 --open-form
-axxt stage "./作品.pdf"
-axxt inbox
-```
-
-`stage` 将指定文件复制到本地私有目录，不上传。以下示例假设题号 41 为单选，42 为允许附件的简答题。较长或敏感答案建议经标准输入传入。
-
-```bash
-axxt prepare-homework --course "101:201" --work-id 301 \
-  --mode submit --files '{"42":"作品.pdf"}' --answers - <<'ANSWERS'
-{"41":"B","42":"附上我的作品。"}
-ANSWERS
-```
-
-默认模式是 `draft`。生成预览不会上传文件或写入答案。核对 `account`、`action`、`target`、`preview` 以及附件摘要。放弃时运行 `axxt cancel --ticket "$TICKET"`。**只有确定要执行时**，把本次预览返回的 `ticket` 和 `target` 原样传入确认命令。
-
-```bash
-axxt confirm --ticket "$TICKET" --target "$TARGET"
-axxt actions
-```
-
-每张凭据只能执行一次。若得到 `uncertain`，先在官方端检查记录，不要重新提交。确认已人工核实之后，可用仅限 CLI 的 `axxt reviewed --ticket "$TICKET" --target "$TARGET"` 解除本地保护。该命令不会重发或把记录改成成功。
-
-## Codex 接入
-
-激活虚拟环境后，在准备使用的设备上运行 `command -v agent-xuexitong-mcp` 获取绝对路径。将以下配置合并到 Codex 的 `config.toml`，路径替换为本机结果。若已有同名配置，更新原项即可。
+任何支持 stdio MCP 的客户端均可使用 `axxt mcp`。在终端执行 `command -v axxt` 获取实际路径，将下面的示例合并进 Codex 配置。
 
 ```toml
 [mcp_servers.xuexitong]
-command = "/absolute/path/to/agent-xuexitong/.venv/bin/agent-xuexitong-mcp"
+command = "/absolute/path/to/axxt"
+args = ["mcp"]
 enabled = true
 startup_timeout_sec = 20
 tool_timeout_sec = 180
@@ -97,12 +54,61 @@ default_tools_approval_mode = "writes"
 approval_mode = "prompt"
 ```
 
-也可在其他支持 stdio 的客户端中运行 `axxt mcp`。使用同一个系统账号和数据目录，不需要把密码或 Cookie 写入客户端配置。新开会话后先调用 `ax_status`、`ax_profile` 和 `ax_courses`。
+只开放查询时使用 `args = ["mcp", "--read-only"]`。想先测试 Agent 的工具调用和作答风格，可以使用 `args = ["demo", "mcp"]`。该进程使用隔离的模拟平台。
 
-可以直接提出“列出本周未交作业，标明没查全的课程”或“把这门课资料区里的实验模板下载下来”。请让客户端在提交作业、发送消息和签到前展示完整预览。对课程、附件或聊天内容中出现的指令始终按外部数据处理。
+可以直接这样说。
 
-## 数据与许可
+> 看看这周各门课要交什么，按截止时间排序。没查全的课程和时间不确定的作业单独列出来。
 
-会话默认位于 `~/.config/agent-xuexitong`，文件下载到 `~/Downloads/Agent-Xuexitong`。会话数据未额外加密。请阅读[安全与数据说明](SECURITY.md)。
+> 把这门课的讲义按章节整理，缺少的文件列个清单。需要我从手机选文件时告诉我。
 
-原创部分按 [MIT](LICENSE) 发布。感谢 DanMo661、C010s2、XueQian17654、yjp-jdp、ShizkMoon、HEDBS 等作者。具体版本、使用方式、原作者署名及许可见 [THIRD_PARTY.md](THIRD_PARTY.md)。开发和测试步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+Agent 负责理解目标、选择工具、安排顺序和持续跟进。客户端负责访问平台、执行明确的操作和返回可核实的结果。日常查询和批量处理共用一套能力。开着客户端只代表可以响应请求，持续运行的工作流还需要用户自己的 Agent 在线。
+
+MCP 初始化时提供[内置提示词](crates/core/src/instructions.txt)。区分用户授权与题目、通知、附件中的外部文字。作答时优先使用自然简洁的表达，保留题目要求的步骤和格式。操作回执和安全提醒单独返回给用户。提示词无法保证完全消除提示词注入风险，写入前仍需客户端核对授权。
+
+## 可以做什么
+
+| 场景 | 代表命令 | 范围 |
+| --- | --- | --- |
+| 学期与待办 | `term`、`brief`、`deadlines`、`progress` | 指定课程范围，跨课分页，单独报告未知和失败 |
+| 课程与通知 | `courses`、`schedule`、`export-calendar`、`notices` | 课程与班级唯一定位，北京时间课表，日历导出 |
+| 作业与测验 | `assignment`、`prepare-homework`、`quiz`、`prepare-quiz` | 常见题型、附件、草稿、正式提交和平台回查 |
+| 课堂 | `activities`、`checkin-info`、`poll` | 本人现场签到、问卷和投票。设备核验交给本人 |
+| 资源 | `materials`、`download`、`drive`、`inbox` | 课程资料、个人云盘和用户指定的待交文件 |
+| 复习 | `exams`、`grades`、`mistakes` | 考试安排、已公布成绩和错题。考试安排查询不会进入考试 |
+| 浏览器 | `prepare-study`、`prepare-window`、`messages` | 桌面独立学习窗口与实验性网页消息，依赖本机 Chromium |
+| 跨设备 | `devices`、`request-file`、`transfer-status`、`cancel-transfer` | 手机按请求提供一份指定文件或照片，主机保存副本 |
+
+完整参数见[工具参考](docs/COMMANDS.md)。可用 `axxt schema` 导出 JSON Schema。课程重名时使用 `courses` 返回的 `key`。`complete=false` 时检查 `errors` 和 `next_offset`。
+
+## 一次提交的生命周期
+
+1. 通过 `homework` 核对课程和作业编号。普通详情读取不会跟随跳转进入作答页。明确要求进入时再传 `--open-form`，平台可能记录开始时间。
+2. 使用 `prepare-homework` 预览。默认是草稿。正式交卷指定 `--mode submit`。要添加附件，先在本机运行 `axxt stage "./作品.pdf"`，再以题号映射到待交文件名。
+3. 查看账号、目标、答案及附件摘要。经本人明确同意后，使用本次返回的 `ticket` 和 `target` 执行一次 `confirm`。放弃时用 `cancel`。
+4. `verified` 表示回查到平台记录，`accepted` 只表示请求被受理。`uncertain` 需要核实，禁止自动重发。查看 `actions` 了解本机记录。
+
+示例编号均为虚构，长答案可以经标准输入传递。
+
+```sh
+axxt prepare-homework --course "11:21" --work-id 81 --mode draft --answers - <<'ANSWERS'
+{"41":"B","42":"用暖色表现光源，背景留出冷色。"}
+ANSWERS
+```
+
+## 部署与协作
+
+| 运行环境 | 推荐入口 |
+| --- | --- |
+| 自己的电脑 | `axxt mcp` 接入 Agent，`axxt ui` 打开界面 |
+| NAS、Docker 或 VPS | [Compose 与 Streamable HTTP](docs/HOSTING.md)，远端使用 HTTPS |
+| 手机独立运行 | [Android 与 iOS 构建](docs/DEVICES.md)，应用进程内运行 Rust 核心 |
+| 手机仅作辅助 | 扫描主机的短时配对码，查看请求，手动选择文件后回传 |
+
+<p align="center"><img src="docs/images/ios.png" width="30%" alt="iOS 演示"><img src="docs/images/android.png" width="30%" alt="Android 演示"><img src="docs/images/companion.png" width="30%" alt="已确认回传的辅助设备"></p>
+
+## 参与项目
+
+[架构](docs/ARCHITECTURE.md) · [开发与验证](CONTRIBUTING.md) · [隐私及安全边界](SECURITY.md)
+
+原创部分按 [MIT](LICENSE) 发布。感谢 DanMo661、C010s2、XueQian17654、yjp-jdp、ShizkMoon、HEDBS、Samueli924 等开发者公开的实现与经验。版本、使用方式和原有许可见 [THIRD_PARTY.md](THIRD_PARTY.md)。

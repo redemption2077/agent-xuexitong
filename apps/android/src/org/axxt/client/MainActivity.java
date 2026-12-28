@@ -1,0 +1,119 @@
+package org.axxt.client;
+
+import android.app.Activity;
+import android.content.*;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.MediaStore;
+import android.view.WindowInsets;
+import android.webkit.*;
+import android.widget.TextView;
+import android.widget.FrameLayout;
+import android.view.WindowInsetsController;
+
+public final class MainActivity extends Activity {
+    static { System.loadLibrary("axxt_mobile"); }
+    private static native String start(String privateRoot, boolean demo);
+    private WebView view;
+    private volatile Uri origin;
+    private ValueCallback<Uri[]> picker;
+    private static final int PICK = 501;
+
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        view = new WebView(this);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xfff4f6fa);
+        root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (controller != null) controller.setSystemBarsAppearance(flags, flags);
+        }
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(safe.left,safe.top,safe.right,Math.max(safe.bottom, insets.getInsets(WindowInsets.Type.ime()).bottom));
+                return WindowInsets.CONSUMED;
+            }
+            return insets;
+        });
+        WebSettings settings = view.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        view.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) {
+                return !allowed(request.getUrl());
+            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView web, WebResourceRequest request) {
+                Uri u = request.getUrl();
+                if (!allowed(u) && !"data".equals(u.getScheme()) && !"blob".equals(u.getScheme()))
+                    return new WebResourceResponse("text/plain","utf-8",null);
+                return null;
+            }
+        });
+        view.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView web, ValueCallback<Uri[]> callback, FileChooserParams options) {
+                if (picker!=null) picker.onReceiveValue(null);
+                picker=callback;
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+                boolean image = false;
+                for (String t : options.getAcceptTypes()) if (t.startsWith("image/")) image=true;
+                pick.setType(image ? "image/*" : "*/*");
+                Intent chooser = Intent.createChooser(pick, "选择文件");
+                CaptureProvider.file(MainActivity.this).delete();
+                if (image) {
+                    Intent photo = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    photo.putExtra(MediaStore.EXTRA_OUTPUT, CaptureProvider.PHOTO);
+                    photo.setClipData(ClipData.newRawUri("photo",CaptureProvider.PHOTO));
+                    photo.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    if (photo.resolveActivity(getPackageManager())!=null)
+                        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS,new Intent[]{photo});
+                }
+                try { startActivityForResult(chooser,PICK); }
+                catch (ActivityNotFoundException e) { picker=null;callback.onReceiveValue(null); }
+                return true;
+            }
+        });
+        final boolean demo = getIntent().getBooleanExtra("demo",false);
+        new Thread(() -> {
+            String url=start(getNoBackupFilesDir().getAbsolutePath(),demo);
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                if (url==null||!url.startsWith("http://127.0.0.1:")) {
+                    TextView message=new TextView(this);
+                    message.setText("本机服务启动失败。请检查可用空间并重新打开应用。");
+                    setContentView(message);return;
+                }
+                origin=Uri.parse(url);
+                view.loadUrl(url);
+            });
+        },"axxt-start").start();
+    }
+    private boolean allowed(Uri u) {
+        return origin!=null && "http".equals(u.getScheme()) && "127.0.0.1".equals(u.getHost()) &&
+            origin.getPort()==u.getPort() && u.getUserInfo()==null;
+    }
+    @Override protected void onActivityResult(int code,int result,Intent data) {
+        super.onActivityResult(code,result,data);
+        if (code!=PICK || picker==null) return;
+        revokeUriPermission(CaptureProvider.PHOTO,Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Uri uri=null;
+        if (result==RESULT_OK) {
+            if (CaptureProvider.file(this).length()>0) uri=CaptureProvider.PHOTO;
+            else if (data!=null && data.getData()!=null && "content".equals(data.getData().getScheme())) uri=data.getData();
+        }
+        picker.onReceiveValue(uri==null?null:new Uri[]{uri});picker=null;
+    }
+    @Override protected void onDestroy(){
+        if(picker!=null)picker.onReceiveValue(null);
+        if(view!=null)view.destroy();
+        CaptureProvider.file(this).delete();
+        super.onDestroy();
+    }
+}

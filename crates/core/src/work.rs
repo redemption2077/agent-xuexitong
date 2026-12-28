@@ -6,15 +6,15 @@ use crate::{
     courses::Course,
     dom::{self, attr, sel, text},
     net::*,
-    schedule::china,
+    schedule::{beijing, iso, parse_time},
 };
-use chrono::{Datelike, NaiveDate, NaiveDateTime, Utc};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use scraper::Html;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::LazyLock};
+use time::{Date, PrimitiveDateTime};
 use url::Url;
 
 #[derive(Serialize, Debug)]
@@ -185,9 +185,9 @@ pub(crate) fn detail(raw: &str) -> Value {
     }
     d
 }
-fn due_time(s: &str, today: NaiveDate) -> (Option<NaiveDateTime>, bool) {
-    fn parse(s: &str) -> Option<NaiveDateTime> {
-        NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").ok()
+fn due_time(s: &str, today: Date) -> (Option<PrimitiveDateTime>, bool) {
+    fn parse(s: &str) -> Option<PrimitiveDateTime> {
+        parse_time(s)
     }
     if s.matches('-').count() == 2 {
         return (parse(s), false);
@@ -195,7 +195,7 @@ fn due_time(s: &str, today: NaiveDate) -> (Option<NaiveDateTime>, bool) {
     let year = today.year();
     let d = (year - 1..=year + 1)
         .filter_map(|y| parse(&format!("{y}-{s}")))
-        .min_by_key(|d| (d.date() - today).num_days().abs());
+        .min_by_key(|d| (d.date() - today).whole_days().abs());
     (d, d.is_some())
 }
 impl Client<'_> {
@@ -302,7 +302,7 @@ impl Client<'_> {
         };
         let mut rows = Vec::new();
         let mut errors = vec![];
-        let today = Utc::now().with_timezone(&china()).date_naive();
+        let today = beijing().date();
         for (idx, c) in list.iter().skip(offset).take(limit).enumerate() {
             if idx > 0 {
                 self.pause(350);
@@ -333,7 +333,7 @@ impl Client<'_> {
                         (None, false)
                     }
                 };
-                rows.push(json!({"course":c,"work_id":item.work_id,"title":item.title,"status":item.status,"deadline":due,"year_estimated":estimated}));
+                rows.push(json!({"course":c,"work_id":item.work_id,"title":item.title,"status":item.status,"deadline":due.map(iso),"year_estimated":estimated}));
             }
         }
         rows.sort_by(|a, b| {
@@ -410,7 +410,7 @@ mod tests {
         let d = detail("作业详情 试验 题量: 5 满分: 20 作答时间：12-16 9:00 至 01-02 18:03");
         let (t, estimated) = due_time(
             d["deadline"].as_str().unwrap(),
-            NaiveDate::from_ymd_opt(2026, 12, 30).unwrap(),
+            Date::from_calendar_date(2026, time::Month::December, 30).unwrap(),
         );
         assert_eq!(t.unwrap().year(), 2027);
         assert!(estimated);

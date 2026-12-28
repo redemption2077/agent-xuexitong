@@ -12,16 +12,21 @@
 | [HEDBS / chaoxing-sign](https://github.com/HEDBS/chaoxing-sign) | 签到类型与现场输入 | [6be3193](https://github.com/HEDBS/chaoxing-sign/tree/6be3193c66e9f05b8c4a7d316ad80629c2ee2b37) |
 | [AneryCoft / course_helper](https://github.com/AneryCoft/course_helper) | 课堂互动功能及字段语义对照 | GPL-3.0，未复用源码 |
 | [yatori-dev / yatori-xxt](https://github.com/yatori-dev/yatori-xxt) | CLI 与 MCP 任务状态设计对照 | [6063d4e](https://github.com/yatori-dev/yatori-xxt/tree/6063d4ed709a112285ffbe8836243ba612ff5ab9) |
-| [Samueli924 / chaoxing](https://github.com/Samueli924/chaoxing) | 任务点处理的失败状态与回归思路 | 仅参考 |
+| [Samueli924 / chaoxing](https://github.com/Samueli924/chaoxing) | 课程与任务点读取、章节测验的数据流、失败状态与回归思路 | [f4c9b39](https://github.com/Samueli924/chaoxing/tree/f4c9b3979ba9ae6577a6ea302317817136254e75)，仅作对照 |
 
 未声明允许再分发的代码不纳入仓库。GPL 项目只用于功能和公开协议字段对照。本项目 MIT 许可仅覆盖原创部分，不替代上游作者的版权和许可。
 
 ## 代码与适配
 
-随源码和 wheel 一起分发的许可文本位于 [licenses](src/agent_xuexitong/licenses/)。
+原作者的许可文件收录在 [licenses](licenses/)。本次重写将学习通适配、参数校验和状态管理移入 Rust。没有把上游仓库当作运行时子进程。
 
-- [DanMo661 MIT](src/agent_xuexitong/licenses/DanMo661.txt) · 从对应版本的 client.py 选取课程、课表、作业列表、资料、活动、通知、云盘等解析和读取方法，移至 _read/client.py。删除自动登录与写入、宽松选课、重试适配器和无约束路径，更新分页、去重、日历与空结果识别。
-- [C010s2 MIT](src/agent_xuexitong/licenses/C010s2.txt) · 参考并移植作业表单、章节卡片、附件与课程播放器处理。未引入字体数据、伪装浏览器环境或模拟人类操作的代码。
-- [XueQian17654 MIT](src/agent_xuexitong/licenses/XueQian17654.txt) · 参考课程会话、消息同步与消息字段映射，适配统一的临时浏览器上下文。
-- [yjp-jdp MIT](src/agent_xuexitong/licenses/yjp-jdp.txt) · 参考扫码登录流程和草稿字段，改用按域保存的会话、受限跳转和独立的登录检查。
-- ShizkMoon 与 HEDBS 的对应版本未见明确的再分发许可。仅对照公开功能和行为测试，未复制项目源码、测试用例或数据。
+- [DanMo661 · MIT](licenses/DanMo661.txt) 提供课程、课表、待办、资料、通知等接口和解析思路。Rust 版以班级复合编号定位对象，补充分页完整性、课表时间、文件长度和受限跳转检查。
+- [C010s2 · MIT](licenses/C010s2.txt) 提供章节卡片、测验、课程播放器、作业表单和附件的参考实现。本项目复核对象、题号、附件和平台状态，不含字体数据。
+- [XueQian17654 · MIT](licenses/XueQian17654.txt) 提供消息字段映射和网页会话读取方法。保留网页上下文中的必要接口适配，使用 Rust 和 Prost 解析消息，限制到用户指定的会话。
+- [yjp-jdp · MIT](licenses/yjp-jdp.txt) 提供扫码登录与草稿流程。客户端另行处理 Cookie 域、身份校验、私有文件和确认凭据。
+- ShizkMoon 和 HEDBS 对应版本未见明确再分发许可，只对照功能和行为，未复制源码、测试用例或数据。
+- [Samueli924 / chaoxing 的读取和章节测验流程](https://github.com/Samueli924/chaoxing/blob/f4c9b3979ba9ae6577a6ea302317817136254e75/api/base.py) 用于理解任务点信息和提交反馈。没有直接移植源码或复用其题库。失败、空列表、未知状态和已确认完成分开记录。
+
+## 工具链
+
+MCP 使用 [官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。HTTP、HTML、SQLite 和移动端桥接等直接依赖见各 crate 的 Cargo.toml，完整版本见 [Cargo.lock](Cargo.lock)。这些依赖具有各自的许可证。Apple、Android 和浏览器系统组件不随源码再分发。

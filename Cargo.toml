@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/core", "crates/axxt"]
+members = ["crates/core", "crates/axxt", "crates/mobile"]
 resolver = "3"
 default-members = ["crates/axxt", "crates/core"]
 

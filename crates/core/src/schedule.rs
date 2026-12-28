@@ -5,24 +5,66 @@ use crate::{
     common::*,
     storage::{self, MAX_DOWNLOAD},
 };
-use chrono::{DateTime, Datelike, Days, FixedOffset, NaiveTime, TimeZone, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
-pub(crate) fn china() -> FixedOffset {
-    FixedOffset::east_opt(8 * 3600).unwrap()
+pub(crate) fn china() -> UtcOffset {
+    UtcOffset::from_hms(8, 0, 0).expect("UTC+08")
 }
-pub(crate) fn local_ms(v: &Value) -> Option<DateTime<FixedOffset>> {
+pub(crate) fn beijing() -> OffsetDateTime {
+    OffsetDateTime::now_utc().to_offset(china())
+}
+fn clock(s: &str) -> Option<Time> {
+    let (h, m) = s.trim().split_once(':')?;
+    if m.len() != 2 || h.len() > 2 {
+        return None;
+    }
+    Time::from_hms(h.parse().ok()?, m.parse().ok()?, 0).ok()
+}
+pub(crate) fn parse_time(s: &str) -> Option<PrimitiveDateTime> {
+    let mut parts = s.split_whitespace();
+    let mut date = parts.next()?.split('-');
+    let day = Date::from_calendar_date(
+        date.next()?.parse().ok()?,
+        date.next()?.parse::<u8>().ok()?.try_into().ok()?,
+        date.next()?.parse().ok()?,
+    )
+    .ok()?;
+    let tm = clock(parts.next()?)?;
+    (date.next().is_none() && parts.next().is_none()).then_some(day.with_time(tm))
+}
+pub(crate) fn iso(t: PrimitiveDateTime) -> String {
+    format!("{}T{:02}:{:02}:00", t.date(), t.hour(), t.minute())
+}
+fn calendar_stamp(t: OffsetDateTime) -> String {
+    let v = t.to_offset(UtcOffset::UTC);
+    format!(
+        "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
+        v.year(),
+        v.month() as u8,
+        v.day(),
+        v.hour(),
+        v.minute(),
+        v.second()
+    )
+}
+fn minute(t: Time) -> String {
+    format!("{:02}:{:02}", t.hour(), t.minute())
+}
+pub(crate) fn local_ms(v: &Value) -> Option<OffsetDateTime> {
     let ms = int(v)?;
     if ms < 1_000_000_000_000 {
         return None;
     }
-    DateTime::from_timestamp_millis(ms).map(|dt| dt.with_timezone(&china()))
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
+        .ok()?
+        .checked_to_offset(china())
 }
 pub(crate) fn time_string(v: &Value) -> String {
     local_ms(v)
-        .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+        .map(|t| format!("{} {}", t.date(), minute(t.time())))
         .unwrap_or_default()
 }
 
@@ -47,14 +89,8 @@ struct Schedule {
 }
 fn section(t: &str) -> Option<(String, String)> {
     let (a, b) = t.split_once('-')?;
-    let parse = |s: &str| NaiveTime::parse_from_str(s.trim(), "%H:%M").ok();
-    let (start, end) = (parse(a)?, parse(b)?);
-    (end > start).then(|| {
-        (
-            start.format("%H:%M").to_string(),
-            end.format("%H:%M").to_string(),
-        )
-    })
+    let (start, end) = (clock(a)?, clock(b)?);
+    (end > start).then(|| (minute(start), minute(end)))
 }
 fn parse(raw: &Value, requested: usize) -> Result<Schedule> {
     if !truth(&raw["result"]) {
@@ -82,7 +118,7 @@ fn parse(raw: &Value, requested: usize) -> Result<Schedule> {
         .collect::<Vec<_>>();
     let first_date = local_ms(&base["firstWeekDate"])
         .or_else(|| local_ms(&base["firstWeekDateReal"]))
-        .map(|dt| dt.date_naive());
+        .map(|dt| dt.date());
     let mut lessons = vec![];
     for row in raw["data"]["lessonArray"].as_array().ok_or_else(unknown)? {
         let position = |key: &str| {
@@ -98,7 +134,9 @@ fn parse(raw: &Value, requested: usize) -> Result<Schedule> {
         let day = first_date
             .filter(|_| week > 0)
             .and_then(|d| {
-                d.checked_add_days(Days::new(((week - 1) * 7 + weekday as usize - 1) as u64))
+                d.checked_add(Duration::days(
+                    ((week - 1) * 7 + weekday as usize - 1) as i64,
+                ))
             })
             .map(|d| d.to_string())
             .unwrap_or_default();
@@ -152,19 +190,19 @@ impl Client<'_> {
         if view == View::Week {
             return Ok(json!(data));
         }
-        let now = Utc::now().with_timezone(&china());
+        let now = beijing();
         if view == View::Today {
-            let today = now.date_naive().to_string();
+            let today = now.date().to_string();
             data.lessons.retain(|l| {
                 if l.day.is_empty() {
-                    l.weekday == now.weekday().number_from_monday()
+                    l.weekday == u32::from(now.weekday().number_from_monday())
                 } else {
                     l.day == today
                 }
             });
             return Ok(json!({"date":today,"lessons":data.lessons}));
         }
-        let current = now.format("%Y-%m-%d %H:%M").to_string();
+        let current = format!("{} {}", now.date(), minute(now.time()));
         for i in 0..3 {
             for row in &data.lessons {
                 require(
@@ -248,17 +286,9 @@ fn fold(line: &str) -> String {
 }
 fn event(row: &Lesson) -> Result<Option<String>> {
     let utc = |time: &str| {
-        let local =
-            chrono::NaiveDateTime::parse_from_str(&format!("{} {time}", row.day), "%Y-%m-%d %H:%M")
-                .ok()?;
-        Some(
-            china()
-                .from_local_datetime(&local)
-                .single()?
-                .with_timezone(&Utc)
-                .format("%Y%m%dT%H%M%SZ")
-                .to_string(),
-        )
+        Some(calendar_stamp(
+            parse_time(&format!("{} {time}", row.day))?.assume_offset(china()),
+        ))
     };
     let (Some(start), Some(end)) = (utc(&row.start), utc(&row.end)) else {
         return Ok(None);
@@ -271,7 +301,7 @@ fn event(row: &Lesson) -> Result<Option<String>> {
     for line in [
         "BEGIN:VEVENT".into(),
         format!("UID:{uid}@axxt"),
-        format!("DTSTAMP:{}", Utc::now().format("%Y%m%dT%H%M%SZ")),
+        format!("DTSTAMP:{}", calendar_stamp(OffsetDateTime::now_utc())),
         format!("DTSTART:{start}"),
         format!("DTEND:{end}"),
         format!("SUMMARY:{}", escaped(&row.name)),

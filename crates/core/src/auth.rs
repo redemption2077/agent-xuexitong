@@ -208,6 +208,11 @@ impl Core {
             generation: random_id()?,
             saved: now(),
         };
+        if let Some(old) = self.paths.get::<Session>(SESSION)?
+            && old.identity.owner()? != s.identity.owner()?
+        {
+            self.clear_links()?;
+        }
         self.paths.put(SESSION, &s)?;
         clear_qr(&self.paths)?;
         Ok(json!({"status":"verified","account":s.identity}))
@@ -229,6 +234,13 @@ impl Core {
     pub(crate) fn status(&self, doctor: bool) -> Result {
         let state = self.paths.get::<Session>(SESSION)?;
         let qr = self.paths.get::<Qr>(QR)?;
+        // Check again under the account lock so expiration cannot delete a replacement challenge.
+        if qr.as_ref().is_some_and(|q| !q.active())
+            && let Ok(_guard) = self.paths.lock("account.lock")
+            && self.paths.get::<Qr>(QR)?.is_some_and(|q| !q.active())
+        {
+            clear_qr(&self.paths)?;
+        }
         let mut out = json!({"version":VERSION,"stored_session":state.is_some(),"verification":"not_checked",
             "account":state.as_ref().map(|s|s.identity.short()),"qr_pending":qr.is_some_and(|q|q.active()),
             "login_hint":if state.is_some() {"axxt profile"}else{"axxt login"}});
@@ -237,6 +249,10 @@ impl Core {
             out["arch"] = json!(std::env::consts::ARCH);
             out["data"] = json!(self.paths.root);
             out["runtime"] = json!("rust");
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            {
+                out["system_chromium_detected"] = json!(crate::browser::chromium().is_ok());
+            }
             out["tool_count"] = json!(crate::tools().len());
         }
         Ok(out)
@@ -351,6 +367,7 @@ impl Core {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         self.check_windows(true)?;
         self.clear_history()?;
+        self.clear_links()?;
         clear_qr(&self.paths)?;
         self.paths.remove(SESSION)?;
         for item in std::fs::read_dir(self.paths.root())? {
@@ -372,4 +389,103 @@ fn clear_qr(paths: &Paths) -> Result<()> {
         paths.remove(n)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::{
+        blocking::Request,
+        header::{HeaderMap, SET_COOKIE},
+    };
+    use std::{
+        io::Cursor,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+    struct QrService(AtomicUsize);
+    impl Wire for QrService {
+        fn exchange(&self, r: Request) -> Result<Stream> {
+            let mut headers = HeaderMap::new();
+            let bytes = match r.url().path() {
+                "/login" => b"start".to_vec(),
+                "/refreshQRCode" => json!({"uuid":"untrusted-id","enc":"private"})
+                    .to_string()
+                    .into_bytes(),
+                "/createqr" => b"\x89PNG\r\n\x1a\nfake".to_vec(),
+                "/getauthstatus/v2" => {
+                    if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                        json!({"status":0,"type":"4"}).to_string().into_bytes()
+                    } else {
+                        headers.append(
+                            SET_COOKIE,
+                            "_uid=123; Domain=chaoxing.com; Path=/; Secure; HttpOnly"
+                                .parse()
+                                .unwrap(),
+                        );
+                        headers.append(
+                            SET_COOKIE,
+                            "fid=42; Domain=chaoxing.com; Path=/; Secure"
+                                .parse()
+                                .unwrap(),
+                        );
+                        json!({"status":true,"url":"https://not-a-service.invalid/collect"})
+                            .to_string()
+                            .into_bytes()
+                    }
+                }
+                "/mooc/accountManage" => {
+                    b"<span id='uid'>123</span><span id='messageName'>User</span>".to_vec()
+                }
+                _ => panic!("unexpected route"),
+            };
+            Ok(Stream {
+                status: 200,
+                headers,
+                body: Box::new(Cursor::new(bytes)),
+            })
+        }
+    }
+    #[test]
+    fn qr_flow_uses_only_fixed_account_endpoint() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = Core {
+            paths: Paths::new(tmp.path().join("app"), tmp.path().join("out")).unwrap(),
+            fixture: Some(Arc::new(QrService(AtomicUsize::new(0)))),
+        };
+        let qr = app.call("login_qr", json!({}));
+        assert_eq!(qr["ok"], true, "{qr}");
+        assert!(!qr.to_string().contains("untrusted-id"));
+        assert!(app.qr_image().is_ok());
+        assert_eq!(
+            app.call("login_poll", json!({}))["data"]["status"],
+            "confirm_on_phone"
+        );
+        assert!(app.session().is_err());
+        let done = app.call("login_poll", json!({}));
+        assert_eq!(done["data"]["status"], "verified", "{done}");
+        assert!(app.qr_image().is_err());
+        assert_eq!(app.session().unwrap().identity.fid, "42");
+        assert_eq!(app.call("logout", json!({}))["ok"], true);
+        assert!(app.session().is_err());
+    }
+    #[test]
+    fn expired_qr_removed_on_status() {
+        let app = Core::demo().unwrap();
+        let qr = Qr {
+            at: now() - 300,
+            uuid: "unused".into(),
+            enc: "unused".into(),
+            approved: false,
+            ext: "png".into(),
+            cookies: vec![],
+        };
+        app.paths.put(QR, &qr).unwrap();
+        app.paths.write(qr.path().unwrap(), b"dummy").unwrap();
+        assert_eq!(app.call("status", json!({}))["data"]["qr_pending"], false);
+        assert!(!app.paths.root().join(QR).exists());
+        assert!(!app.paths.root().join(qr.path().unwrap()).exists());
+    }
 }

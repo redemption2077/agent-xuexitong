@@ -1,3 +1,4 @@
+use crate::schedule::{iso, parse_time};
 use crate::{
     auth::Client,
     common::*,
@@ -6,7 +7,6 @@ use crate::{
     net::{ANS, MOBILE},
     schedule::time_string,
 };
-use chrono::NaiveDateTime;
 use regex::Regex;
 use scraper::Html;
 use serde_json::{Value, json};
@@ -77,7 +77,7 @@ fn exam(cells: &[String]) -> Option<Value> {
     }
     let mut times = PATTERN
         .find_iter(&cells[2])
-        .filter_map(|m| NaiveDateTime::parse_from_str(m.as_str(), "%Y-%m-%d %H:%M").ok());
+        .filter_map(|m| parse_time(m.as_str()).map(iso));
     let start = times.next()?;
     Some(
         json!({"name":cells[1],"start":start,"end":times.next(),"durationMin":cells[3],"status":cells[4],"answer":cells[5],"score":cells[6],"mode":cells[7]}),

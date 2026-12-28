@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
-mod mcp;
+use axxt::mcp;
+mod serve;
 use axxt_core::{Core, Problem, Result, Tool, VERSION, tools};
 use serde_json::{Map, Value, json};
 use std::{
@@ -12,7 +13,7 @@ use std::{
 
 fn usage() {
     println!(
-        "Agent Xuexitong {VERSION}  ·  Rust\n\n  axxt login [--no-open]      扫码登录\n  axxt mcp [--read-only]      启动 stdio MCP\n  axxt schema                 导出工具定义\n  axxt stage FILE             暂存待交文件\n  axxt import-session FILE    核实并导入本人 Python 版会话\n\n用 axxt <操作> --help 查看参数，--json 输出紧凑 JSON。"
+        "Agent Xuexitong {VERSION}  ·  Rust\n\n  axxt ui [--demo]            本机图形界面\n  axxt serve                  自托管 Web 和 HTTP MCP\n  axxt access-key             查看本机服务密钥，仅供本人使用\n  axxt login [--no-open]      扫码登录\n  axxt mcp [--read-only]      启动 stdio MCP\n  axxt schema                 导出工具定义\n  axxt stage FILE             暂存待交文件\n  axxt import-session FILE    核实并导入本人的兼容会话\n\n用 axxt <操作> --help 查看参数，--json 输出紧凑 JSON。"
     );
     for t in tools() {
         println!("  {:<22} {}", t.name.replace('_', "-"), t.description);
@@ -121,6 +122,29 @@ fn run(args: &[String]) -> Result<Option<Value>> {
             usage();
             return Ok(None);
         }
+        "health" if rest.is_empty() => {
+            use std::{io::Write, net::TcpStream};
+            let mut s =
+                TcpStream::connect_timeout(&([127, 0, 0, 1], 6176).into(), Duration::from_secs(2))?;
+            s.set_read_timeout(Some(Duration::from_secs(2)))?;
+            s.write_all(
+                b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:6176\r\nConnection: close\r\n\r\n",
+            )?;
+            let mut buffer = String::new();
+            s.take(8192).read_to_string(&mut buffer)?;
+            if !buffer.starts_with("HTTP/1.1 200 ") || !buffer.contains("\"ok\":true") {
+                return Err(Problem::new("OFFLINE", "本机服务未响应。"));
+            }
+            return Ok(Some(json!({"ok":true,"data":{"healthy":true}})));
+        }
+        "access_key" if rest.is_empty() => {
+            println!("{}", Core::from_env()?.operator_key()?);
+            return Ok(None);
+        }
+        "ui" | "serve" => {
+            runtime()?.block_on(serve::start(name == "ui", rest))?;
+            return Ok(None);
+        }
         "schema" if rest.is_empty() => {
             return Ok(Some(Value::Object(
                 tools()
@@ -194,6 +218,14 @@ fn run(args: &[String]) -> Result<Option<Value>> {
 }
 fn main() -> ExitCode {
     let mut args: Vec<_> = env::args().skip(1).collect();
+    if env::args_os()
+        .next()
+        .as_deref()
+        .and_then(|s| Path::new(s).file_stem())
+        .is_some_and(|s| s == "agent-xuexitong-mcp")
+    {
+        args.insert(0, "mcp".into());
+    }
     let compact = args.last().is_some_and(|s| s == "--json");
     if compact {
         args.pop();
