@@ -15,3 +15,13 @@
 | [Samueli924 / chaoxing](https://github.com/Samueli924/chaoxing) | 任务点处理的失败状态与回归思路 | 仅参考 |
 
 未声明允许再分发的代码不纳入仓库。GPL 项目只用于功能对照。本项目 MIT 许可仅覆盖原创部分，不替代上游作者的版权和许可。
+
+## 代码与适配
+
+随源码和 wheel 一起分发的许可文本位于 [licenses](src/agent_xuexitong/licenses/)。
+
+- [DanMo661 MIT](src/agent_xuexitong/licenses/DanMo661.txt) · 从对应版本的 client.py 选取课程、课表、作业列表、资料、活动、通知、云盘等解析和读取方法，移至 _read/client.py。删除自动登录与写入、宽松选课、重试适配器和无约束路径，更新分页、去重、日历与空结果识别。
+- [C010s2 MIT](src/agent_xuexitong/licenses/C010s2.txt) · 参考并移植作业表单、章节卡片、附件与课程播放器处理。未引入字体数据、伪装浏览器环境或模拟人类操作的代码。
+- [XueQian17654 MIT](src/agent_xuexitong/licenses/XueQian17654.txt) · 参考课程会话、消息同步与消息字段映射，适配统一的临时浏览器上下文。
+- [yjp-jdp MIT](src/agent_xuexitong/licenses/yjp-jdp.txt) · 参考扫码登录流程和草稿字段，改用按域保存的会话、受限跳转和独立的登录检查。
+- ShizkMoon 与 HEDBS 的对应版本未见明确的再分发许可。仅对照公开功能和行为测试，未复制项目源码、测试用例或数据。
