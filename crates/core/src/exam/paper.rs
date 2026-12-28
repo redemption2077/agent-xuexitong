@@ -1,0 +1,355 @@
+use super::*;
+use crate::catalog::Answer;
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Phase {
+    Instructions,
+    Answering,
+    Submitted,
+    NeedsUser,
+    Closed,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Kind {
+    Single,
+    Multiple,
+    Judge,
+    Blanks,
+    Text,
+    Unsupported,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) struct Choice {
+    pub label: String,
+    pub text: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) struct Question {
+    pub id: String,
+    pub kind: Kind,
+    pub stem: String,
+    #[serde(default)]
+    pub options: Vec<Choice>,
+    #[serde(default)]
+    pub blanks: usize,
+    #[serde(default)]
+    pub answer: Option<Answer>,
+    #[serde(default)]
+    pub has_media: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) struct Mark {
+    pub number: usize,
+    pub answered: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Page {
+    pub phase: Phase,
+    #[serde(default)]
+    pub notice: String,
+    #[serde(default)]
+    pub remaining: String,
+    #[serde(default)]
+    pub questions: Vec<Question>,
+    #[serde(default)]
+    pub navigation: Vec<ExamPage>,
+    #[serde(default)]
+    pub sheet: Vec<Mark>,
+    #[serde(default)]
+    pub can_submit: bool,
+    #[serde(default)]
+    pub can_start: bool,
+    #[serde(default)]
+    pub total: Option<usize>,
+    #[serde(default)]
+    pub busy: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Screen {
+    pub key: String,
+    pub name: String,
+    pub window_id: String,
+    pub binding: String,
+    pub page: Page,
+}
+fn invalid_answer() -> Problem {
+    err(
+        "BAD_ANSWER",
+        "请使用题目显示的选项字母、判断值、非空文本或对应空位数的数组。",
+    )
+}
+impl Question {
+    fn normalize(&self, a: &Answer) -> Result<Answer> {
+        let values = match a {
+            Answer::Text(s) => vec![s.trim().to_string()],
+            Answer::Parts(v) => v.iter().map(|s| s.trim().to_owned()).collect(),
+        };
+        if values.is_empty()
+            || values
+                .iter()
+                .any(|s| s.is_empty() || s.chars().count() > 16000 || clean(s, 16000) != *s)
+        {
+            return Err(invalid_answer());
+        }
+        let first = &values[0];
+        match self.kind {
+            Kind::Judge if values.len() == 1 => {
+                let label = match first.to_lowercase().as_str() {
+                    "正确" | "对" | "true" | "√" => "true",
+                    "错误" | "错" | "false" | "×" => "false",
+                    _ => return Err(invalid_answer()),
+                };
+                require(
+                    self.options.iter().any(|c| c.label == label),
+                    "BAD_ANSWER",
+                    "此判断选项不存在。",
+                )?;
+                Ok(Answer::Text(label.into()))
+            }
+            Kind::Single | Kind::Multiple => {
+                let mut options = BTreeSet::new();
+                if self.options.len() < 2
+                    || self.options.len() > 26
+                    || self.options.iter().any(|o| {
+                        o.label.len() != 1
+                            || !o.label.as_bytes()[0].is_ascii_uppercase()
+                            || !options.insert(o.label.as_str())
+                    })
+                {
+                    return Err(err(
+                        "UNKNOWN_WIDGET",
+                        "选项缺失或不唯一，请在官方页面核对。",
+                    ));
+                }
+                let pieces = if values.len() == 1 && self.kind == Kind::Multiple {
+                    first
+                        .chars()
+                        .filter(|c| !c.is_whitespace() && !matches!(c, ',' | '，' | '、'))
+                        .map(|c| c.to_string())
+                        .collect::<Vec<_>>()
+                } else {
+                    values
+                };
+                let mut picks = BTreeSet::new();
+                for s in &pieces {
+                    let label = s.to_ascii_uppercase();
+                    if !options.contains(label.as_str()) || !picks.insert(label) {
+                        return Err(invalid_answer());
+                    }
+                }
+                if picks.is_empty() || (self.kind == Kind::Single && picks.len() != 1) {
+                    return Err(invalid_answer());
+                }
+                if self.kind == Kind::Single {
+                    Ok(Answer::Text(
+                        picks.into_iter().next().ok_or_else(invalid_answer)?,
+                    ))
+                } else {
+                    Ok(Answer::Parts(picks.into_iter().collect()))
+                }
+            }
+            Kind::Blanks if matches!(a, Answer::Parts(_)) && values.len() == self.blanks => {
+                Ok(Answer::Parts(values))
+            }
+            Kind::Text if matches!(a, Answer::Text(_)) => Ok(Answer::Text(first.clone())),
+            Kind::Unsupported => Err(err("UNKNOWN_WIDGET", "此题需要在官方页面作答。")),
+            _ => Err(invalid_answer()),
+        }
+    }
+    pub fn answered(&self) -> bool {
+        self.answer
+            .as_ref()
+            .is_some_and(|a| self.normalize(a).is_ok())
+    }
+}
+impl Screen {
+    pub fn verify(&self) -> Result<()> {
+        if self.key.len() != 64
+            || !self.key.bytes().all(|c| c.is_ascii_hexdigit())
+            || self.name.is_empty()
+            || self.window_id.len() != 32
+            || self.binding.is_empty()
+        {
+            return Err(unknown());
+        }
+        let p = &self.page;
+        let mut ids = BTreeSet::new();
+        require(
+            p.questions.len() <= 500
+                && p.questions
+                    .iter()
+                    .all(|q| is_id(&q.id) && ids.insert(&q.id)),
+            "EXAM_STRUCTURE",
+            "题号重复或缺失，请在官方页面检查。",
+        )?;
+        require(
+            p.sheet.len() <= 500
+                && p.sheet.iter().enumerate().all(|(i, m)| m.number == i + 1)
+                && p.total.is_none_or(|n| {
+                    (1..=500).contains(&n)
+                        && n >= p.questions.len()
+                        && (p.sheet.is_empty() || n == p.sheet.len())
+                }),
+            "EXAM_STRUCTURE",
+            "答题卡编号、总数或页面题量不一致。",
+        )
+    }
+    pub fn revision(&self, scope: &str) -> Result<String> {
+        self.verify()?;
+        let mut view = self.clone();
+        // Natural countdown ticks do not invalidate a preview. Expiry changes phase.
+        view.page.remaining.clear();
+        fingerprint(&(scope, view))
+    }
+    fn marks(&self) -> Vec<Mark> {
+        let p = &self.page;
+        if !p.sheet.is_empty() {
+            return p.sheet.clone();
+        }
+        if p.total == Some(p.questions.len()) {
+            return p
+                .questions
+                .iter()
+                .enumerate()
+                .map(|(i, q)| Mark {
+                    number: i + 1,
+                    answered: q.answered(),
+                })
+                .collect();
+        }
+        vec![]
+    }
+    fn missing(&self) -> Vec<usize> {
+        self.marks()
+            .into_iter()
+            .filter_map(|m| (!m.answered).then_some(m.number))
+            .collect()
+    }
+    pub fn show(&self, scope: &str) -> Result {
+        let mut v = json!(self.page);
+        v["window_id"] = json!(self.window_id);
+        v["exam_key"] = json!(self.key);
+        v["name"] = json!(self.name);
+        v["revision"] = json!(self.revision(scope)?);
+        v["sheet"] = json!(self.marks());
+        v["missing"] = json!(self.missing());
+        v["complete_sheet"] = json!(self.complete_sheet());
+        Ok(v)
+    }
+    fn complete_sheet(&self) -> bool {
+        let marks = self.marks();
+        !marks.is_empty() && self.page.total == Some(marks.len())
+    }
+    pub fn validate(&self, scope: &str, revision: &str, op: Operation) -> Result<Operation> {
+        require(
+            revision == self.revision(scope)?,
+            "STALE",
+            "试卷或已填答案已变化，请重新读取当前页面。",
+        )?;
+        let p = &self.page;
+        require(!p.busy, "EXAM_BUSY", "平台正在保存或切页，请稍后读取。")?;
+        if op == Operation::Start {
+            require(
+                p.phase == Phase::Instructions && p.can_start,
+                "OFFICIAL_REQUIRED",
+                "请本人查看考试说明并完成必要的验证，不能重复开考。",
+            )?;
+            return Ok(op);
+        }
+        require(
+            p.phase == Phase::Answering,
+            "NOT_ANSWERING",
+            "当前窗口不在可作答阶段。",
+        )?;
+        match &op {
+            Operation::Start => unreachable!(),
+            Operation::Page(direction) => require(
+                p.navigation.contains(direction),
+                "NO_PAGE",
+                "当前页面没有这个翻页操作。",
+            )?,
+            Operation::Save(answers) => {
+                require(
+                    !answers.is_empty(),
+                    "MISSING",
+                    "请为本页至少一道题提供答案。",
+                )?;
+                let mut normalized = Answers::new();
+                for (id, answer) in answers {
+                    let q = p
+                        .questions
+                        .iter()
+                        .find(|q| q.id == *id)
+                        .ok_or_else(|| err("QUESTION_MISSING", "题号不在当前页。"))?;
+                    require(
+                        !q.stem.is_empty() || q.has_media,
+                        "EXAM_STRUCTURE",
+                        "题干不完整。",
+                    )?;
+                    let a = q
+                        .normalize(answer)
+                        .map_err(|e| e.with(json!({"question_id":id})))?;
+                    normalized.insert(id.clone(), a);
+                }
+                return Ok(Operation::Save(normalized));
+            }
+            Operation::Submit { allow_incomplete } => {
+                require(
+                    p.can_submit && self.complete_sheet(),
+                    "EXAM_REVIEW_REQUIRED",
+                    "请先打开完整答题卡或整卷预览核对。",
+                )?;
+                let missing = self.missing();
+                if !allow_incomplete && !missing.is_empty() {
+                    return Err(
+                        err("INCOMPLETE", "存在未答题，未交卷。").with(json!({"missing":missing}))
+                    );
+                }
+            }
+        }
+        Ok(op)
+    }
+    pub fn review(&self, op: &Operation) -> Result {
+        let mut data = json!({"exam":self.name,"operation":op.kind().1,"remaining":self.page.remaining,"window_id":self.window_id});
+        match op {
+            Operation::Start => {
+                data["notice"] = json!("确认后将开始计时。");
+            }
+            Operation::Page(dir) => {
+                data["direction"] = json!(dir);
+                data["notice"] = json!("切页可能触发平台暂存。");
+            }
+            Operation::Save(answers) => {
+                data["answers"] = json!(answers);
+                data["questions"] = json!(
+                    self.page
+                        .questions
+                        .iter()
+                        .filter(|q| answers.contains_key(&q.id))
+                        .collect::<Vec<_>>()
+                );
+                data["notice"] = json!("填写并尝试暂存。不会点击交卷。");
+            }
+            Operation::Submit { allow_incomplete } => {
+                data["total"] = json!(self.page.total);
+                data["missing"] = json!(self.missing());
+                data["allow_incomplete"] = json!(allow_incomplete);
+                data["sheet"] = json!(self.marks());
+                data["visible_answers"] = json!(
+                    self.page
+                        .questions
+                        .iter()
+                        .map(|q| (&q.id, &q.answer))
+                        .collect::<std::collections::BTreeMap<_, _>>()
+                );
+                data["notice"] =
+                    json!("将正式提交整份试卷，可能无法修改。请在官方窗口核对全部答案。");
+            }
+        }
+        Ok(data)
+    }
+}

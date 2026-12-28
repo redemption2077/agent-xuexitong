@@ -126,7 +126,22 @@ macro_rules! catalog {
 fn default_file() -> String {
     "file".to_string()
 }
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ExamPage {
+    Next,
+    Previous,
+    Overview,
+    Back,
+}
+
 catalog! {
+    PrepareExamOpen (prepare_exam_open, Preview, true, true, "预览打开一场本人考试。exam_key 来源于 exams。确认后打开官方入口，可能开始计时。") { exam_key:String }
+    ExamPaper (exam_paper, Read, false, true, "读取已打开的考试窗口，返回当前可见题目、已填答案、剩余时间、答题卡和 revision。不会开考或翻页。不传 window_id 时查找当前考试。") { #[serde(default)] window_id:String }
+    PrepareExamStart (prepare_exam_start, Preview, false, true, "仅当官方说明页允许时预览开始考试。确认后可能立即计时。须本人完成阅读承诺与现场核验。") { window_id:String, revision:String }
+    PrepareExamPage (prepare_exam_page, Preview, false, true, "预览翻到下一题、上一题、整卷预览或返回单题。切页可能触发平台暂存。") { window_id:String, revision:String, direction:ExamPage }
+    PrepareExamSave (prepare_exam_save, Preview, false, true, "预览填写并暂存本页答案。answers 按题号映射，使用页面显示的选项字母，填空按空位传字符串数组。不会交卷。") { window_id:String, revision:String, answers:Answers }
+    PrepareExamSubmit (prepare_exam_submit, Preview, false, true, "单独预览正式交卷，先核对本次 revision 和整卷答题卡。确认后可能无法修改。allow_incomplete 仅在本人明确要求带未答题提交时设置。") { window_id:String, revision:String, #[serde(default)] allow_incomplete:bool }
     Devices (devices, Read, false, false, "列出已配对的手机和平板。配对和撤销只能由用户在设备界面完成。") {}
     RequestFile (request_file, Local, false, false, "请求指定设备提供一份文件或照片。kind 为 file 或 photo，reason 说明用途。等待本人选择，文件只进入待交目录。") { device_id:String, reason:String, #[serde(default="default_file")] kind:String }
     TransferStatus (transfer_status, Read, false, false, "按编号查看设备请求，留空列出最近记录。received 表示已暂存，尚未上传学习通。") { #[serde(default)] request_id:String }
@@ -172,7 +187,7 @@ catalog! {
     ExportCalendar (export_calendar, File, true, true, "全学期课表保存为 iCalendar 文件，写入专用下载目录，不覆盖同名文件。") {  }
     Notices (notices, Read, true, true, "最近的个人通知，支持未读及关键词过滤，最多检索近 100 条。") { #[serde(default)] keyword: String, #[serde(default)] unread: bool, #[serde(default="default_20")] #[schemars(range(min = 1, max = 100))] limit: usize }
     Announcements (announcements, Read, true, true, "查询指定课程的公告。") { course: String }
-    Exams (exams, Read, true, true, "查询考试安排、状态和已公布的成绩。不会进入考试。") { #[serde(default)] query: String }
+    Exams (exams, Read, true, true, "查询考试安排、状态、已公布的成绩和 exam_key。仅查询列表，不进入考试。") { #[serde(default)] query: String }
     Mistakes (mistakes, Read, true, true, "课程错题集，可按词与题型过滤。") { course: String, #[serde(default)] query: String, #[serde(default)] question_type: String }
     Activities (activities, Read, true, true, "查看课堂签到、随堂练习、讨论、投票等活动的编号、参与状态和时间。") { course: String, #[serde(default)] ongoing: bool }
     Status (status, Read, false, false, "本机状态。未访问学习通，不代表会话仍有效。") {  }

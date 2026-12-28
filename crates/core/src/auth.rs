@@ -195,6 +195,8 @@ impl Core {
     pub(crate) fn save_login(&self, h: &Http, previous: Option<&Identity>, agent: &str) -> Result {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         self.check_windows(false)?;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        crate::exam::native::preflight()?;
         let who = identify(h)?;
         if let Some(old) = previous {
             assert_same(old, &who)?;
@@ -366,6 +368,8 @@ impl Core {
     pub(crate) fn logout(&self) -> Result {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         self.check_windows(true)?;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        crate::exam::native::preflight()?;
         self.clear_history()?;
         self.clear_links()?;
         clear_qr(&self.paths)?;

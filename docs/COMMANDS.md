@@ -1,6 +1,6 @@
 # 命令与 MCP 工具
 
-macOS 和 Linux 的 CLI 与 MCP 共用 51 个操作。参数后的 ∗ 表示必填。用 `axxt schema` 查看完整输入定义。
+macOS 和 Linux 的 CLI 与 MCP 共用 57 个操作。参数后的 ∗ 表示必填。用 `axxt schema` 查看完整输入定义。
 
 仅限终端的入口有 `login`、`mcp`、`demo mcp`、`ui`、`serve`、`access-key`、`health`、`import-session`、`schema`、`stage` 和 `reviewed`。配对和撤销在图形界面完成。
 
@@ -25,7 +25,8 @@ macOS 和 Linux 的 CLI 与 MCP 共用 51 个操作。参数后的 ∗ 表示必
 | `axxt download` | `ax_download` | 本机文件 | `--course`∗ `--file-id`∗ `--folder` | 从指定课程和目录下载一个已列出的资料，返回本地路径、大小、SHA-256。 |
 | `axxt drive` | `ax_drive` | 查询 | `--folder` | 列出个人云盘文件和子文件夹，使用返回的文件夹编号继续浏览。 |
 | `axxt drive-download` | `ax_drive_download` | 本机文件 | `--file-id`∗ `--folder` | 下载本人云盘中小于 500 MiB 的单个文件，保存前检查长度。 |
-| `axxt exams` | `ax_exams` | 查询 | `--query` | 查询考试安排、状态和已公布的成绩。不会进入考试。 |
+| `axxt exam-paper` | `ax_exam_paper` | 查询 | `--window-id` | 读取已打开的考试窗口，返回当前可见题目、已填答案、剩余时间、答题卡和 revision。不会开考或翻页。不传 window_id 时查找当前考试。 |
+| `axxt exams` | `ax_exams` | 查询 | `--query` | 查询考试安排、状态、已公布的成绩和 exam_key。仅查询列表，不进入考试。 |
 | `axxt export-calendar` | `ax_export_calendar` | 本机文件 | — | 全学期课表保存为 iCalendar 文件，写入专用下载目录，不覆盖同名文件。 |
 | `axxt grades` | `ax_grades` | 查询 | `--course`∗ `--limit` `--offset` | 读取已发布的作业分数。没有显示的分数保留为空，不作为零分。 |
 | `axxt homework` | `ax_homework` | 查询 | `--course`∗ `--pending` | 查询指定班级作业，返回稳定 work_id。查看详情或作答请使用 work_id。 |
@@ -39,6 +40,11 @@ macOS 和 Linux 的 CLI 与 MCP 共用 51 个操作。参数后的 ∗ 表示必
 | `axxt notices` | `ax_notices` | 查询 | `--keyword` `--limit` `--unread` | 最近的个人通知，支持未读及关键词过滤，最多检索近 100 条。 |
 | `axxt poll` | `ax_poll` | 查询 | `--activity-id`∗ `--course`∗ | 读取本人课程中投票或问卷的题干、选项和参与状态。 |
 | `axxt prepare-checkin` | `ax_prepare_checkin` | 预览或打开页面 | `--activity-id`∗ `--code` `--course`∗ `--folder` `--photo-id` `--qr-link` | 预览本人的单次现场签到。仅用老师给出的码、手势、当前二维码或本人现场照片。设备核验交官方端。 |
+| `axxt prepare-exam-open` | `ax_prepare_exam_open` | 预览或打开页面 | `--exam-key`∗ | 预览打开一场本人考试。exam_key 来源于 exams。确认后打开官方入口，可能开始计时。 |
+| `axxt prepare-exam-page` | `ax_prepare_exam_page` | 预览或打开页面 | `--direction`∗ `--revision`∗ `--window-id`∗ | 预览翻到下一题、上一题、整卷预览或返回单题。切页可能触发平台暂存。 |
+| `axxt prepare-exam-save` | `ax_prepare_exam_save` | 预览或打开页面 | `--answers`∗ `--revision`∗ `--window-id`∗ | 预览填写并暂存本页答案。answers 按题号映射，使用页面显示的选项字母，填空按空位传字符串数组。不会交卷。 |
+| `axxt prepare-exam-start` | `ax_prepare_exam_start` | 预览或打开页面 | `--revision`∗ `--window-id`∗ | 仅当官方说明页允许时预览开始考试。确认后可能立即计时。须本人完成阅读承诺与现场核验。 |
+| `axxt prepare-exam-submit` | `ax_prepare_exam_submit` | 预览或打开页面 | `--allow-incomplete` `--revision`∗ `--window-id`∗ | 单独预览正式交卷，先核对本次 revision 和整卷答题卡。确认后可能无法修改。allow_incomplete 仅在本人明确要求带未答题提交时设置。 |
 | `axxt prepare-homework` | `ax_prepare_homework` | 预览或打开页面 | `--answers`∗ `--course`∗ `--files` `--mode` `--work-id`∗ | 预览草稿或正式交卷，不上传。answers 为题号到答案的映射，填空用数组，files 为题号到待交文件名。 |
 | `axxt prepare-message` | `ax_prepare_message` | 预览或打开页面 | `--chat-id`∗ `--message`∗ | 预览发送一条指定会话的单行纯文本。实验功能，确认时会打开该会话，可能标记已读。 |
 | `axxt prepare-poll` | `ax_prepare_poll` | 预览或打开页面 | `--activity-id`∗ `--answers`∗ `--course`∗ | 预览自己在进行中的投票或问卷中的选择。以题号为键，多选用选项 value 数组。 |

@@ -1,3 +1,4 @@
+import { createExamUI } from './exams.js'
 // Agent Xuexitong. No third-party scripts, analytics, fonts or persistent course cache.
 const $ = (s) => document.querySelector(s)
 const app = $('#app'),
@@ -11,6 +12,7 @@ const path = {
   home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
   book: 'M12 6q-4-3-10-2v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15',
   cal: 'M7 2v4m10-4v4M3 9h18M5 4h14q2 0 2 2v13q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM7 13h2m4 0h4M7 17h2',
+  exam: 'M5 3h11l3 3v15H5ZM9 8h4m-4 4h6m-6 4h4',
   work: 'M8 4H6q-2 0-2 2v13q0 2 2 2h12q2 0 2-2V6q0-2-2-2h-2M8 3h8v4H8ZM8 14l3 3 5-6',
   bell: 'M5 11c0-9 14-9 14 0 0 4 2 5 2 7H3c0-2 2-3 2-7Zm5 10h4M12 2v2',
   file: 'M3 5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1ZM3 10h18',
@@ -62,6 +64,7 @@ const heroArt = `<svg class="art" viewBox="0 0 460 172" fill="none" preserveAspe
 </svg>`
 const pages = {
   home: '今天',
+  exam: '考试',
   book: '我的课程',
   cal: '课程表',
   work: '作业',
@@ -291,7 +294,7 @@ function navigation(key, small = false) {
 function more() {
   modal(
     '更多',
-    ['cal', 'bell', 'file', 'message', 'agent', 'grid', 'account']
+    ['exam', 'cal', 'bell', 'file', 'message', 'agent', 'grid', 'account']
       .filter((k) => k !== 'message' || available('chats'))
       .map((k) => navigation(k))
       .join(''),
@@ -300,7 +303,7 @@ function more() {
 function frame() {
   const account = state.info.status.data?.account,
     who = account?.name || '未登录'
-  const main = ['home', 'book', 'cal', 'work', 'bell', 'file', 'message'].filter(
+  const main = ['home', 'book', 'cal', 'work', 'exam', 'bell', 'file', 'message'].filter(
     (k) => k !== 'message' || available('chats'),
   )
   app.innerHTML = `<div class="layout"><aside class="sidebar">${brand}
@@ -318,6 +321,7 @@ async function refresh() {
   await boot()
 }
 async function go(page) {
+  if (examUI.guard(page)) return
   close()
   actions.clear()
   state.page = page
@@ -332,6 +336,7 @@ async function go(page) {
       book: coursesView,
       cal: calendar,
       work: assignments,
+      exam: examUI.route,
       bell: notices,
       file: files,
       message: chats,
@@ -485,7 +490,7 @@ function shortcuts() {
     ['cal', '查课表', () => go('cal')],
     ['work', '查成绩', () => tool('grades')],
     ['stats', '看进度', () => progress()],
-    ['doc', '考试安排', () => follow('exams', {}, '考试安排')],
+    ['doc', '考试安排', () => go('exam')],
   ]
     .map(([k, t, fn], i) => item(badge(k, [0, 1, 3, 2][i]) + esc(t), fn, ''))
     .join('')}</div>`
@@ -949,6 +954,10 @@ const labels = {
   ticket: '确认凭据',
   target: '预览对象',
   window_id: '窗口编号',
+  exam_key: '考试标识',
+  revision: '页面版本',
+  direction: '切页方式',
+  allow_incomplete: '保留未答题交卷',
   ref: '附件标识',
   search: '查找文件',
   device_id: '设备编号',
@@ -957,6 +966,9 @@ const labels = {
   kind: '文件类型',
 }
 const inputNames = {
+  previous: '上一题',
+  overview: '整卷预览',
+  back: '返回单题',
   draft: '保存草稿',
   submit: '正式提交',
   week: '整周',
@@ -978,7 +990,7 @@ function tool(name, preset = {}) {
     if (v.type === 'boolean')
       body += `<label class="row"><input type="checkbox" ${attr} ${value ? 'checked' : ''}>${label}</label>`
     else if (v.enum || k === 'kind')
-      body += `<label>${label}<select ${attr}>${(v.enum || ['file', 'photo']).map((x) => `<option value="${esc(x)}" ${x === value ? 'selected' : ''}>${esc(inputNames[x] || x)}</option>`).join('')}</select></label>`
+      body += `<label>${label}<select ${attr}>${(v.enum || ['file', 'photo']).map((x) => `<option value="${esc(x)}" ${x === value ? 'selected' : ''}>${esc(k === 'direction' && x === 'next' ? '下一题' : inputNames[x] || x)}</option>`).join('')}</select></label>`
     else if (v.type === 'string' || v.type === 'integer')
       body += `<label>${label}<input ${attr} type="${v.type === 'integer' ? 'number' : k === 'code' || k === 'qr_link' ? 'password' : 'text'}" value="${esc(value)}" autocomplete="off"></label>`
     else
@@ -1322,4 +1334,23 @@ async function devices() {
    ${!state.info.read_only && state.info.local && !state.info.demo ? (await connected()) + btn('仅作为辅助设备使用', companionOnly, 'btn-outline', 'phone') : ''}
   </div>`
 }
+const examUI = createExamUI({
+  call,
+  available,
+  state,
+  go,
+  modal,
+  close,
+  esc,
+  btn,
+  item,
+  badge,
+  pill,
+  hint,
+  busy,
+  empty,
+  panel,
+  pretty,
+  toast,
+})
 boot()

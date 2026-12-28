@@ -1,4 +1,4 @@
-//! Native apps receive a loopback URL, never an account cookie.
+//! The local UI receives only a loopback URL. The native exam view has its own private, in-process transport.
 //! Single process, one server and one private data root per installation.
 use axxt::{Host, Options};
 use axxt_core::{Core, Paths, Problem, random_id};
@@ -53,6 +53,31 @@ mod ios {
         ptr,
         sync::OnceLock,
     };
+    /// The caller must release each non-null result once with axxt_exam_free.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn axxt_exam_fetch() -> *mut c_char {
+        axxt_core::exam_request()
+            .and_then(|s| CString::new(s).ok())
+            .map_or(ptr::null_mut(), CString::into_raw)
+    }
+    /// # Safety
+    /// The pointer must be a fresh result of axxt_exam_fetch or null.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn axxt_exam_free(p: *mut c_char) {
+        if !p.is_null() {
+            drop(unsafe { CString::from_raw(p) });
+        }
+    }
+    /// # Safety
+    /// input points to a valid NUL-terminated string for the duration of this call.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn axxt_exam_deliver(input: *const c_char) {
+        if !input.is_null()
+            && let Ok(s) = unsafe { CStr::from_ptr(input) }.to_str()
+        {
+            axxt_core::exam_reply(s);
+        }
+    }
     /// # Safety
     /// path must be a valid NUL-terminated UTF-8 C string for the duration of the call.
     /// The result is borrowed from the process. The caller must not free it.
@@ -77,6 +102,26 @@ mod android {
         objects::{JClass, JString},
         sys::{jboolean, jstring},
     };
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_org_axxt_client_ExamView_fetch(
+        env: JNIEnv<'_>,
+        _class: JClass<'_>,
+    ) -> jstring {
+        axxt_core::exam_request()
+            .and_then(|v| env.new_string(v).ok())
+            .map_or(std::ptr::null_mut(), |v| v.into_raw())
+    }
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_org_axxt_client_ExamView_deliver(
+        mut env: JNIEnv<'_>,
+        _class: JClass<'_>,
+        input: JString<'_>,
+    ) {
+        if let Ok(v) = env.get_string(&input) {
+            let s: String = v.into();
+            axxt_core::exam_reply(&s);
+        }
+    }
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_org_axxt_client_MainActivity_start(
         mut env: JNIEnv<'_>,

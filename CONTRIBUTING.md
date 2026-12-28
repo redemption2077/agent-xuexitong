@@ -21,6 +21,16 @@ cargo run --locked -p axxt -- ui --demo
 cargo run --locked --quiet -p axxt --example reference > docs/COMMANDS.md
 ```
 
+## 离线考试界面测试
+
+安装可选的 Node.js 开发依赖后，从仓库运行以下命令。脚本只启动独立的离线演示，不使用个人会话。可用 AXXT_UI_CAPTURE 指定离线截图目录。
+
+```sh
+npm install --no-save --package-lock=false --ignore-scripts playwright-core@1.66.1
+cargo build --locked -p axxt
+node scripts/test-exam-ui.cjs
+```
+
 ## 增加功能
 
 1. 在工具目录声明类型、参数、读写范围和是否联网。优先使用稳定的课程、班级和任务编号，不接受 Agent 提供任意平台接口或任意本机路径。

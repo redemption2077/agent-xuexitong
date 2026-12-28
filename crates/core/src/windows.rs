@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 use url::Url;
-fn name(id: &str) -> Result<String> {
+pub(crate) fn name(id: &str) -> Result<String> {
     require(
         id.len() == 32
             && id
@@ -67,7 +67,7 @@ fn selected(rows: &[Value], job: &str) -> Result<Vec<Value>> {
     Ok(seq)
 }
 impl Core {
-    fn windows(&self) -> Result<Vec<String>> {
+    pub(crate) fn windows(&self) -> Result<Vec<String>> {
         let mut names = vec![];
         for entry in std::fs::read_dir(self.paths.root())? {
             let n = entry?.file_name().to_string_lossy().to_string();
@@ -121,6 +121,15 @@ impl Core {
                 "窗口登录状态已改变。",
             )?;
             let mut b = Browser::authorized(&client, true)?;
+            if data["mode"] == "exam" {
+                return crate::exam::desktop::serve(
+                    &client,
+                    key,
+                    &payload["entry"],
+                    &mut data,
+                    &mut b,
+                );
+            }
             let course = client.course(&string(&payload["course"]))?;
             let start = Instant::now();
             let mut step = |status: &str,
@@ -313,7 +322,7 @@ impl Client<'_> {
         }
         Ok(string(&self.activity(c, aid, false)?["title"]))
     }
-    fn window(&self, key: &str) -> Result {
+    pub(crate) fn window(&self, key: &str) -> Result {
         let mut d = self
             .app
             .paths
@@ -328,6 +337,11 @@ impl Client<'_> {
     pub fn window_status(&self, key: &str, stop: bool) -> Result {
         let mut d = self.window(key)?;
         if stop && live(&d) {
+            require(
+                d["mode"] != "exam",
+                "EXAM_ACTIVE",
+                "请在官方考试窗口中检查保存和交卷状态后自行关闭，关闭窗口不代表交卷。",
+            )?;
             self.app
                 .paths
                 .write(&format!("{}.stop", name(key)?), b"stop")?;
@@ -340,23 +354,27 @@ impl Client<'_> {
     }
     pub fn open_window(&self, kind: &str, payload: &Value) -> Result {
         chromium()?;
-        let c = self.course(&string(&payload["course"]))?;
-        if kind == "study" {
-            let seq = selected(
-                &self.jobs(&c, &string(&payload["chapter"]), true)?,
-                &string(&payload["job"]),
-            )?;
-            require(
-                json!(seq) == payload["sequence"],
-                "STALE",
-                "学习内容已改变。",
-            )?;
+        if kind == "exam" {
+            crate::exam::desktop::preflight(self)?;
         } else {
-            require(
-                self.course_title(&c, &string(&payload["activity"]))? == payload["title"],
-                "STALE",
-                "活动信息已改变。",
-            )?;
+            let c = self.course(&string(&payload["course"]))?;
+            if kind == "study" {
+                let seq = selected(
+                    &self.jobs(&c, &string(&payload["chapter"]), true)?,
+                    &string(&payload["job"]),
+                )?;
+                require(
+                    json!(seq) == payload["sequence"],
+                    "STALE",
+                    "学习内容已改变。",
+                )?;
+            } else {
+                require(
+                    self.course_title(&c, &string(&payload["activity"]))? == payload["title"],
+                    "STALE",
+                    "活动信息已改变。",
+                )?;
+            }
         }
         self.app.check_windows(false)?;
         let key = random_id()?;
@@ -396,6 +414,13 @@ impl Client<'_> {
         thread::spawn(move || {
             let _ = worker.wait();
         });
+        if kind == "exam" {
+            let failed = matches!(status.as_str(), "failed" | "stopped" | "interrupted");
+            return Ok(
+                json!({"state":if failed{"uncertain"}else if status=="waiting_user"{"opened"}else{"accepted"},
+                "window_id":key,"status":status,"message":if failed{"考试窗口未正常启动，请核实平台状态，勿重复进入。"}else{"已请求进入考试，请查看官方窗口。用 exam_paper 读取当前页面，平台可能已经计时。"}}),
+            );
+        }
         let state = match status.as_str() {
             "failed" | "stopped" => "rejected",
             "playing" | "reading" | "waiting_user" => "opened",

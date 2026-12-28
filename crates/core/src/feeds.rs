@@ -217,11 +217,14 @@ impl Client<'_> {
         Ok(json!(rows))
     }
     pub fn exams(&self, query: &str) -> Result {
-        let page = self
-            .http
-            .get("https://mooc1-api.chaoxing.com/exam-ans/exam/test/examcode/examlist")
-            .text()?;
-        let doc = Html::parse_document(&page);
+        let page = self.http.get(crate::exam::LIST).single().send()?;
+        require(
+            page.status == 200,
+            "EXAM_LIST",
+            "考试列表发生跳转，请核对登录状态。",
+        )?;
+        let page = page.text()?;
+        let doc = Html::parse_document(page);
         let (mut rows, mut failed) = (Vec::new(), 0);
         let tr = sel("tr.dataTr");
         let td = sel("td");
@@ -235,7 +238,10 @@ impl Client<'_> {
         for row in doc.select(&tr) {
             let cells = row.select(&td).map(text).collect::<Vec<_>>();
             match exam(&cells) {
-                Some(v) if string(&v["name"]).contains(query) => rows.push(v),
+                Some(mut v) if string(&v["name"]).contains(query) => {
+                    v["exam_key"] = json!(crate::exam::exam_key(&self.owner, &v)?);
+                    rows.push(v)
+                }
                 None => failed += 1,
                 _ => {}
             }

@@ -25,6 +25,9 @@ companion.json
 companion-mode.json
 term-*.json
 window-*.json*
+ex-*.sock
+demo-exam.json
+demo-exam-completed
 account.lock
 operator.lock
 worker.lock

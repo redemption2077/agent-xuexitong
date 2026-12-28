@@ -15,6 +15,7 @@ public final class MainActivity extends Activity {
     static { System.loadLibrary("axxt_mobile"); }
     private static native String start(String privateRoot, boolean demo);
     private WebView view;
+    private ExamView examView;
     private volatile Uri origin;
     private ValueCallback<Uri[]> picker;
     private static final int PICK = 501;
@@ -91,6 +92,7 @@ public final class MainActivity extends Activity {
                     setContentView(message);return;
                 }
                 origin=Uri.parse(url);
+                examView=new ExamView(this,root,view);
                 view.loadUrl(url);
             });
         },"axxt-start").start();
@@ -111,6 +113,7 @@ public final class MainActivity extends Activity {
         picker.onReceiveValue(uri==null?null:new Uri[]{uri});picker=null;
     }
     @Override protected void onDestroy(){
+        if(examView!=null)examView.destroy();
         if(picker!=null)picker.onReceiveValue(null);
         if(view!=null)view.destroy();
         CaptureProvider.file(this).delete();

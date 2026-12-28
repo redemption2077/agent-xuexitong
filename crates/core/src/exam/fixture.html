@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<title>Offline exam fixture</title>
+<h1 class="examTitle">模拟课</h1>
+<span class="countdown">59:00</span><span role="status"></span>
+<input type="hidden" name="testPaperId" value="880">
+<input type="hidden" name="testUserRelationId" value="118">
+<input type="hidden" name="userId" value="101">
+<input type="hidden" name="questionCount" value="5">
+<main>
+<div class="questionLi" data="41">
+  <h3 class="mark_name">选出蓝色。<button onclick="window.fake=true">交卷</button></h3>
+  <input type="hidden" name="typeName41" value="单选题">
+  <input type="hidden" name="answer41" id="answer41" value="">
+  <div class="stem_answer">
+   <div class="answerBg" onclick="answer41.value='D'"><span class="num_option" data="D">A</span><span class="answer_p">蓝色</span></div>
+   <div class="answerBg" onclick="answer41.value='A'"><span class="num_option" data="A">B</span><span class="answer_p">红色</span></div>
+  </div>
+</div>
+<div class="questionLi" data="42" typename="多选题">
+  <h3 class="mark_name">选出两项。</h3>
+  <label><input type="checkbox" value="A"><span class="num_option_dx">A</span>甲</label>
+  <label><input type="checkbox" value="B"><span class="num_option_dx">B</span>乙</label>
+  <label><input type="checkbox" value="C"><span class="num_option_dx">C</span>丙</label>
+</div>
+<div class="questionLi" data="43" typename="判断题">
+  <h3 class="mark_name">光源会影响色彩。</h3>
+  <label><input type="radio" name="yn" value="true"><span class="num_option">对</span></label>
+  <label><input type="radio" name="yn" value="false"><span class="num_option">错</span></label>
+</div>
+<div class="questionLi" data="44" typename="填空题"><div class="mark_name">补全两空</div><textarea></textarea><input type="text"></div>
+<div class="questionLi" data="45" typename="简答题"><div class="mark_name">用一句话回答。</div><div contenteditable="true"></div></div>
+</main>
+<button onclick="window.saves=(window.saves||0)+1;document.querySelector('[role=status]').textContent='暂存成功'">暂时保存</button>
+<button onclick="document.querySelector('.dialog').hidden=false">去交卷</button>
+<div class="dialog" hidden>确认交卷？
+  <button onclick="window.submits=(window.submits||0)+1;this.parentElement.hidden=true;document.querySelector('main').innerHTML='<div class=submit-success>完成</div>'">确定</button>
+</div>
+</html>

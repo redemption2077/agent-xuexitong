@@ -11,6 +11,9 @@ mod attendance;
 mod chapters;
 mod demo;
 mod dom;
+mod exam;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use exam::native::{deliver as exam_reply, next_command as exam_request};
 mod feeds;
 mod files;
 mod forms;
@@ -113,6 +116,26 @@ impl Client<'_> {
             Notices(q) => self.notices(&q.keyword, q.unread, q.limit),
             Announcements(q) => self.announcements(&q.course),
             Exams(q) => self.exams(&q.query),
+            PrepareExamOpen(q) => self.prepare_exam_open(&q.exam_key),
+            ExamPaper(q) => self.exam_paper(&q.window_id),
+            PrepareExamStart(q) => {
+                self.prepare_exam(&q.window_id, &q.revision, exam::Operation::Start)
+            }
+            PrepareExamPage(q) => self.prepare_exam(
+                &q.window_id,
+                &q.revision,
+                exam::Operation::Page(q.direction),
+            ),
+            PrepareExamSave(q) => {
+                self.prepare_exam(&q.window_id, &q.revision, exam::Operation::Save(q.answers))
+            }
+            PrepareExamSubmit(q) => self.prepare_exam(
+                &q.window_id,
+                &q.revision,
+                exam::Operation::Submit {
+                    allow_incomplete: q.allow_incomplete,
+                },
+            ),
             Mistakes(q) => self.mistakes(&q.course, &q.query, &q.question_type),
             Activities(q) => self.activities(&q.course, q.ongoing),
             Homework(q) => self.homework(&q.course, q.pending),

@@ -153,6 +153,10 @@ impl Client<'_> {
             "message" => self.commit_message(&body),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             "window" | "study" => self.open_window(&kind, &body),
+            "exam_open" => self.commit_exam_open(&body),
+            "exam_start" | "exam_page" | "exam_save" | "exam_submit" => {
+                self.commit_exam(&kind, &body)
+            }
             "poll" => self.commit_poll(&body),
             "checkin" => self.commit_checkin(&body),
             _ => Err(err("UNKNOWN", "未知操作类型。")),
@@ -161,7 +165,7 @@ impl Client<'_> {
             Ok(r)
                 if matches!(
                     r["state"].as_str(),
-                    Some("verified" | "uncertain" | "accepted" | "rejected" | "opened")
+                    Some("verified" | "uncertain" | "accepted" | "rejected" | "opened" | "stale")
                 ) =>
             {
                 r
@@ -174,7 +178,7 @@ impl Client<'_> {
             }
         };
         let mut summary = json!({});
-        for k in ["state", "message", "code", "verified"] {
+        for k in ["state", "message", "code", "verified", "window_id", "phase"] {
             if !result[k].is_null() {
                 summary[k] = result[k].clone();
             }

@@ -220,6 +220,62 @@ impl Browser {
         }
         Err(browser_error())
     }
+    pub(crate) fn exited(&mut self) -> bool {
+        self.child.try_wait().ok().flatten().is_some()
+    }
+    pub(crate) fn only_exam_list(&mut self) -> bool {
+        let session = std::mem::take(&mut self.session);
+        let tabs = self.cdp("Target.getTargets", json!({}));
+        self.session = session;
+        tabs.is_ok_and(|t| {
+            t["targetInfos"].as_array().is_some_and(|rows| {
+                rows.iter().filter(|t| t["type"] == "page").all(|t| {
+                    t["url"]
+                        .as_str()
+                        .is_some_and(|s| s.split(['?', '#']).next() == Some(crate::exam::LIST))
+                })
+            })
+        })
+    }
+    /// Only follow an exam tab opened in this isolated browser. Never attach to an external profile.
+    pub(crate) fn exam_tab(&mut self) -> Result<bool> {
+        let session = std::mem::take(&mut self.session);
+        let result = self.cdp("Target.getTargets", json!({}));
+        self.session = session;
+        let targets = result?;
+        let mut candidates = targets["targetInfos"]
+            .as_array()
+            .ok_or_else(browser_error)?
+            .iter()
+            .filter(|t| {
+                t["type"] == "page"
+                    && t["url"].as_str().is_some_and(|s| {
+                        crate::exam::desktop::official_exam(s)
+                            && s.split(['?', '#']).next() != Some(crate::exam::LIST)
+                    })
+            });
+        let Some(tab) = candidates.next() else {
+            return Ok(false);
+        };
+        require(
+            candidates.next().is_none(),
+            "EXAM_AMBIGUOUS",
+            "存在多个考试页面，请保留单一官方窗口。",
+        )?;
+        if tab["attached"] != true {
+            let prior = std::mem::take(&mut self.session);
+            let new = self.cdp(
+                "Target.attachToTarget",
+                json!({"targetId":tab["targetId"],"flatten":true}),
+            );
+            self.session = prior;
+            self.session = new?["sessionId"]
+                .as_str()
+                .ok_or_else(browser_error)?
+                .to_owned();
+        }
+        Ok(true)
+    }
     pub fn authorized(c: &Client<'_>, visible: bool) -> Result<Self> {
         require(
             !c.app.is_demo(),

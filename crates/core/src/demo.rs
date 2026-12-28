@@ -142,7 +142,11 @@ impl Wire for Campus {
             "/mooc2-ans/mycourse/coursenotices"=>r#"<ul class=course-details><li><span class=label>课程公告：</span><div class=right-box>本周请准备一份小组练习。</div></li></ul>"#.into(),
             "/mooc2-ans/wrongque/page"=>r#"<input id="stuId" value="101">"#.into(),
             "/mooc2-ans/wrongque/data"=>r#"<div class="wrong-item"><b class="type">判断</b><p class="stem">蓝色通常属于冷色。</p><span class="answer">对</span></div>"#.into(),
-            "/exam-ans/exam/test/examcode/examlist"=>format!(r#"<table><tr class="dataTr"><td>1</td><td>色彩基础 · 单元练习</td><td>{tomorrow} 14:00 至 {tomorrow} 15:00</td><td>60</td><td>未开始</td><td>未答</td><td>—</td><td>在线</td></tr></table>"#),
+            "/exam-ans/exam/test/examcode/examlist"=>{
+                let done=self._dir.path().join("sandbox/demo-exam-completed").is_file();
+                let response=if done{"已交卷"}else{"未答"};
+                format!(r#"<table><tr class="dataTr"><td>1</td><td>色彩基础 · 单元练习</td><td>{today} 00:00 至 {tomorrow} 23:59</td><td>60</td><td>进行中</td><td>{response}</td><td>—</td><td>在线</td></tr></table>"#)
+            },
             "/mooc2/work/list"=>{
                 let status=if self.submitted.load(SeqCst) && course=="11" {"待批阅"}else{"未交"};
                 let (name,wid)=match course.as_str(){"11"=>("冷暖色对比练习","81"),"12"=>("短篇小说读书札记","82"),"13"=>("函数与极限 · 第三次作业","83"),_=>return Ok(stream("<p>暂无作业</p>"))};

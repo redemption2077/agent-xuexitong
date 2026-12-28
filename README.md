@@ -8,11 +8,11 @@ Agent Xuexitong 是开源第三方学习通客户端。你可以直接在常用�
 
 Rust 共享核心 · MCP 优先 · CLI · macOS · Android · iOS · Docker
 
-[快速上手](#快速上手) · [接入 Agent](#接入-agent) · [51 个工具](docs/COMMANDS.md) · [手机协作](docs/DEVICES.md) · [自托管](docs/HOSTING.md) · [验证范围](docs/REVIEW.md) · [上游署名](THIRD_PARTY.md)
+[快速上手](#快速上手) · [接入 Agent](#接入-agent) · [57 个工具](docs/COMMANDS.md) · [独立考试](docs/EXAMS.md) · [功能覆盖](docs/COVERAGE.md) · [手机协作](docs/DEVICES.md) · [自托管](docs/HOSTING.md) · [验证范围](docs/REVIEW.md) · [上游署名](THIRD_PARTY.md)
 
 ![离线演示首页，包含虚构的课程、作业和通知](docs/images/desktop.png)
 
-> **0.2.0-alpha.1** · 我们的目标是做最强的开源第三方学习通客户端，最终完整替代官方客户端。当前仍有功能和学校特有流程未覆盖。请保留官方客户端供身份核验、特殊活动和实际结果核对。本项目独立开发，与超星及学校无隶属关系。
+> **0.2.0-alpha.2** · 我们的目标是做最强的开源第三方学习通客户端，最终完整替代官方客户端。当前仍有功能和学校特有流程未覆盖。请保留官方客户端供身份核验、特殊活动和实际结果核对。本项目独立开发，与超星及学校无隶属关系。
 
 ## 快速上手
 
@@ -25,7 +25,7 @@ cargo install --locked --path crates/axxt
 axxt ui --demo
 ```
 
-演示使用独立临时目录和虚构数据。打开「我的课程 → 色彩与构成 → 课程作业 → 冷暖色对比练习」，可以从读题一路体验到预览和回查。退出进程时丢弃演示状态。
+演示使用独立临时目录和虚构数据。打开「我的课程 → 色彩与构成 → 课程作业 → 冷暖色对比练习」，可以从读题一路体验到预览和回查。也可以点击「考试 → 色彩基础 · 单元练习」，体验五种题型的单题作答、整卷预览、暂存、漏答检查与交卷回查。退出进程时丢弃演示状态。
 
 使用本人账号时，执行 `axxt ui` 后扫码，或直接运行以下命令。
 
@@ -77,13 +77,20 @@ MCP 初始化时提供[内置提示词](crates/core/src/instructions.txt)。区�
 | 作业与测验 | `assignment`、`prepare-homework`、`quiz`、`prepare-quiz` | 常见题型、附件、草稿、正式提交和平台回查 |
 | 课堂 | `activities`、`checkin-info`、`poll` | 本人现场签到、问卷和投票。设备核验交给本人 |
 | 资源 | `materials`、`download`、`drive`、`inbox` | 课程资料、个人云盘和用户指定的待交文件 |
-| 复习 | `exams`、`grades`、`mistakes` | 考试安排、已公布成绩和错题。考试安排查询不会进入考试 |
+| 独立考试 | `exams`、`exam-paper`、`prepare-exam-*` | 进场、开考、读题、翻页、暂存、答题卡核对、正式交卷和回查。依赖兼容的官方网页，尚未真实联调 |
+| 复习 | `grades`、`mistakes` | 作业成绩和错题 |
 | 浏览器 | `prepare-study`、`prepare-window`、`messages` | 桌面独立学习窗口与实验性网页消息，依赖本机 Chromium |
 | 跨设备 | `devices`、`request-file`、`transfer-status`、`cancel-transfer` | 手机按请求提供一份指定文件或照片，主机保存副本 |
 
 完整参数见[工具参考](docs/COMMANDS.md)。可用 `axxt schema` 导出 JSON Schema。课程重名时使用 `courses` 返回的 `key`。`complete=false` 时检查 `errors` 和 `next_offset`。
 
-## 一次提交的生命周期
+## 考试与章节测验
+
+独立考试使用专门的[考试流程](docs/EXAMS.md)。查询安排不会进入试卷，确认进入后可能开始计时。填写答案、平台暂存与正式交卷分开处理。常见单选、多选、判断、填空和简答题可以在同一个界面操作。桌面使用独立 Chromium 窗口，移动端使用原生应用内的独立 WebView。
+
+![离线试卷和答题卡，含虚构数据](docs/images/exam.png)
+
+## 一次作业提交的生命周期
 
 1. 通过 `homework` 核对课程和作业编号。普通详情读取不会跟随跳转进入作答页。明确要求进入时再传 `--open-form`，平台可能记录开始时间。
 2. 使用 `prepare-homework` 预览。默认是草稿。正式交卷指定 `--mode submit`。要添加附件，先在本机运行 `axxt stage "./作品.pdf"`，再以题号映射到待交文件名。

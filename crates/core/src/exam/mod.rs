@@ -1,0 +1,285 @@
+//! A timed exam has its own lifecycle. Neither a list query nor a preview opens a paper.
+//! The official client remains responsible for its timer, eligibility and remote writes.
+use crate::{
+    auth::Client,
+    catalog::{Answers, ExamPage},
+    common::*,
+    journal::Preview,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+mod controller;
+mod demo;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) mod desktop;
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+pub(crate) mod native;
+mod paper;
+
+use paper::{Phase, Screen};
+
+pub(crate) const LIST: &str = "https://mooc1-api.chaoxing.com/exam-ans/exam/test/examcode/examlist";
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "op", content = "input", rename_all = "snake_case")]
+pub(crate) enum Operation {
+    Start,
+    Page(ExamPage),
+    Save(Answers),
+    Submit { allow_incomplete: bool },
+}
+impl Operation {
+    fn kind(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Start => ("exam_start", "开始考试"),
+            Self::Page(_) => ("exam_page", "切换试卷页面"),
+            Self::Save(_) => ("exam_save", "填写并暂存本页答案"),
+            Self::Submit { .. } => ("exam_submit", "正式交卷"),
+        }
+    }
+}
+pub(crate) fn exam_key(owner: &str, row: &Value) -> Result<String> {
+    // The row number, score and participation status can change after a refresh.
+    fingerprint(&(
+        owner,
+        &row["name"],
+        &row["start"],
+        &row["end"],
+        &row["durationMin"],
+        &row["mode"],
+    ))
+}
+
+fn completed(row: &Value) -> bool {
+    ["answer", "status"].iter().any(|k| {
+        matches!(
+            row[*k].as_str(),
+            Some("已交卷" | "已提交" | "已完成" | "已批阅" | "待批阅" | "已批改" | "已交")
+        )
+    })
+}
+fn recorded(row: &Value) -> bool {
+    let answer = string(&row["answer"]);
+    matches!(
+        answer.as_str(),
+        "已提交" | "已交卷" | "已交" | "已完成" | "待批阅" | "已批阅" | "已批改"
+    ) || (matches!(answer.as_str(), "" | "-" | "—")
+        && matches!(
+            row["status"].as_str(),
+            Some("已交卷" | "已提交" | "已批阅" | "待批阅")
+        ))
+}
+fn eligible(row: &Value) -> Result<()> {
+    let state = string(&row["status"]);
+    require(
+        !completed(row)
+            && ![
+                "已结束",
+                "未开始",
+                "已截止",
+                "未开放",
+                "已关闭",
+                "不可参加",
+                "已过期",
+                "禁止进入",
+            ]
+            .iter()
+            .any(|t| state.contains(t)),
+        "EXAM_UNAVAILABLE",
+        "当前考试尚未开放、已交卷或已结束。",
+    )?;
+    require(
+        !["监考", "人脸", "专用客户端", "锁屏", "仅限手机"]
+            .iter()
+            .any(|s| string(&row["mode"]).contains(s)),
+        "OFFICIAL_REQUIRED",
+        "这场考试需要本人使用指定的客户端或完成现场核验。",
+    )
+}
+
+impl Client<'_> {
+    fn exam_entry(&self, key: &str) -> Result {
+        require(
+            key.len() == 64 && key.bytes().all(|x| x.is_ascii_hexdigit()),
+            "INVALID_INPUT",
+            "请使用 exams 返回的 exam_key。",
+        )?;
+        let r = self.exams("")?;
+        let mut hits = r["items"]
+            .as_array()
+            .ok_or_else(unknown)?
+            .iter()
+            .filter(|i| i["exam_key"] == key);
+        let row = hits
+            .next()
+            .ok_or_else(|| err("EXAM_MISSING", "考试已变化或不存在，请刷新考试列表。"))?;
+        require(
+            hits.next().is_none(),
+            "EXAM_AMBIGUOUS",
+            "存在多条完全相同的考试安排，不能唯一定位。",
+        )?;
+        Ok(row.clone())
+    }
+    pub fn prepare_exam_open(&self, key: &str) -> Result {
+        let row = self.exam_entry(key)?;
+        eligible(&row)?;
+        if !self.app.is_demo() {
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            {
+                crate::browser::chromium()?;
+                self.app.check_windows(false)?;
+            }
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            native::preflight()?;
+            #[cfg(not(any(
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "ios",
+                target_os = "android"
+            )))]
+            return Err(err(
+                "DESKTOP_REQUIRED",
+                "本机没有独立考试浏览器，请使用桌面主机或官方入口。",
+            ));
+        }
+        let display = json!({"exam":row,"notice":"确认将打开官方考试入口，可能立即计时或消耗一次作答机会。请勿同时在多个设备作答。"});
+        Preview {
+            client: self,
+            kind: "exam_open",
+            target: json!(["exam", key]),
+            label: format!(
+                "进入考试 · {} · {}",
+                string(&row["name"]),
+                string(&row["start"])
+            ),
+            payload: json!({"key":key,"snapshot":fingerprint(&row)?}),
+            display,
+            ttl: 90,
+        }
+        .save()
+    }
+    pub fn commit_exam_open(&self, b: &Value) -> Result {
+        let row = self.exam_entry(&string(&b["key"]))?;
+        eligible(&row)?;
+        require(
+            fingerprint(&row)? == b["snapshot"],
+            "STALE",
+            "考试信息已变化，请重新核对。",
+        )?;
+        if self.app.is_demo() {
+            return demo::open(self, &row);
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        return self.open_window("exam", &json!({"entry":row}));
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        return native::open(self, &row);
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "ios",
+            target_os = "android"
+        )))]
+        Err(err("DESKTOP_REQUIRED", "此端不支持独立考试窗口。"))
+    }
+    fn exam_view(&self, id: &str) -> Result<Screen> {
+        if self.app.is_demo() {
+            return demo::inspect(self, id);
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        return desktop::inspect(self, id);
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        return native::inspect(self, id);
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "ios",
+            target_os = "android"
+        )))]
+        Err(err("DESKTOP_REQUIRED", "请在启动考试的主机上继续。"))
+    }
+    pub fn exam_paper(&self, id: &str) -> Result {
+        let state = self.exam_view(id)?;
+        state.show(&self.scope)
+    }
+    pub fn prepare_exam(&self, id: &str, revision: &str, op: Operation) -> Result {
+        require(
+            !id.is_empty() && !revision.is_empty(),
+            "INVALID_INPUT",
+            "请提供本次窗口编号和页面版本。",
+        )?;
+        let state = self.exam_view(id)?;
+        let normalized = state.validate(&self.scope, revision, op)?;
+        let (kind, action) = normalized.kind();
+        let display = state.review(&normalized)?;
+        let label = format!("{action} · {} [{}]", state.name, &state.key[..12]);
+        Preview{client:self,kind,target:json!(["exam",state.key]),label,
+            payload:json!({"window":id,"key":state.key,"revision":revision,"operation":normalized}),
+            display,ttl:if kind=="exam_submit"{45}else{90}}.save()
+    }
+    pub fn commit_exam(&self, kind: &str, b: &Value) -> Result {
+        let window = string(&b["window"]);
+        let revision = string(&b["revision"]);
+        let state = self.exam_view(&window)?;
+        let requested: Operation =
+            serde_json::from_value(b["operation"].clone()).map_err(|_| bad())?;
+        require(
+            state.key == b["key"] && kind == requested.kind().0,
+            "STALE",
+            "考试目标或操作类型不匹配。",
+        )?;
+        let op = state.validate(&self.scope, &revision, requested)?;
+        self.begin_write()?;
+        let attempt = if self.app.is_demo() {
+            demo::execute(self, &state, &op)
+        } else {
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            {
+                desktop::execute(self, &state, &op)
+            }
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            {
+                native::execute(self, &state, &op)
+            }
+            #[cfg(not(any(
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "ios",
+                target_os = "android"
+            )))]
+            {
+                Err(err("DESKTOP_REQUIRED", "独立考试窗口不可用。"))
+            }
+        };
+        let mut result = match attempt {
+            Ok(r) => r,
+            Err(_) if matches!(op, Operation::Submit { .. }) => {
+                json!({"state":"uncertain","verified":false})
+            }
+            Err(e) => return Err(e),
+        };
+        // Only an independent record for the exact same exam verifies a formal submission.
+        if matches!(op, Operation::Submit { .. })
+            && result["state"] != "stale"
+            && result["state"] != "rejected"
+        {
+            let mut fresh = self.exam_entry(&state.key);
+            // Retry a list read once on a delayed status, never a form submission.
+            if !self.app.is_demo() && fresh.as_ref().is_ok_and(|row| !recorded(row)) {
+                self.pause(1300);
+                fresh = self.exam_entry(&state.key);
+            }
+            if let Ok(row) = fresh
+                && recorded(&row)
+            {
+                result = json!({"state":"verified","verified":true,"phase":"submitted","message":"已从同一考试的列表记录核实交卷。","record":row});
+            } else {
+                result = json!({"state":"uncertain","verified":false,"message":"尚未从考试列表核实交卷。先查看官方记录，不要重交。"});
+            }
+        }
+        result["window_id"] = json!(state.window_id);
+        Ok(result)
+    }
+}
+#[cfg(test)]
+mod tests;

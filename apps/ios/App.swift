@@ -26,6 +26,12 @@ final class WindowScene: UIResponder, UIWindowSceneDelegate {
 final class Workspace: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private var web: WKWebView!
     private var home: URL?
+    private var examPane: ExamPane?
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        examPane?.layout()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -56,6 +62,7 @@ final class Workspace: UIViewController, WKNavigationDelegate, WKUIDelegate {
                     return
                 }
                 self.home = url
+                self.examPane = ExamPane(parent: self, client: self.web)
                 self.web.load(URLRequest(url: url))
             }
         }

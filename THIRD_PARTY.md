@@ -27,6 +27,14 @@
 - ShizkMoon 和 HEDBS 对应版本未见明确再分发许可，只对照功能和行为，未复制源码、测试用例或数据。
 - [Samueli924 / chaoxing 的读取和章节测验流程](https://github.com/Samueli924/chaoxing/blob/f4c9b3979ba9ae6577a6ea302317817136254e75/api/base.py) 用于理解任务点信息和提交反馈。没有直接移植源码或复用其题库。失败、空列表、未知状态和已确认完成分开记录。
 
+## 独立考试
+
+考试模块按用户可观察的页面行为独立实现，沿用本项目已有的身份核对、类型化工具和操作记录。参考资料用于确认页面布局与交互含义，未复制上游源码、脚本或题库。
+
+- [上海师范大学超星教学平台学生手册](https://jwc.shnu.edu.cn/_upload/article/files/e8/8b/2076529e4144aae7839f161e04c9/1df9188f-eb8d-4002-ae9e-10858175615d.pdf) 与 [湖南人文科技学院电脑端考试操作手册](https://www.huhst.edu.cn/jxjyxy2025/info/1053/8327.htm) 用于核对题型、考试说明、保存与交卷。
+- [Trashwbin / MultiAI-Answer-cx](https://github.com/Trashwbin/MultiAI-Answer-cx/tree/7e25f50a3df6a8e09a9fdab769c2b6e67d7c070b) 公开的网页考试交互说明用于核对单题页、整卷预览、显示顺序与结果页。
+- [ZhaoJun233 / fuckCourse](https://github.com/ZhaoJun233/fuckCourse/blob/3c25144ce31e247056a2085790ac696eb834ebe0/docs/chaoxing-exams.md) 的考试流程文档与字段布局用于理解列表、封面、答题卡和暂存的区别。没有移植 GPL 实现，提交操作由官方页面处理。
+
 ## 工具链
 
 MCP 使用 [官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。HTTP、HTML、SQLite 和移动端桥接等直接依赖见各 crate 的 Cargo.toml，完整版本见 [Cargo.lock](Cargo.lock)。这些依赖具有各自的许可证。Apple、Android 和浏览器系统组件不随源码再分发。

@@ -4,7 +4,7 @@ https://crates.io/crates/selectors/0.41.0 (MPL-2.0) and
 https://crates.io/crates/jni-sys-macros/0.4.1 (MIT OR Apache-2.0).
 The latter shares the license files of the jni-sys project.
 
-Agent Xuexitong 0.2.0-alpha.1 | Rust build dependencies and license notices
+Agent Xuexitong 0.2.0-alpha.2 | Rust build dependencies and license notices
 
 adler2-2.0.1 | 0BSD OR MIT OR Apache-2.0 | https://github.com/oyvindln/adler2
 aho-corasick-1.1.5 | Unlicense OR MIT | https://github.com/BurntSushi/aho-corasick

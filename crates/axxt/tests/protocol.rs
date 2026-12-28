@@ -184,6 +184,48 @@ fn stdio_server_with_no_cloud() {
     assert_eq!(r["structuredContent"]["data"]["state"], "verified");
     let r = send(5, "tools/call", params);
     assert_eq!(r["isError"], true);
+    let mut seq = 6;
+    let mut tool = |name: &str, arguments: Value| {
+        seq += 1;
+        let result = send(
+            seq,
+            "tools/call",
+            json!({"name":format!("ax_{name}"),"arguments":arguments}),
+        );
+        result["structuredContent"].clone()
+    };
+    let exam_list = tool("exams", json!({}));
+    let key = exam_list["data"]["items"][0]["exam_key"].clone();
+    let mut prev = json!({});
+    for (op, extra) in [
+        ("open", json!({"exam_key":key})),
+        ("start", json!({})),
+        ("page", json!({"direction":"overview"})),
+        (
+            "save",
+            json!({"answers":{"101":"B","102":"ABC","103":"对","104":["明度","纯度"],"105":"示例"}}),
+        ),
+        ("submit", json!({})),
+    ] {
+        let mut args = extra;
+        if op != "open" {
+            let paper = tool("exam_paper", json!({}));
+            assert_eq!(paper["ok"], true);
+            args["revision"] = paper["data"]["revision"].clone();
+            args["window_id"] = paper["data"]["window_id"].clone();
+        }
+        let r = tool(&format!("prepare_exam_{op}"), args);
+        assert_eq!(r["data"]["state"], "preview", "{op}: {r}");
+        let approve = json!({"ticket":r["data"]["ticket"],"target":r["data"]["target"]});
+        let done = tool("confirm", approve.clone());
+        assert_eq!(done["ok"], true, "{done}");
+        if op == "submit" {
+            assert_eq!(done["data"]["state"], "verified");
+            assert_eq!(done["data"]["record"]["answer"], "已交卷");
+        }
+        prev = approve;
+    }
+    assert_eq!(tool("confirm", prev)["error"]["code"], "NOT_PENDING");
     drop(input);
     assert!(p.wait().unwrap().success());
 }
