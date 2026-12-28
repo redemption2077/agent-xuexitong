@@ -133,3 +133,36 @@ def test_journal_expiry_scope_replace_and_cancel(student):
     exp = j.prepare(student, "submit", "x", "title", {}, ttl=-1)
     with pytest.raises(Problem):
         j.claim(student, exp["ticket"], "title")
+
+
+def test_tenant_identity_stays_on_official_https(monkeypatch):
+    from agent_xuexitong._read.client import URL_ACCOUNT_MANAGE
+
+    h = Transport()
+    h.session.cookies.set("_uid", "5", domain=".chaoxing.com")
+    h.session.cookies.set("fid", "9", domain=".chaoxing.com")
+    calls = []
+
+    def get(url, **kw):
+        calls.append((url, kw))
+        return SimpleNamespace(
+            status_code=200,
+            text='<p id="uid">5</p><span id="messageName">测试用户</span><ul id="messageFid"><li>测试学校<p>其他数据</p></li></ul>',
+        )
+
+    monkeypatch.setattr(h, "get", get)
+    who, _ = identity(h)
+    assert who == {"uid": "5", "fid": "9", "name": "测试用户", "school": "测试学校"}
+    assert calls == [(URL_ACCOUNT_MANAGE, {"allow_redirects": False})]
+
+
+def test_resume_approved_qr_without_polling_again(monkeypatch):
+    import time
+
+    from agent_xuexitong import auth
+    from agent_xuexitong.common import put_json
+
+    put_json(home() / auth.QR, {"at": time.time(), "approved": True, "cookies": []})
+    monkeypatch.setattr(auth, "save_session", lambda h: {"uid": "1"})
+    assert auth.poll_qr()["status"] == "verified"
+    assert not (home() / auth.QR).exists()

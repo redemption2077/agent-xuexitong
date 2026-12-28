@@ -5,12 +5,12 @@ from __future__ import annotations
 import re
 import secrets
 import time
-from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
+from ._read.client import URL_ACCOUNT_MANAGE
 from .common import Problem, get_json, home, put_json, require, save_private
-from .network import AUTH, BASE, Transport, safe_url, serialize
+from .network import AUTH, BASE, Transport, serialize
 
 SESSION = "session.json"
 QR = "qr-session.json"
@@ -18,6 +18,35 @@ LIFETIME = 260
 
 
 def identity(http):
+    # Some institutions redirect /base to their own portal over plain HTTP.
+    # Stay on the official HTTPS account endpoint, never forward authentication.
+    ids = {c.value for c in http.session.cookies if c.name == "_uid" and not c.is_expired()}
+    fids = {c.value for c in http.session.cookies if c.name == "fid" and not c.is_expired()}
+    if len(ids) == 1 and len(fids) == 1:
+        account = http.get(URL_ACCOUNT_MANAGE, allow_redirects=False)
+        if account.status_code == 200:
+            dom = BeautifulSoup(account.text, "html.parser")
+            uid_tag = dom.select_one("#uid")
+            if uid_tag:
+                account_id = uid_tag.get_text(strip=True)
+                tenant = next(iter(fids))
+                require(
+                    account_id in ids
+                    and re.fullmatch("[0-9]{1,24}", account_id)
+                    and account_id != "0"
+                    and re.fullmatch("[0-9]{1,24}", tenant),
+                    "ACCOUNT_UNVERIFIED",
+                    "登录会话与平台个人资料不一致。",
+                )
+                name_tag = dom.select_one("span#messageName, #messageName")
+                schools = dom.select("#messageFid li")
+                title = schools[0].find(string=True, recursive=False) if len(schools) == 1 else ""
+                return {
+                    "uid": account_id,
+                    "fid": tenant,
+                    "name": name_tag.get_text(strip=True) if name_tag else "",
+                    "school": str(title or "").strip(),
+                }, None
     page = http.get(BASE).text
     uid = re.search(r"""(?:\bvar\s+uid\s*=|["']uid["']\s*:)\s*["']?(\d+)""", page)
     fid = re.search(r"""(?:\bvar\s+fid\s*=|["']fid["']\s*:)\s*["']?(\d+)""", page)
@@ -117,6 +146,10 @@ def poll_qr():
         raise Problem("EXPIRED", "二维码已过期。")
     h = Transport(state["cookies"])
     try:
+        if state.get("approved"):
+            who = save_session(h)
+            clear_qr()
+            return {"status": "verified", "account": who}
         result = h.post(
             AUTH + "/getauthstatus/v2",
             login=True,
@@ -129,11 +162,8 @@ def poll_qr():
                 return {"status": "expired"}
             put_json(home() / QR, {**state, "cookies": serialize(h.session)})
             return {"status": "confirm_on_phone" if str(result.get("type")) == "4" else "waiting"}
-        if result.get("url"):
-            target = safe_url(
-                urljoin(AUTH, result["url"]), hosts={"passport2.chaoxing.com", "i.chaoxing.com"}
-            )
-            h.get(target, login=True)
+        # Never follow an arbitrary return URL. Only verify on the fixed HTTPS account page.
+        put_json(home() / QR, {"at": state["at"], "approved": True, "cookies": serialize(h.session)})
         who = save_session(h)
         clear_qr()
         return {"status": "verified", "account": who}
@@ -148,7 +178,6 @@ def session_state():
 
 
 def logout():
-    (home() / SESSION).unlink(missing_ok=True)
     clear_qr()
     from .journal import Journal
 

@@ -88,10 +88,11 @@ def login(browser, no_open):
             result = dispatch("login_poll", {})
             if not result["ok"] or result["data"]["status"] not in ("waiting", "confirm_on_phone"):
                 return result
-    finally:
+    except KeyboardInterrupt:
         from .auth import clear_qr
 
         clear_qr()
+        raise
 
 
 def main():

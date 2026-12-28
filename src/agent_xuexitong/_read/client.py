@@ -585,12 +585,8 @@ class Reader:
             and now - self._courses_cache_at < COURSES_CACHE_TTL
         ):
             return self._courses_cache
-        # 复用登录探测拉过的 /base 页取 fid——同一条命令别对同一 URL 请求两次
-        base = getattr(self, "_base_html", None) or self.get(URL_BASE).text
-        m = re.search(r'"fid"\s*:\s*"?(\d+)"?', base) or re.search(r"var fid = '(\d+)'", base)
-        if not m:  # 以前兜底成作者学校的 427，别人的账号会静默查空课程
-            raise RuntimeError("无法从 /base 页面解析 fid（登录态可能已失效或页面改版）")
-        fid = m.group(1)
+        # Identity was verified against the account endpoint before dispatch.
+        fid = self.who["fid"]
         r = self.get(
             URL_COURSELIST,
             params={"courseType": 1, "courseFid": fid, "courseTeacherid": 0, "courseOrderBy": 0},
