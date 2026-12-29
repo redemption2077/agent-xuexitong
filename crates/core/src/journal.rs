@@ -65,7 +65,10 @@ impl Core {
     }
     /// Local CLI only, after the user has checked the platform record. Never replay.
     pub fn reviewed(&self, ticket: &str, target: &str) -> Result {
-        let _guard = self.paths.lock("account.lock")?;
+        if self.account_id().is_empty() {
+            return self.account_core("")?.reviewed(ticket, target);
+        }
+        let _guard = self.lock_account()?;
         let owner = self.session()?.identity.owner()?;
         self.transact(|tx|{
             let count=tx.execute("UPDATE actions SET state='reviewed' WHERE ticket=?1 AND owner=?2 AND label=?3 AND state='uncertain'",params![ticket,owner,target])?;
@@ -74,6 +77,113 @@ impl Core {
         })
     }
 }
+/// Projection for the batch coordinator. Never copy action bodies into the batch log.
+pub(crate) struct BatchBinding {
+    pub label: String,
+    pub dedup: String,
+    pub expires: i64,
+    pub seal: String,
+}
+
+impl Core {
+    /// Also works after a session change. Only the private batch scope can match.
+    pub(crate) fn discard_batch_children(&self, batch_id: &str) -> Result<()> {
+        if !self.paths.root.join(DB).try_exists()? {
+            return Ok(());
+        }
+        let prefix = format!("batch:{batch_id}:");
+        self.transact(|tx| {
+            tx.execute(
+                "UPDATE actions SET state='cancelled', body=NULL
+                 WHERE state='pending' AND substr(scope,1,length(?1))=?1",
+                [prefix],
+            )?;
+            Ok(())
+        })
+    }
+}
+
+impl Client<'_> {
+    fn identify_action(&self, data: &mut Value) {
+        // Unscoped clients created directly by embedded callers and tests
+        // point at the primary directory, regardless of the active selection.
+        let primary = self
+            .app
+            .account_id()
+            .is_empty()
+            .then(|| self.app.account_core("primary").ok())
+            .flatten();
+        let profile = primary.as_ref().unwrap_or(self.app);
+        data["account_id"] = json!(if profile.account_id().is_empty() {
+            "primary"
+        } else {
+            profile.account_id()
+        });
+        data["account_name"] = json!(profile.account_name());
+        data["account"] = json!(self.who.name);
+    }
+
+    // Keep content revisions and one-time location requests on the original
+    // login scope. Only the action journal needs a narrower batch binding.
+    fn ticket_scope(&self) -> &str {
+        self.action_scope.as_deref().unwrap_or(&self.scope)
+    }
+
+    pub(crate) fn batch_binding(&self, ticket: &str) -> Result<BatchBinding> {
+        self.app.transact(|tx| {
+            let (label, target, kind, issued, expires, body) = tx
+                .query_row(
+                    "SELECT label,target,kind,issued,expires,body FROM actions
+                 WHERE ticket=?1 AND owner=?2 AND scope=?3 AND state='pending'",
+                    params![ticket, self.owner, self.ticket_scope()],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, i64>(3)?,
+                            r.get::<_, i64>(4)?,
+                            r.get::<_, String>(5)?,
+                        ))
+                    },
+                )
+                .optional()?
+                .ok_or_else(|| err("NOT_PENDING", "账号、会话或预览已变化，请重新预览。"))?;
+            require(
+                (issued..expires).contains(&now()),
+                "EXPIRED",
+                "预览已过期。",
+            )?;
+            // A shared group answer has one destination even if multiple
+            // members have permission to submit on its behalf.
+            let mut dedup = fingerprint(&(&self.owner, &target))?;
+            if kind == "group_submit" {
+                let data: Value = serde_json::from_str(&body).map_err(|_| bad())?;
+                if data["grouped"] == true {
+                    let group = data["group_id"].as_str().ok_or_else(bad)?;
+                    dedup = fingerprint(&("group", &target, id(group)?))?;
+                }
+            }
+            let seal = fingerprint(&(
+                self.ticket_scope(),
+                ticket,
+                &label,
+                &target,
+                kind,
+                issued,
+                expires,
+                digest(body),
+            ))?;
+            Ok(BatchBinding {
+                label,
+                dedup,
+                expires,
+                seal,
+            })
+        })
+    }
+}
+
 impl Preview<'_> {
     pub fn save(self) -> Result {
         let Self {
@@ -104,13 +214,13 @@ impl Preview<'_> {
             if let Some(old)=blocked {return Err(err("CHECK_PREVIOUS","请先核实同一目标的历史记录。").with(json!({"ticket":old})));}
             tx.execute("UPDATE actions SET state='replaced',body=NULL WHERE owner=?1 AND target=?2 AND state='pending'",params![c.owner,target])?;
             tx.execute("INSERT INTO actions VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'pending',?9,NULL)",
-                params![ticket,c.owner,c.scope,target,kind,label,now,now+ttl,body])?;
+                params![ticket,c.owner,c.ticket_scope(),target,kind,label,now,now+ttl,body])?;
             Ok(())
         })?;
-        Ok(
-            json!({"state":"preview","ticket":ticket,"action":kind,"target":label,"account":c.who.name,
-            "valid_seconds":ttl,"preview":display,"instruction":"请核对账号、对象与内容，确认本人授权后执行一次。"}),
-        )
+        let mut preview = json!({"state":"preview","ticket":ticket,"action":kind,"target":label,
+            "valid_seconds":ttl,"preview":display,"instruction":"请核对账号、对象与内容，确认本人授权后执行一次。"});
+        c.identify_action(&mut preview);
+        Ok(preview)
     }
 }
 impl Client<'_> {
@@ -136,7 +246,7 @@ impl Client<'_> {
     fn claim(&self, ticket: &str, label: &str) -> Result<(String, Value)> {
         self.app.transact(|tx|{
             let row=tx.query_row("SELECT label,kind,body,state,issued,expires FROM actions WHERE ticket=?1 AND owner=?2 AND scope=?3",
-                params![ticket,self.owner,self.scope],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?))).optional()?;
+                params![ticket,self.owner,self.ticket_scope()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?))).optional()?;
             let (expected,kind,body,state,issued,expires)=row.ok_or_else(||err("UNKNOWN_TICKET","当前账号和登录会话下找不到该预览。"))?;
             require(expected==label,"TARGET_CHANGED","对象必须和预览完全一致。")?;
             require(state=="pending"&&(issued..expires).contains(&now()),"NOT_PENDING","预览已失效或已使用。")?;
@@ -157,7 +267,11 @@ impl Client<'_> {
             "exam_start" | "exam_page" | "exam_save" | "exam_submit" => {
                 self.commit_exam(&kind, &body)
             }
-            "poll" => self.commit_poll(&body),
+            "poll" | "class_quiz" => self.commit_poll(&kind, &body),
+            "buzz" => self.commit_buzz(&body),
+            "rating" => self.commit_rating(&body),
+            "discussion" => self.commit_discussion(&body),
+            "group_open" | "group_fill" | "group_submit" => self.commit_group(&kind, &body),
             "checkin" => self.commit_checkin(&body),
             _ => Err(err("UNKNOWN", "未知操作类型。")),
         };
@@ -200,6 +314,7 @@ impl Client<'_> {
         result["ticket"] = json!(ticket);
         result["action"] = json!(kind);
         result["target"] = json!(label);
+        self.identify_action(&mut result);
         Ok(result)
     }
 }

@@ -1,5 +1,6 @@
-//! Scoped companion data. A paired device can answer an explicit file request only.
+//! Scoped companion requests. The phone can only answer its own pending requests.
 //! Invitations, device tokens and operator keys are never returned through MCP.
+mod location;
 use crate::{
     Core,
     common::*,
@@ -21,8 +22,14 @@ pub struct LinkCertificate {
     pub certificate: String,
     pub private_key: String,
 }
-#[derive(Serialize, Deserialize, Clone)]
+// Before multiple accounts existed, every pairing belonged to the original profile.
+fn primary_account() -> String {
+    "primary".into()
+}
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Remote {
+    #[serde(default = "primary_account")]
+    pub account_id: String,
     pub url: String,
     pub certificate: String,
     pub device_id: String,
@@ -55,6 +62,10 @@ struct Transfer {
     state: String,
     expires: i64,
     file: Option<Value>,
+    #[serde(default)]
+    binding: String,
+    #[serde(default)]
+    handle: Option<location::Handle>,
 }
 impl Transfer {
     fn summary(&self) -> Value {
@@ -87,11 +98,24 @@ impl Database {
             self.invite = None;
         }
         for r in &mut self.queue {
-            if r.expires <= t && r.state == "waiting" {
+            if r.expires <= t
+                && (r.state == "waiting" || r.kind == "location" && r.state == "received")
+            {
+                r.handle = None;
                 r.state = "expired".into();
             }
         }
         self.queue.retain(|r| r.expires > t - 86400);
+    }
+    fn revoke(&mut self, id: &str) -> Result {
+        require(
+            self.devices.iter().any(|dev| dev.id == id),
+            "NOT_FOUND",
+            "没有该设备。",
+        )?;
+        self.devices.retain(|v| v.id != id);
+        self.queue.retain(|r| r.device_id != id);
+        Ok(json!({"revoked":true}))
     }
     fn device(&self, secret: &str) -> Result<&Device> {
         self.devices
@@ -101,23 +125,25 @@ impl Database {
     }
 }
 impl Core {
+    // The listener, operator credential and device role belong to this installation.
+    // Remote credentials, invitations, pending requests and files belong to a profile.
     pub fn companion_mode(&self) -> Result<bool> {
         Ok(self
-            .paths
+            .host_paths()
             .get::<bool>("companion-mode.json")?
             .unwrap_or(false))
     }
     pub fn set_companion_mode(&self, enabled: bool) -> Result<()> {
-        self.paths.put("companion-mode.json", &enabled)
+        self.host_paths().put("companion-mode.json", &enabled)
     }
     pub fn operator_key(&self) -> Result<String> {
-        let _lock = self.paths.lock("operator.lock")?;
-        if let Some(s) = self.paths.get::<String>(SERVER_KEY)? {
+        let _lock = self.host_paths().lock("operator.lock")?;
+        if let Some(s) = self.host_paths().get::<String>(SERVER_KEY)? {
             require(s.len() == 32, "BAD_STATE", "服务访问密钥格式异常。")?;
             return Ok(s);
         }
         let s = random_id()?;
-        self.paths.put(SERVER_KEY, &s)?;
+        self.host_paths().put(SERVER_KEY, &s)?;
         Ok(s)
     }
     pub fn certificate(
@@ -125,31 +151,59 @@ impl Core {
         address: &str,
         make: impl FnOnce() -> Result<LinkCertificate>,
     ) -> Result<LinkCertificate> {
-        let _lock = self.paths.lock("cert.lock")?;
-        if let Some(c) = self.paths.get::<LinkCertificate>(TLS_KEY)?
+        let _lock = self.host_paths().lock("cert.lock")?;
+        if let Some(c) = self.host_paths().get::<LinkCertificate>(TLS_KEY)?
             && c.address == address
         {
             return Ok(c);
         }
         let cert = make()?;
-        self.paths.put(TLS_KEY, &cert)?;
+        self.host_paths().put(TLS_KEY, &cert)?;
         Ok(cert)
     }
+    fn link_profile(&self) -> Result<Self> {
+        if self.account_id().is_empty() {
+            self.account_core("")
+        } else {
+            Ok(self.clone())
+        }
+    }
     pub fn companion(&self) -> Result<Option<Remote>> {
-        self.paths.get(REMOTE)
+        self.link_profile()?.paths.get(REMOTE)
     }
     pub fn save_companion(&self, remote: &Remote) -> Result<()> {
-        let _lock = self.paths.lock("companion.lock")?;
+        let profile = self.link_profile()?;
+        let _account = profile.lock_account()?;
+        let _lock = profile.paths.lock("companion.lock")?;
         require(
-            self.companion()?.is_none(),
+            profile.paths.get::<Remote>(REMOTE)?.is_none(),
             "ALREADY_PAIRED",
             "请先断开原有连接。",
         )?;
-        self.paths.put(REMOTE, remote)
+        profile.paths.put(REMOTE, remote)
     }
     pub fn forget(&self) -> Result<()> {
-        let _lock = self.paths.lock("companion.lock")?;
-        self.paths.remove(REMOTE)
+        self.forget_if(None)
+    }
+    /// A slow unpair response must not remove a replacement connection.
+    pub fn forget_device(&self, expected: &Remote) -> Result<()> {
+        self.forget_if(Some(expected))
+    }
+    fn forget_if(&self, expected: Option<&Remote>) -> Result<()> {
+        let profile = self.link_profile()?;
+        let _account = profile.lock_account()?;
+        let _lock = profile.paths.lock("companion.lock")?;
+        if expected.is_some() && profile.paths.get::<Remote>(REMOTE)?.as_ref() != expected {
+            return Err(err("STALE", "设备连接已改变，请刷新后重试。"));
+        }
+        profile.paths.remove(REMOTE)
+    }
+    // External calls do not pass through Core::run's account lock. Take that lock once
+    // here and retain the same profile through validation, staging and queue updates.
+    fn update_links<T>(&self, f: impl FnOnce(&Core, &mut Database) -> Result<T>) -> Result<T> {
+        let profile = self.link_profile()?;
+        let _account = profile.lock_account()?;
+        profile.links(true, |d| f(&profile, d))
     }
     fn links<T>(&self, write: bool, f: impl FnOnce(&mut Database) -> Result<T>) -> Result<T> {
         let _lock = self.paths.lock("links.lock")?;
@@ -165,8 +219,32 @@ impl Core {
         let _lock = self.paths.lock("links.lock")?;
         self.paths.remove(PAIRS)
     }
+    /// Reject foreign or unknown credentials before opening a profile's writable locks.
+    /// Each operation rechecks the grant under links.lock, including after reading a body.
+    pub fn link_account(&self, id: &str, secret: &str, enrolling: bool) -> Result<Self> {
+        if !crate::valid_account_id(id) {
+            return Err(denied());
+        }
+        let account = self.account_core(id).map_err(|_| denied())?;
+        let db = account
+            .paths
+            .get::<Database>(PAIRS)
+            .map_err(|_| denied())?
+            .ok_or_else(denied)?;
+        if enrolling {
+            if !db
+                .invite
+                .is_some_and(|i| i.expires > now() && match_token(&i.digest, secret))
+            {
+                return Err(denied());
+            }
+        } else {
+            db.device(secret)?;
+        }
+        Ok(account)
+    }
     pub fn invite(&self) -> Result<String> {
-        self.links(true, |d| {
+        self.update_links(|_, d| {
             require(
                 d.devices.len() < 16,
                 "LIMIT",
@@ -181,14 +259,14 @@ impl Core {
         })
     }
     pub fn cancel_invite(&self) -> Result<()> {
-        self.links(true, |d| {
+        self.update_links(|_, d| {
             d.invite = None;
             Ok(())
         })
     }
     pub fn enroll(&self, key: &str, name: &str) -> Result {
         validate_line(name, 64)?;
-        self.links(true, |d| {
+        self.update_links(|_, d| {
             if !d
                 .invite
                 .as_ref()
@@ -210,20 +288,13 @@ impl Core {
         })
     }
     pub fn revoke(&self, id: &str) -> Result {
-        self.links(true, |d| {
-            require(
-                d.devices.iter().any(|dev| dev.id == id),
-                "NOT_FOUND",
-                "没有该设备。",
-            )?;
-            d.devices.retain(|v| v.id != id);
-            d.queue.retain(|r| r.device_id != id);
-            Ok(json!({"revoked":true}))
-        })
+        self.update_links(|_, d| d.revoke(id))
     }
     pub fn unpair(&self, key: &str) -> Result {
-        let id = self.links(false, |d| Ok(d.device(key)?.id.clone()))?;
-        self.revoke(&id)
+        self.update_links(|_, d| {
+            let id = d.device(key)?.id.clone();
+            d.revoke(&id)
+        })
     }
     pub(crate) fn devices(&self) -> Result {
         self.links(false, |d| {
@@ -261,6 +332,8 @@ impl Core {
                 state: "waiting".into(),
                 expires: now() + TTL,
                 file: None,
+                binding: String::new(),
+                handle: None,
             };
             let v = t.summary();
             d.queue.push(t);
@@ -270,13 +343,13 @@ impl Core {
     pub(crate) fn transfer_status(&self, id: &str, cancel: bool) -> Result {
         self.links(cancel,|d|{
             if id.is_empty()&&!cancel{return Ok(json!({"items":d.queue.iter().rev().take(30).map(Transfer::summary).collect::<Vec<_>>()}));}
-            let t=d.queue.iter_mut().find(|r|r.request_id==id).ok_or_else(||err("NOT_FOUND","未找到文件请求。"))?;
-            if cancel{require(t.state=="waiting","NOT_PENDING","文件请求已经结束。")?;t.state="cancelled".into();}
+            let t=d.queue.iter_mut().find(|r|r.request_id==id).ok_or_else(||err("NOT_FOUND","未找到设备请求。"))?;
+            if cancel{require(t.state=="waiting"||(t.kind=="location"&&t.state=="received"),"NOT_PENDING","请求已经结束。")?;t.handle=None;t.state="cancelled".into();}
             Ok(t.summary())
         })
     }
     pub fn pending(&self, token: &str) -> Result {
-        self.links(false, |d| {
+        self.link_profile()?.links(false, |d| {
             let dev = d.device(token)?;
             let list = d
                 .queue
@@ -288,7 +361,7 @@ impl Core {
         })
     }
     pub fn fulfill(&self, token: &str, id: &str, document: Option<(&str, &[u8])>) -> Result {
-        self.links(true, |d| {
+        self.update_links(|profile, d| {
             let device = d.device(token)?.id.clone();
             let t = d
                 .queue
@@ -296,6 +369,11 @@ impl Core {
                 .find(|t| t.device_id == device && t.request_id == id && t.state == "waiting")
                 .ok_or_else(denied)?;
             if let Some((name, bytes)) = document {
+                require(
+                    matches!(t.kind.as_str(), "file" | "photo"),
+                    "BAD_FILE",
+                    "定位请求不接收文件。",
+                )?;
                 if t.kind == "photo" {
                     let ok = match name
                         .rsplit('.')
@@ -310,7 +388,7 @@ impl Core {
                     };
                     require(ok, "BAD_FILE", "请使用 PNG 或 JPEG 照片。")?;
                 }
-                let file = self.stage_bytes(name, bytes)?;
+                let file = profile.stage_locked(name, bytes)?;
                 t.file = Some(
                     json!({"name":file["name"],"bytes":file["bytes"],"sha256":file["sha256"]}),
                 );
@@ -322,6 +400,11 @@ impl Core {
         })
     }
     pub fn stage_bytes(&self, name: &str, bytes: &[u8]) -> Result {
+        let profile = self.link_profile()?;
+        let _account = profile.lock_account()?;
+        profile.stage_locked(name, bytes)
+    }
+    fn stage_locked(&self, name: &str, bytes: &[u8]) -> Result {
         require(
             storage::allowed_attachment(name) && name == clean(name, 210),
             "BAD_FILE",
@@ -380,6 +463,50 @@ mod tests {
         assert_eq!(out["state"], "received");
         c.revoke(&id).unwrap();
         assert!(c.pending(&token).is_err());
+    }
+    #[test]
+    fn direct_writes_follow_the_selected_profile_and_never_rebind_a_fixed_profile() {
+        let c = Core::demo().unwrap();
+        let primary = c.account_core("primary").unwrap();
+        let other = c.account_core("demo2").unwrap();
+        assert_eq!(
+            c.call("account_switch", json!({"account_id":"demo2"}))["ok"],
+            true
+        );
+        c.stage_bytes("second.pdf", b"other").unwrap();
+        let grant = c.enroll(&c.invite().unwrap(), "平板").unwrap();
+        let token = grant["token"].as_str().unwrap();
+        assert!(primary.pending(token).is_err());
+        assert!(other.pending(token).is_ok());
+        assert_eq!(primary.call("inbox", json!({}))["data"]["files"], json!([]));
+        assert_eq!(
+            other.call("inbox", json!({}))["data"]["files"][0]["name"],
+            "second.pdf"
+        );
+        assert_eq!(
+            c.call("account_switch", json!({"account_id":"primary"}))["ok"],
+            true
+        );
+        assert!(c.unpair(token).is_err());
+        assert!(other.unpair(token).is_ok());
+        let old = Remote {
+            account_id: "primary".into(),
+            url: "https://example.invalid".into(),
+            certificate: String::new(),
+            device_id: random_id().unwrap(),
+            token: random_id().unwrap(),
+            name: "设备".into(),
+        };
+        other.save_companion(&old).unwrap();
+        assert!(c.companion().unwrap().is_none());
+        other.forget().unwrap();
+        let replacement = Remote {
+            token: random_id().unwrap(),
+            ..old.clone()
+        };
+        other.save_companion(&replacement).unwrap();
+        assert!(other.forget_device(&old).is_err());
+        assert!(other.companion().unwrap() == Some(replacement));
     }
     #[test]
     fn decline_expiry_cancel() {

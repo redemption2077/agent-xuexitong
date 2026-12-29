@@ -1,0 +1,748 @@
+/* Classroom */
+.classroom {
+  max-width: 1120px;
+  margin-inline: auto;
+  color: var(--ink);
+}
+.cl-filter,
+.cl-course,
+.cl-tabs,
+.cl-switch,
+.cl-item,
+.cl-sign-head,
+.cl-action,
+.cl-aside-btn,
+.cl-reply header,
+.cl-center {
+  display: flex;
+  align-items: center;
+}
+.cl-filter {
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.cl-course {
+  position: relative;
+  max-width: 100%;
+  min-width: 0;
+  flex: 1 1 250px;
+}
+.cl-course .ic {
+  position: absolute;
+  left: 13px;
+  color: var(--blue);
+  width: 17px;
+  pointer-events: none;
+}
+.cl-course select {
+  border-color: var(--line);
+  max-width: 340px;
+  padding: 11px 12px 11px 40px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  box-shadow: var(--shadow);
+}
+.cl-switch {
+  padding: 4px;
+  border-radius: 12px;
+  background: #e8ecf4;
+  gap: 4px;
+}
+.cl-switch button,
+.cl-tab {
+  font-weight: 550;
+  font-size: 14px;
+  padding: 8px 17px;
+  color: #5d6e89;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+.cl-switch button.active {
+  color: var(--ink);
+  background: white;
+  box-shadow: 0 2px 7px #0d316815;
+}
+.cl-board > header {
+  margin-bottom: 16px;
+}
+.cl-board > header h2 {
+  font-size: 20px;
+}
+.cl-board > header p {
+  font-size: 13px;
+  margin-top: 3px;
+}
+.cl-tabs {
+  gap: 6px;
+  padding: 0 0 13px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+.cl-tab.active,
+.cl-tab:hover {
+  background: var(--tint);
+  color: var(--blue);
+}
+.cl-list {
+  display: grid;
+  min-width: 0;
+}
+.cl-item {
+  min-width: 0;
+  width: 100%;
+  padding: 17px 2px;
+  gap: 16px;
+  text-align: left;
+  border-bottom: 1px solid #edf0f5;
+}
+.cl-item:hover {
+  background: #f8faff;
+}
+.cl-item:last-child {
+  border-bottom: 0;
+}
+.cl-item > .ic {
+  width: 16px;
+  color: var(--quiet);
+}
+.cl-name,
+.cl-item strong {
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.55;
+  display: block;
+  overflow-wrap: anywhere;
+}
+.cl-sub,
+.cl-schedule small,
+.cl-item small {
+  display: block;
+  font-size: 12px;
+  padding-top: 3px;
+  overflow-wrap: anywhere;
+}
+.cl-schedule {
+  flex-shrink: 0;
+  text-align: right;
+}
+.cl-schedule small {
+  font-variant-numeric: tabular-nums;
+}
+.cl-more {
+  padding: 15px 0 3px;
+  text-align: center;
+}
+.cl-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(245px, 31%);
+  gap: 20px;
+  align-items: start;
+}
+.cl-detail header > .row {
+  width: 100%;
+  align-items: center;
+}
+.cl-detail header h2 {
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.cl-detail > header {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.classroom .details {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cl-form input,
+.cl-form textarea {
+  font-size: 16px;
+}
+.cl-form .hint + .hint {
+  margin-top: -4px;
+}
+.cl-info {
+  margin: 0;
+  display: grid;
+  gap: 13px;
+  font-size: 14px;
+}
+.cl-info div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 18px;
+}
+.cl-info dt {
+  color: var(--quiet);
+  flex-shrink: 0;
+  font-size: 13px;
+}
+.cl-info dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.cl-side {
+  position: sticky;
+  top: 88px;
+  gap: 16px;
+}
+.cl-aside-btn {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-top: 20px;
+  gap: 12px;
+}
+.cl-side .hint {
+  margin-top: 20px;
+}
+.cl-action {
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 4px;
+}
+.cl-action .btn {
+  padding-inline: 22px;
+}
+.cl-sign-head,
+.cl-prompt {
+  background: #f2f6ff;
+  padding: 18px;
+  border-radius: 14px;
+  gap: 14px;
+}
+.cl-prompt {
+  font-size: 15px;
+  line-height: 1.8;
+}
+.cl-sign-head > .badge {
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px #183c6812;
+}
+.cl-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 52px);
+  padding-block: 3px;
+  margin: auto;
+  gap: 16px 26px;
+}
+.cl-key {
+  width: 52px;
+  height: 52px;
+  border: 1px solid #c4d5ef;
+  border-radius: 50%;
+  font-size: 17px;
+  font-weight: 550;
+  color: #385783;
+  background: #f5f9ff;
+}
+.cl-key.chosen {
+  background: var(--blue);
+  color: white;
+  border-color: var(--blue);
+}
+.cl-photo {
+  border: 1px dashed #c3d3ec;
+  padding: 18px;
+  border-radius: 14px;
+}
+.cl-center {
+  flex-direction: column;
+  gap: 10px;
+  padding-block: 20px;
+}
+.cl-replies {
+  max-height: 45vh;
+  overflow: auto;
+}
+.cl-reply {
+  padding-block: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.cl-reply:first-child {
+  padding-top: 0;
+}
+.cl-reply header {
+  font-size: 13px;
+  gap: 12px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.cl-reply button {
+  margin-left: auto;
+}
+.cl-reply p {
+  font-size: 15px;
+}
+.cl-review {
+  display: grid;
+  gap: 12px;
+}
+.cl-review > div {
+  background: #f5f7fb;
+  border-radius: 12px;
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+}
+.cl-review p {
+  font-size: 15px;
+  margin-top: 3px;
+}
+.cl-score {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+.cl-score > input {
+  max-width: 92px;
+}
+.cl-score > small {
+  width: 64px;
+}
+.cl-question {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 9px;
+}
+.cl-question + .cl-question {
+  margin-top: 10px;
+}
+.cl-question legend {
+  font-size: 13px;
+  color: var(--quiet);
+  margin-bottom: 9px;
+  padding: 0;
+}
+.cl-question legend b {
+  display: inline-grid;
+  place-items: center;
+  color: var(--blue);
+  background: var(--tint);
+  width: 23px;
+  height: 23px;
+  border-radius: 7px;
+  margin-right: 5px;
+}
+.cl-question h3 {
+  font-size: 16px;
+  line-height: 1.6;
+  margin-bottom: 3px;
+}
+.cl-question input[type='text'] {
+  font-size: 15px;
+}
+.cl-opt {
+  border-radius: 11px;
+  border: 1px solid #e0e6f0;
+  background: white;
+}
+.cl-opt label {
+  display: grid;
+  grid-template-columns: 18px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 11px;
+  font-size: 15px;
+  font-weight: 400;
+  padding: 12px 14px;
+  line-height: 1.45;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.cl-opt label span:first-of-type {
+  color: var(--quiet);
+  font-weight: 550;
+  max-width: 64px;
+}
+.cl-opt:has(input:checked) {
+  border-color: #8eb0fb;
+  color: #153f9f;
+  background: #f1f6ff;
+}
+.cl-opt:has(input:disabled) label {
+  cursor: default;
+}
+.cl-opt .text {
+  margin: 0 12px 12px;
+}
+.cl-question > .text {
+  justify-self: start;
+  min-height: 28px;
+  margin-bottom: 3px;
+}
+.cl-image {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: 8px;
+  min-width: 0;
+}
+.cl-opt .cl-image {
+  padding: 0 14px 12px;
+}
+.cl-detail blockquote,
+dialog blockquote {
+  padding: 12px;
+  margin: 0 0 8px;
+  border-left: 3px solid #a5bdf0;
+  background: #f5f8ff;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 980px) {
+  .cl-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cl-side {
+    position: static;
+  }
+}
+@media (max-width: 720px) {
+  .cl-filter {
+    gap: 11px;
+  }
+  .cl-course select {
+    font-size: 15px;
+    max-width: none;
+  }
+  .cl-switch {
+    width: 100%;
+  }
+  .cl-switch button {
+    flex: 1;
+    min-height: 36px;
+  }
+  .cl-board > header h2,
+  .cl-detail header h2 {
+    font-size: 18px;
+  }
+  .cl-board > header .btn-outline {
+    font-size: 13px;
+    padding: 8px 11px;
+  }
+  .cl-tabs {
+    gap: 3px;
+    justify-content: space-between;
+  }
+  .cl-tab {
+    padding: 8px 11px;
+    flex: 1;
+    font-size: 13px;
+  }
+  .cl-item {
+    padding: 15px 0;
+    gap: 11px;
+  }
+  .cl-item .badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+  .cl-item > .ic {
+    display: none;
+  }
+  .cl-schedule small {
+    font-size: 11px;
+    max-width: 85px;
+    line-height: 1.4;
+  }
+  .cl-item .cl-name {
+    font-size: 14px;
+  }
+  .cl-item .cl-sub {
+    font-size: 12px;
+  }
+  .cl-action .btn {
+    width: 100%;
+    min-height: 46px;
+  }
+  .cl-photo {
+    padding: 12px;
+  }
+  .cl-layout {
+    gap: 14px;
+  }
+  .cl-question input[type='text'] {
+    font-size: 16px;
+  }
+  .cl-sign-head {
+    padding: 13px;
+  }
+}
+@media (max-width: 395px) {
+  .cl-tab {
+    padding-inline: 5px;
+  }
+  .cl-filter {
+    gap: 9px;
+  }
+  .cl-board > header .btn-outline .ic {
+    display: none;
+  }
+  .cl-item {
+    gap: 8px;
+  }
+  .cl-schedule small {
+    max-width: 66px;
+  }
+  .cl-info {
+    font-size: 13px;
+  }
+  .cl-opt label {
+    gap: 8px;
+    padding: 11px;
+  }
+  .cl-score {
+    gap: 8px;
+  }
+  .cl-score input {
+    max-width: 76px;
+  }
+}
+/* User-selected positions */
+.cl-header-actions,
+.geo-tools,
+.geo-pin,
+.geo-pin-name,
+.geo-consent {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.cl-header-actions {
+  flex-wrap: wrap;
+  justify-content: end;
+}
+.geo-field {
+  padding: 16px;
+  border: 1px solid #dbe5f6;
+  border-radius: 14px;
+  background: #f9fbff;
+}
+.geo-field .row {
+  gap: 8px;
+}
+.geo-tools {
+  justify-content: space-between;
+  flex-direction: row;
+}
+.geo-tools input,
+.geo-tools select {
+  min-width: 0;
+  flex: 1;
+}
+.geo-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.geo-pair input,
+.geo-tools input {
+  font-variant-numeric: tabular-nums;
+}
+.geo-pair input {
+  appearance: textfield;
+}
+.geo-pair input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.geo-wrap {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid #d8e5f6;
+}
+#geo-map {
+  display: block;
+  width: 100%;
+  height: clamp(148px, 24vh, 245px);
+  touch-action: none;
+  cursor: crosshair;
+}
+#geo-map:focus-visible {
+  outline-offset: -3px;
+}
+.geo-zoom {
+  position: absolute;
+  right: 9px;
+  top: 9px;
+  display: grid;
+  gap: 5px;
+}
+.geo-step {
+  font-size: 20px;
+  line-height: 1;
+  display: grid;
+  place-content: center;
+  background: #fff;
+  border-radius: 9px;
+  box-shadow: 0 2px 6px #1329531c;
+  border: 1px solid #dee4f4;
+  width: 34px;
+  height: 34px;
+}
+#geo-credit,
+.geo-caption {
+  position: absolute;
+  bottom: 0;
+  font-size: 10px;
+  color: #475875;
+  padding: 3px 5px;
+  background: #ffffffea;
+}
+.geo-caption {
+  left: 0;
+  pointer-events: none;
+}
+#geo-credit {
+  right: 0;
+  text-decoration: underline;
+}
+.geo-consent {
+  flex-direction: row;
+  align-items: start;
+  font-weight: 550;
+  font-size: 13px;
+  cursor: pointer;
+  line-height: 1.4;
+  gap: 8px;
+}
+.geo-consent input {
+  flex-shrink: 0;
+}
+.geo-consent small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.geo-save {
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+}
+.geo-pin {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.geo-pin-name {
+  flex: 1;
+  text-align: left;
+}
+.geo-pin-name small {
+  display: block;
+}
+dialog:has(#geo-map) {
+  width: min(570px, calc(100% - 24px));
+}
+dialog:has(#geo-map) .body {
+  gap: 12px;
+}
+dialog:has(#geo-map) .error {
+  margin-top: 0;
+}
+@media (max-width: 540px) {
+  .cl-header-actions {
+    gap: 8px;
+  }
+  .cl-header-actions button.text .ic {
+    display: none;
+  }
+  .cl-header-actions button.text {
+    font-size: 13px;
+  }
+  .geo-tools {
+    gap: 8px;
+  }
+  .geo-tools .btn-outline {
+    padding-inline: 12px;
+  }
+  dialog:has(#geo-map) input:not([type='checkbox']),
+  dialog:has(#geo-map) select {
+    font-size: 16px;
+    padding: 9px;
+  }
+  .cl-board > header {
+    flex-wrap: wrap;
+  }
+  dialog:has(#geo-map) .body {
+    gap: 10px;
+  }
+}
+@media (max-width: 380px) {
+  .cl-header-actions {
+    justify-content: start;
+  }
+  .cl-board > header h2 {
+    font-size: 17px;
+  }
+  .cl-board > header p {
+    font-size: 12px;
+  }
+  .geo-field button {
+    padding: 9px;
+  }
+  .geo-consent {
+    font-size: 12px;
+  }
+}
+
+.cl-pad {
+  position: relative;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cl-pad > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.cl-pad > svg polyline {
+  fill: none;
+  stroke: #91b3ff;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cl-pad .cl-key {
+  position: relative;
+  z-index: 1;
+  touch-action: none;
+}
+.cl-pad .cl-key:active {
+  transform: none;
+}
+@media (max-width: 720px) {
+  dialog:has(#geo-map) {
+    width: 100%;
+    margin: auto 0 0;
+    max-height: calc(100dvh - env(safe-area-inset-top) - 12px);
+  }
+  dialog:has(#geo-map) .body {
+    gap: 9px;
+    padding-top: 12px;
+  }
+  dialog:has(#geo-map) header {
+    padding-block: 10px;
+  }
+  dialog:has(#geo-map) .geo-save {
+    padding-top: 10px;
+  }
+  #geo-map {
+    height: clamp(128px, 21dvh, 235px);
+  }
+}

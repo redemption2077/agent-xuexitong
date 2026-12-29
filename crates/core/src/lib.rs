@@ -1,19 +1,23 @@
 //! User-scoped, embeddable learning client. This crate has no dependency on any agent or UI.
 #![forbid(unsafe_code)]
+mod accounts;
 mod auth;
+mod batch;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod browser;
 mod catalog;
 mod common;
 mod courses;
+mod credentials;
 
 mod attendance;
 mod chapters;
+mod classroom;
 mod demo;
 mod dom;
 mod exam;
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub use exam::native::{deliver as exam_reply, next_command as exam_request};
+pub use native::{deliver as exam_reply, next_command as exam_request};
 mod feeds;
 mod files;
 mod forms;
@@ -21,8 +25,11 @@ mod journal;
 mod link;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod messages;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+mod native;
 mod net;
 pub use link::{LinkCertificate, Remote};
+mod places;
 mod polls;
 #[cfg(test)]
 mod scenarios;
@@ -35,6 +42,7 @@ mod work;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const INSTRUCTIONS: &str = include_str!("instructions.txt");
+pub use accounts::{account_scoped, valid_account_id};
 use auth::Client;
 use catalog::Command;
 pub use catalog::{Access, Tool, tools};
@@ -61,8 +69,34 @@ impl Core {
     pub fn paths(&self) -> &Paths {
         &self.paths
     }
-    pub fn call(&self, name: &str, args: Value) -> Value {
-        match self.run(name, args) {
+    pub fn call(&self, name: &str, mut args: Value) -> Value {
+        if !account_scoped(name) {
+            let host = self.host_core();
+            if name.starts_with("batch_") {
+                return host.batch_call(name, args);
+            }
+            return Self::response(name, host.account_command(name, args));
+        }
+        let selected = args.as_object_mut().and_then(|v| v.remove("account_id"));
+        let id = match &selected {
+            Some(Value::String(id)) if !id.is_empty() && id.len() <= 26 => id.as_str(),
+            Some(_) => return common::bad().response(),
+            None => self.account_id(),
+        };
+        match self.account_core(id) {
+            Ok(scoped) => scoped.call_scoped(name, args),
+            Err(e) => e.response(),
+        }
+    }
+    /// Execute one operation on a resolved profile. Never consult the active selection here.
+    pub(crate) fn call_scoped(&self, name: &str, args: Value) -> Value {
+        if self.account_id().is_empty() || !account_scoped(name) {
+            return common::bad().response();
+        }
+        Self::response(name, self.run(name, args))
+    }
+    fn response(name: &str, result: Result) -> Value {
+        match result {
             Ok(data)
                 if matches!(
                     data["state"].as_str(),
@@ -74,6 +108,8 @@ impl Core {
                     "message":data["message"].as_str().unwrap_or("请核对平台记录，勿重复执行。")},"data":data}),
                 )
             }
+            // Only freshly re-encoded, bounded pixels may bypass the string redaction length cap.
+            Ok(data) if name == "classroom_image" => json!({"ok":true,"data":data}),
             Ok(data) => public(json!({"ok":true,"data":data})),
             Err(e) => e.response(),
         }
@@ -82,12 +118,13 @@ impl Core {
         let (spec, cmd) = catalog::decode(name, args)?;
         // Session replacement, target verification and a write must not race across processes.
         let _guard = if spec.access != Access::Read {
-            Some(self.paths.lock("account.lock")?)
+            Some(self.lock_account()?)
         } else {
-            None
+            self.hold_reader()?
         };
         use Command::*;
         match cmd {
+            Position(q) => q.point.convert(),
             Devices(_) => self.devices(),
             RequestFile(q) => self.request_file(q.device_id, q.reason, &q.kind),
             TransferStatus(q) => self.transfer_status(&q.request_id, false),
@@ -137,6 +174,27 @@ impl Client<'_> {
                 },
             ),
             Mistakes(q) => self.mistakes(&q.course, &q.query, &q.question_type),
+            Classroom(q) => self.classroom(q),
+            Pick(q) => self.pick(&self.course(&q.course)?, &q.activity_id),
+            Buzz(q) => self.buzz(&self.course(&q.course)?, &q.activity_id, false),
+            PrepareBuzz(q) => self.prepare_buzz(&q.course, &q.activity_id),
+            Rating(q) => self.rating(&self.course(&q.course)?, &q.activity_id, false),
+            PrepareRating(q) => self.prepare_rating(q),
+            Discussion(q) => self.discussion(&q.course, &q.activity_id, q.include_class),
+            PrepareDiscussion(q) => self.prepare_discussion(q),
+            GroupTask(q) => self.group_task(&self.course(&q.course)?, &q.activity_id),
+            PrepareGroupOpen(q) => {
+                self.prepare_group(&q.course, &q.activity_id, &q.revision, "open", "")
+            }
+            PrepareGroupFill(q) => {
+                self.prepare_group(&q.course, &q.activity_id, &q.revision, "fill", &q.text)
+            }
+            PrepareGroupSubmit(q) => {
+                self.prepare_group(&q.course, &q.activity_id, &q.revision, "submit", &q.text)
+            }
+            ClassroomImage(q) => self.classroom_image(q),
+            ClassQuiz(q) => self.class_quiz(&self.course(&q.course)?, &q.activity_id),
+            PrepareClassQuiz(q) => self.prepare_class_quiz(q),
             Activities(q) => self.activities(&q.course, q.ongoing),
             Homework(q) => self.homework(&q.course, q.pending),
             Deadlines(q) => self.deadlines(&q.course, q.offset, q.limit),
@@ -152,10 +210,16 @@ impl Client<'_> {
             Actions(q) => self.actions(&q.ticket),
             Cancel(q) => self.cancel(&q.ticket),
             Confirm(q) => self.confirm(&q.ticket, &q.target),
+            Places(q) => self.places(q.include_coordinates, &q.query),
+            UpdatePlace(q) => self.update_place(q),
+            SavePlace(q) => self.save_place(q.name, q.point),
+            RemovePlace(q) => self.remove_place(&q.place_id, &q.name),
+            RequestLocation(q) => self.request_location(q),
+            Attendance(q) => self.attendance(&self.course(&q.course)?),
             CheckinInfo(q) => self.checkin(&self.course(&q.course)?, &q.activity_id),
             PrepareCheckin(q) => self.prepare_checkin(q),
             Poll(q) => self.poll(&self.course(&q.course)?, &q.activity_id, false),
-            PreparePoll(q) => self.prepare_poll(&q.course, &q.activity_id, q.answers),
+            PreparePoll(q) => self.prepare_poll(&q.course, &q.activity_id, q.answers, &q.revision),
             Assignment(q) => self.assignment(&q.course, &q.work_id, q.open_form),
             AssignmentFile(q) => self.assignment_file(&q.course, &q.work_id, &q.r#ref, q.open_form),
             PrepareHomework(q) => self.prepare_homework(q),
@@ -193,10 +257,11 @@ impl Client<'_> {
             }
             Term(_) => self.term(None),
             SetTerm(q) => self.term(Some(q.keys)),
-            Devices(_) | RequestFile(_) | TransferStatus(_) | CancelTransfer(_) | Status(_)
-            | Doctor(_) | LoginQr(_) | LoginPoll(_) | Logout(_) | Inbox(_) => {
-                Err(err("INTERNAL", "错误的身份验证范围。"))
-            }
+            Accounts(_) | AccountCreate(_) | AccountSwitch(_) | AccountRename(_)
+            | AccountRemove(_) | BatchRead(_) | BatchPrepare(_) | BatchConfirm(_)
+            | BatchCancel(_) | BatchStatus(_) | Position(_) | Devices(_) | RequestFile(_)
+            | TransferStatus(_) | CancelTransfer(_) | Status(_) | Doctor(_) | LoginQr(_)
+            | LoginPoll(_) | Logout(_) | Inbox(_) => Err(err("INTERNAL", "错误的身份验证范围。")),
         }
     }
 }

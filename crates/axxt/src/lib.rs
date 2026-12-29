@@ -5,13 +5,13 @@ pub mod mcp;
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Request, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use axxt_core::{Core, Problem, Result, VERSION, tools};
+use axxt_core::{Core, Problem, Result, VERSION, account_scoped, tools};
 use companion::Endpoint;
 use mcp::Service;
 use rmcp::transport::streamable_http_server::{
@@ -36,6 +36,41 @@ struct App {
     read_only: bool,
     embedded: bool,
     local: bool,
+}
+
+const ACCOUNT_HEADER: &str = "x-axxt-account";
+
+fn account_header(headers: &HeaderMap) -> Result<Option<&str>> {
+    let mut values = headers.get_all(ACCOUNT_HEADER).iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    value
+        .to_str()
+        .ok()
+        .filter(|v| !v.is_empty() && values.next().is_none())
+        .map(Some)
+        .ok_or_else(|| Problem::new("INVALID_INPUT", "请指定唯一、有效的账号编号。"))
+}
+
+// Resolve before Axum reads the request body. Even a long upload started without an
+// explicit account must stay in the profile selected when its headers arrived.
+struct Account(Core);
+impl Account {
+    fn resolve(headers: &HeaderMap, host: &Core) -> Result<Self> {
+        let id = account_header(headers)?.unwrap_or(host.account_id());
+        host.account_core(id).map(Self)
+    }
+}
+impl FromRequestParts<App> for Account {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        app: &App,
+    ) -> std::result::Result<Self, Response> {
+        Self::resolve(&parts.headers, &app.service.core).map_err(|e| response(Err(e)))
+    }
 }
 
 #[derive(Default, Clone)]
@@ -97,7 +132,7 @@ async fn boundary(State(app): State<App>, request: Request, next: Next) -> Respo
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    h.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; img-src 'self' data: blob:"));
+    h.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org"));
     res
 }
 async fn auth(State(app): State<App>, request: Request, next: Next) -> Response {
@@ -125,21 +160,21 @@ fn address_hint() -> Option<String> {
         _ => None,
     }
 }
-async fn info(State(app): State<App>) -> Response {
-    let core = &app.service.core;
+async fn info(State(app): State<App>, Account(core): Account) -> Response {
     let items = tools()
         .iter()
         .filter(|t| app.service.enabled(t.name))
         .collect::<Vec<_>>();
-    let remote = core
-        .companion()
-        .ok()
-        .flatten()
-        .map(|r| json!({"url":r.url,"name":r.name,"device_id":r.device_id}));
+    let remote = core.companion().ok().flatten().map(
+        |r| json!({"url":r.url,"name":r.name,"device_id":r.device_id,"account_id":r.account_id}),
+    );
     let host = app.links.lock().await.as_ref().map(|v| v.origin.clone());
-    let status = app.service.invoke("status".into(), json!({})).await;
+    let status = app
+        .service
+        .invoke("status".into(), json!({"account_id":core.account_id()}))
+        .await;
     ok(
-        json!({"tools":items,"version":VERSION,"status":status,"demo":core.is_demo(),"read_only":app.read_only,"embedded":app.embedded,"local":app.local,"os":std::env::consts::OS,
+        json!({"account_id":core.account_id(),"tools":items,"version":VERSION,"status":status,"demo":core.is_demo(),"read_only":app.read_only,"embedded":app.embedded,"local":app.local,"os":std::env::consts::OS,
         "companion_only":app.local&&core.companion_mode().unwrap_or(false),"remote":remote,"pair_host":host,"lan_hint":if app.local{address_hint()}else{None}}),
     )
 }
@@ -151,18 +186,39 @@ async fn role(State(app): State<App>, Json(enabled): Json<bool>) -> Response {
             .map(|_| json!({"companion_only":enabled})),
     )
 }
-async fn call(
-    State(app): State<App>,
-    Path(name): Path<String>,
-    Json(args): Json<Value>,
-) -> Response {
+async fn call(State(app): State<App>, Path(name): Path<String>, req: Request) -> Response {
     if !app.service.enabled(&name) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    // Global operations and an explicit JSON account must still work when the default
+    // profile is unavailable. Only use the snapshot for an implicit or header-based call.
+    let explicit = req.headers().contains_key(ACCOUNT_HEADER);
+    let fallback =
+        account_scoped(&name).then(|| Account::resolve(req.headers(), &app.service.core));
+    let Json(mut args) = match Json::<Value>::from_request(req, &app).await {
+        Ok(v) => v,
+        Err(e) => return e.into_response(),
+    };
+    if let Some(scope) = fallback
+        && let Some(obj) = args.as_object_mut()
+        && (explicit || !obj.contains_key("account_id"))
+    {
+        let Account(core) = match scope {
+            Ok(c) => c,
+            Err(e) => return response(Err(e)),
+        };
+        if obj
+            .get("account_id")
+            .is_some_and(|id| id != core.account_id())
+        {
+            return fault("INVALID_INPUT", "请求中的账号编号不一致。");
+        }
+        obj.insert("account_id".into(), json!(core.account_id()));
+    }
     Json(app.service.invoke(name, args).await).into_response()
 }
-async fn image(State(app): State<App>) -> Response {
-    match app.service.core.qr_image() {
+async fn image(Account(core): Account) -> Response {
+    match core.qr_image() {
         Ok(v) => {
             let mime = if v.starts_with(b"\x89PNG") {
                 "image/png"
@@ -174,12 +230,12 @@ async fn image(State(app): State<App>) -> Response {
         Err(e) => response(Err(e)),
     }
 }
-async fn stage(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
+async fn stage(Account(core): Account, headers: HeaderMap, body: Bytes) -> Response {
     let Ok(file) = companion::filename(&headers) else {
         return fault("BAD_FILE", "文件名无效。");
     };
     response(
-        tokio::task::spawn_blocking(move || app.service.core.stage_bytes(&file, &body))
+        tokio::task::spawn_blocking(move || core.stage_bytes(&file, &body))
             .await
             .unwrap_or_else(|_| Err(Problem::new("IO_ERROR", "暂存失败。"))),
     )
@@ -191,6 +247,10 @@ fn mount(app: App, opts: &Options) -> Router {
     if !opts.read_only {
         api = api
             .route("/api/qr", get(image))
+            .route(
+                "/api/position/{id}",
+                post(companion::local_position).layer(DefaultBodyLimit::max(2048)),
+            )
             .route(
                 "/api/stage",
                 post(stage).layer(DefaultBodyLimit::max(companion::LIMIT)),
@@ -247,11 +307,65 @@ fn mount(app: App, opts: &Options) -> Router {
             }),
         )
         .route(
+            "/accounts.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    include_str!("../../../ui/accounts.css"),
+                )
+            }),
+        )
+        .route(
+            "/accounts.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../../../ui/accounts.js"),
+                )
+            }),
+        )
+        .route(
             "/app.js",
             get(|| async {
                 (
                     [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
                     include_str!("../../../ui/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/classroom.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    include_str!("../../../ui/classroom.css"),
+                )
+            }),
+        )
+        .route(
+            "/groups.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../../../ui/groups.js"),
+                )
+            }),
+        )
+        .route(
+            "/map.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../../../ui/map.js"),
+                )
+            }),
+        )
+        .route(
+            "/classroom.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../../../ui/classroom.js"),
                 )
             }),
         )

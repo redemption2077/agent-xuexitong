@@ -1,15 +1,15 @@
 //! The LAN listener exposes only /link endpoints. The QR includes a one-time grant and
 //! the certificate for this specific private IP. The phone never receives operator credentials.
-use crate::{App, fault, ok, response};
+use crate::{ACCOUNT_HEADER, Account, App, account_header, fault, ok, response};
 use axum::{
     Json, Router,
     body::{Bytes, to_bytes},
-    extract::{Path, Request, State},
-    http::{HeaderMap, StatusCode},
+    extract::{FromRequestParts, Path, Request, State},
+    http::{HeaderMap, StatusCode, request::Parts},
     response::{IntoResponse, Response},
     routing::post,
 };
-use axxt_core::{Core, LinkCertificate, Problem, Remote, Result};
+use axxt_core::{Core, LinkCertificate, Problem, Remote, Result, valid_account_id};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -68,12 +68,38 @@ fn link_client(root: &str, cert: &str) -> Result<reqwest::Client> {
     }
     builder.build().map_err(|_| network())
 }
-fn bearer(h: &HeaderMap) -> Option<&str> {
-    h.get("authorization")?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-        .filter(|s| s.len() == 32)
+// The remote profile comes from the invitation, never the host's current selection.
+// Existing installations without this header were paired to the original profile.
+struct LinkAccount(Core, String);
+impl FromRequestParts<Core> for LinkAccount {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        host: &Core,
+    ) -> std::result::Result<Self, Response> {
+        let headers = &parts.headers;
+        if headers.contains_key("origin") {
+            return Err(StatusCode::FORBIDDEN.into_response());
+        }
+        let mut credentials = headers.get_all("authorization").iter();
+        let token = credentials
+            .next()
+            .and_then(|h| h.to_str().ok())
+            .and_then(|s| s.strip_prefix("Bearer "))
+            .filter(|s| s.len() == 32 && credentials.next().is_none())
+            .ok_or_else(|| StatusCode::UNAUTHORIZED.into_response())?;
+        let core = account_header(headers)
+            .and_then(|id| {
+                host.link_account(
+                    id.unwrap_or("primary"),
+                    token,
+                    parts.uri.path() == "/link/enroll",
+                )
+            })
+            .map_err(|_| StatusCode::FORBIDDEN.into_response())?;
+        Ok(Self(core, token.to_owned()))
+    }
 }
 pub fn filename(h: &HeaderMap) -> Result<String> {
     h.get("x-axxt-file")
@@ -86,32 +112,21 @@ pub fn filename(h: &HeaderMap) -> Result<String> {
 struct Enroll {
     name: String,
 }
-async fn enroll(State(c): State<Core>, headers: HeaderMap, Json(data): Json<Enroll>) -> Response {
-    if headers.contains_key("origin") {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    response(c.enroll(bearer(&headers).unwrap_or_default(), &data.name))
+async fn enroll(LinkAccount(c, token): LinkAccount, Json(data): Json<Enroll>) -> Response {
+    response(c.enroll(&token, &data.name))
 }
-async fn pending(State(c): State<Core>, headers: HeaderMap) -> Response {
-    if headers.contains_key("origin") {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    response(c.pending(bearer(&headers).unwrap_or_default()))
+async fn pending(LinkAccount(c, token): LinkAccount) -> Response {
+    response(c.pending(&token))
 }
-async fn drop_device(State(c): State<Core>, headers: HeaderMap) -> Response {
-    if headers.contains_key("origin") {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    response(c.unpair(bearer(&headers).unwrap_or_default()))
+async fn drop_device(LinkAccount(c, token): LinkAccount) -> Response {
+    response(c.unpair(&token))
 }
-async fn receive(State(c): State<Core>, Path(id): Path<String>, req: Request) -> Response {
+async fn receive(
+    LinkAccount(c, token): LinkAccount,
+    Path(id): Path<String>,
+    req: Request,
+) -> Response {
     static UPLOAD: Semaphore = Semaphore::const_new(2);
-    if req.headers().contains_key("origin") {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    let Some(token) = bearer(req.headers()).map(str::to_owned) else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
     if !c.pending(&token).ok().is_some_and(|r| {
         r["items"]
             .as_array()
@@ -129,6 +144,25 @@ async fn receive(State(c): State<Core>, Path(id): Path<String>, req: Request) ->
     let Ok(guard) = UPLOAD.try_acquire() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
+    if req
+        .headers()
+        .get("x-axxt-location")
+        .is_some_and(|h| h == "1")
+    {
+        let Ok(Ok(bytes)) =
+            tokio::time::timeout(Duration::from_secs(8), to_bytes(req.into_body(), 2048)).await
+        else {
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        };
+        return response(
+            tokio::task::spawn_blocking(move || {
+                let _guard = guard;
+                c.fulfill_location(Some(&token), &id, &bytes)
+            })
+            .await
+            .unwrap_or_else(|_| Err(bad())),
+        );
+    }
     let Ok(name) = filename(req.headers()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -200,9 +234,11 @@ impl Endpoint {
         })
     }
     fn ticket(&self, core: &Core) -> Result<String> {
+        let core = core.account_core(core.account_id())?;
         let mut url = Url::parse("axxt://pair").map_err(|_| bad())?;
         url.query_pairs_mut().extend_pairs([
             ("url", self.origin.as_str()),
+            ("account_id", core.account_id()),
             ("key", &core.invite()?),
             ("cert", &self.cert),
         ]);
@@ -214,7 +250,11 @@ impl Endpoint {
 pub struct HostInput {
     address: Option<String>,
 }
-pub async fn invite(State(app): State<App>, Json(input): Json<HostInput>) -> Response {
+pub async fn invite(
+    State(app): State<App>,
+    Account(core): Account,
+    Json(input): Json<HostInput>,
+) -> Response {
     let mut endpoint = app.links.lock().await;
     if endpoint.is_none() {
         let Ok(addr) = input
@@ -236,7 +276,7 @@ pub async fn invite(State(app): State<App>, Json(input): Json<HostInput>) -> Res
     let Some(host) = endpoint.as_ref() else {
         return response(Err(bad()));
     };
-    let ticket = match host.ticket(&app.service.core) {
+    let ticket = match host.ticket(&core) {
         Ok(s) => s,
         Err(e) => return response(Err(e)),
     };
@@ -251,19 +291,20 @@ pub async fn invite(State(app): State<App>, Json(input): Json<HostInput>) -> Res
         json!({"qr":base64::engine::general_purpose::STANDARD.encode(image),"pairing":ticket,"expires_in":180,"host":host.origin}),
     )
 }
-pub async fn revoke(State(app): State<App>, Path(id): Path<String>) -> Response {
-    response(app.service.core.revoke(&id))
+pub async fn revoke(Account(core): Account, Path(id): Path<String>) -> Response {
+    response(core.revoke(&id))
 }
-pub async fn cancel(State(app): State<App>) -> Response {
-    response(
-        app.service
-            .core
-            .cancel_invite()
-            .map(|_| json!({"cancelled":true})),
-    )
+pub async fn cancel(Account(core): Account) -> Response {
+    response(core.cancel_invite().map(|_| json!({"cancelled":true})))
 }
 
-fn parse_invite(raw: &str) -> Result<(String, String, String)> {
+struct Pairing {
+    url: String,
+    certificate: String,
+    key: String,
+    account_id: String,
+}
+fn parse_invite(raw: &str) -> Result<Pairing> {
     require(raw.len() <= 4096)?;
     let url = Url::parse(raw.trim()).map_err(|_| bad())?;
     require(
@@ -287,7 +328,18 @@ fn parse_invite(raw: &str) -> Result<(String, String, String)> {
             && k.bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c)),
     )?;
-    Ok((host, field("cert")?, k))
+    let account_id = if url.query_pairs().any(|(key, _)| key == "account_id") {
+        field("account_id")?
+    } else {
+        "primary".into()
+    };
+    require(valid_account_id(&account_id))?;
+    Ok(Pairing {
+        url: host,
+        certificate: field("cert")?,
+        key: k,
+        account_id,
+    })
 }
 async fn reply(req: reqwest::RequestBuilder) -> Result {
     let mut r = req.send().await.map_err(|_| network())?;
@@ -309,13 +361,20 @@ async fn reply(req: reqwest::RequestBuilder) -> Result {
     Ok(value["data"].take())
 }
 pub async fn connect(core: &Core, raw: &str, name: &str) -> Result {
-    let (url, certificate, code) = parse_invite(raw)?;
+    let core = core.account_core(core.account_id())?;
+    let Pairing {
+        url,
+        certificate,
+        key,
+        account_id,
+    } = parse_invite(raw)?;
     require(core.companion()?.is_none())?;
     let client = link_client(&url, &certificate)?;
     let grant = reply(
         client
             .post(format!("{url}/link/enroll"))
-            .bearer_auth(code)
+            .header(ACCOUNT_HEADER, account_id.as_str())
+            .bearer_auth(key)
             .json(&json!({"name":name})),
     )
     .await?;
@@ -327,53 +386,90 @@ pub async fn connect(core: &Core, raw: &str, name: &str) -> Result {
             .ok_or_else(bad)
     };
     let cfg = Remote {
+        account_id,
         url,
         certificate,
         device_id: get("device_id")?,
         name: name.into(),
         token: get("token")?,
     };
-    core.save_companion(&cfg)?;
-    Ok(json!({"connected":true,"host":cfg.url,"name":name}))
+    if let Err(e) = core.save_companion(&cfg) {
+        // The local profile may have been removed or paired elsewhere during enrollment.
+        let _ = reply(
+            client
+                .post(format!("{}/link/unpair", cfg.url))
+                .header(ACCOUNT_HEADER, cfg.account_id.as_str())
+                .bearer_auth(&cfg.token),
+        )
+        .await;
+        return Err(e);
+    }
+    Ok(json!({"connected":true,"host":cfg.url,"name":name,"account_id":cfg.account_id}))
 }
 #[derive(Deserialize)]
 pub struct Join {
     pairing: String,
     name: String,
 }
-pub async fn join(State(app): State<App>, Json(data): Json<Join>) -> Response {
-    if app.service.core.is_demo() {
+pub async fn join(Account(core): Account, Json(data): Json<Join>) -> Response {
+    if core.is_demo() {
         return fault("DEMO_ONLY", "请退出演示模式再连接到其他主机。");
     }
-    response(connect(&app.service.core, &data.pairing, &data.name).await)
+    response(connect(&core, &data.pairing, &data.name).await)
 }
 fn remote(c: &Core, path: &str) -> Result<reqwest::RequestBuilder> {
     let target = c.companion()?.ok_or_else(bad)?;
+    remote_request(&target, path)
+}
+fn remote_request(target: &Remote, path: &str) -> Result<reqwest::RequestBuilder> {
+    require(valid_account_id(&target.account_id))?;
     let client = link_client(&target.url, &target.certificate)?;
     Ok(client
         .post(format!("{}/link/{path}", target.url))
-        .bearer_auth(target.token))
+        .header(ACCOUNT_HEADER, target.account_id.as_str())
+        .bearer_auth(&target.token))
 }
-pub async fn poll(State(app): State<App>) -> Response {
-    match remote(&app.service.core, "pending") {
+pub async fn poll(Account(core): Account) -> Response {
+    match remote(&core, "pending") {
         Ok(builder) => response(reply(builder).await),
         Err(e) => response(Err(e)),
     }
 }
-pub async fn forget(State(app): State<App>) -> Response {
-    let core = &app.service.core;
-    let revoked = if let Ok(req) = remote(core, "unpair") {
+pub async fn forget(Account(core): Account) -> Response {
+    let target = match core.companion() {
+        Ok(Some(target)) => target,
+        Ok(None) => return ok(json!({"removed":true,"remote_revoked":false})),
+        Err(e) => return response(Err(e)),
+    };
+    let revoked = if let Ok(req) = remote_request(&target, "unpair") {
         reply(req).await.is_ok()
     } else {
         false
     };
     response(
-        core.forget()
+        core.forget_device(&target)
             .map(|_| json!({"removed":true,"remote_revoked":revoked})),
     )
 }
+// A slow file selection/upload must never be forwarded to a replacement host.
+pub(super) struct Destination(Core, Remote);
+impl FromRequestParts<App> for Destination {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        app: &App,
+    ) -> std::result::Result<Self, Response> {
+        let Account(core) = Account::from_request_parts(parts, app).await?;
+        let remote = core
+            .companion()
+            .and_then(|r| r.ok_or_else(bad))
+            .map_err(|e| response(Err(e)))?;
+        Ok(Self(core, remote))
+    }
+}
 pub async fn upload(
-    State(app): State<App>,
+    Destination(core, target): Destination,
     Path(id): Path<String>,
     headers: HeaderMap,
     body: Bytes,
@@ -385,11 +481,19 @@ pub async fn upload(
     {
         return response(Err(bad()));
     }
-    let Ok(req) = remote(&app.service.core, &format!("answer/{id}")) else {
+    if !core.companion().is_ok_and(|c| c.as_ref() == Some(&target)) {
+        return fault("STALE", "设备连接已改变，请刷新后重试。");
+    }
+    let Ok(req) = remote_request(&target, &format!("answer/{id}")) else {
         return response(Err(bad()));
     };
     let req = if headers.get("x-axxt-decline").is_some_and(|h| h == "1") {
         req.header("X-Axxt-Decline", "1")
+    } else if headers.get("x-axxt-location").is_some_and(|h| h == "1") {
+        if body.len() > 2048 {
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        }
+        req.header("X-Axxt-Location", "1").body(body)
     } else {
         let Ok(name) = filename(&headers) else {
             return response(Err(bad()));
@@ -397,6 +501,17 @@ pub async fn upload(
         req.header("X-Axxt-File", B64.encode(name)).body(body)
     };
     response(reply(req).await)
+}
+pub async fn local_position(
+    Account(core): Account,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    response(
+        tokio::task::spawn_blocking(move || core.fulfill_location(None, &id, &body))
+            .await
+            .unwrap_or_else(|_| Err(bad())),
+    )
 }
 fn decode(bytes: Bytes) -> Result {
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
@@ -413,9 +528,9 @@ fn decode(bytes: Bytes) -> Result {
     let mut prepared = rqrr::PreparedImage::prepare(img);
     for grid in prepared.detect_grids() {
         if let Ok((_, pairing)) = grid.decode()
-            && let Ok((host, _, _)) = parse_invite(&pairing)
+            && let Ok(target) = parse_invite(&pairing)
         {
-            return Ok(json!({"pairing":pairing,"host":host}));
+            return Ok(json!({"pairing":pairing,"host":target.url,"account_id":target.account_id}));
         }
     }
     Err(Problem::new("QR", "未找到有效的设备配对码。"))
@@ -433,6 +548,68 @@ pub async fn scan(body: Bytes) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn legacy_device_routes_to_primary_and_tokens_cannot_change_profiles() {
+        let server = Core::demo().unwrap();
+        let primary = server.account_core("primary").unwrap();
+        let other = server.account_core("demo2").unwrap();
+        let endpoint = Endpoint::lan(&server, SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let ticket = endpoint
+            .ticket(&primary)
+            .unwrap()
+            .replace("&account_id=primary", "");
+        let invite = parse_invite(&ticket).unwrap();
+        assert_eq!(invite.account_id, "primary");
+        assert_eq!(
+            server.call("account_switch", json!({"account_id":"demo2"}))["ok"],
+            true
+        );
+        let client = link_client(&invite.url, &invite.certificate).unwrap();
+        let req = |path: &str, token: &str| {
+            client
+                .post(format!("{}/link/{path}", invite.url))
+                .bearer_auth(token)
+        };
+        let grant = reply(req("enroll", &invite.key).json(&json!({"name":"旧客户端"})))
+            .await
+            .unwrap();
+        let token = grant["token"].as_str().unwrap();
+        let legacy: Remote = serde_json::from_value(json!({
+            "url": invite.url, "certificate":invite.certificate,"name":"旧客户端",
+            "device_id":grant["device_id"],"token":token
+        }))
+        .unwrap();
+        assert_eq!(legacy.account_id, "primary");
+        assert!(reply(req("pending", token)).await.is_ok());
+        let other_grant = other.enroll(&other.invite().unwrap(), "另一台").unwrap();
+        let other_token = other_grant["token"].as_str().unwrap();
+        for path in ["pending", "unpair"] {
+            assert_eq!(
+                req(path, token)
+                    .header(ACCOUNT_HEADER, "demo2")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                req(path, other_token).send().await.unwrap().status(),
+                StatusCode::FORBIDDEN
+            );
+        }
+        assert!(
+            reply(req("pending", other_token).header(ACCOUNT_HEADER, "demo2"))
+                .await
+                .is_ok()
+        );
+        assert!(reply(req("unpair", token)).await.is_ok());
+        assert!(primary.pending(token).is_err());
+        assert!(other.pending(other_token).is_ok());
+    }
+
     #[tokio::test]
     async fn secure_link() {
         let server = Core::demo().unwrap();

@@ -4,12 +4,12 @@ Rust 工作区由 `crates/core`、`crates/axxt` 和 `crates/mobile` 组成。优
 
 ## 本机检查
 
-需要稳定版 Rust、Rustfmt、Clippy 和 C 工具链。Node 仅用于可选的界面脚本检查。使用锁文件构建。
+需要稳定版 Rust、Rustfmt、Clippy 和 C 工具链。Node 用于可选的界面和 MCP 协议测试。使用锁文件构建。
 
 ```sh
 cargo build --locked --workspace
 scripts/check.sh
-AXXT_TEST_CHROME=1 scripts/check.sh
+AXXT_TEST_CHROME=1 AXXT_TEST_MCP=1 scripts/check.sh
 cargo run --locked -p axxt -- ui --demo
 ```
 
@@ -21,7 +21,7 @@ cargo run --locked -p axxt -- ui --demo
 cargo run --locked --quiet -p axxt --example reference > docs/COMMANDS.md
 ```
 
-## 离线考试界面测试
+## 离线界面和 MCP 测试
 
 安装可选的 Node.js 开发依赖后，从仓库运行以下命令。脚本只启动独立的离线演示，不使用个人会话。可用 AXXT_UI_CAPTURE 指定离线截图目录。
 
@@ -29,6 +29,10 @@ cargo run --locked --quiet -p axxt --example reference > docs/COMMANDS.md
 npm install --no-save --package-lock=false --ignore-scripts playwright-core@1.66.1
 cargo build --locked -p axxt
 node scripts/test-exam-ui.cjs
+node scripts/test-classroom-ui.cjs
+node scripts/test-position-ui.cjs
+node scripts/test-accounts-ui.cjs
+node scripts/test-classroom-mcp.cjs
 ```
 
 ## 增加功能

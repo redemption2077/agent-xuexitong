@@ -4,7 +4,7 @@ https://crates.io/crates/selectors/0.41.0 (MPL-2.0) and
 https://crates.io/crates/jni-sys-macros/0.4.1 (MIT OR Apache-2.0).
 The latter shares the license files of the jni-sys project.
 
-Agent Xuexitong 0.2.0-alpha.2 | Rust build dependencies and license notices
+Agent Xuexitong 0.2.0-alpha.3 | Rust build dependencies and license notices
 
 adler2-2.0.1 | 0BSD OR MIT OR Apache-2.0 | https://github.com/oyvindln/adler2
 aho-corasick-1.1.5 | Unlicense OR MIT | https://github.com/BurntSushi/aho-corasick
@@ -32,6 +32,7 @@ combine-4.6.10 | MIT | https://github.com/Marwes/combine
 command-fds-0.3.4 | Apache-2.0 | https://github.com/google/command-fds/
 cookie-0.18.4 | MIT OR Apache-2.0 | https://github.com/SergioBenitez/cookie-rs
 cookie_store-0.22.1 | MIT OR Apache-2.0 | https://github.com/pfernie/cookie_store
+coordtransform-0.4.0 | MIT | https://github.com/athxx/coordtransform-rs | Boundary mask © OpenStreetMap contributors (ODbL 1.0) https://www.openstreetmap.org/copyright
 cpufeatures-0.2.17 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils
 cpufeatures-0.3.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils
 crc32fast-1.5.6 | MIT OR Apache-2.0 | https://github.com/srijs/rust-crc32fast

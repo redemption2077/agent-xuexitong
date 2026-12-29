@@ -1,4 +1,4 @@
-//! The local UI receives only a loopback URL. The native exam view has its own private, in-process transport.
+//! The local UI receives only a loopback URL. Official exam and group views use a separate, private in-process transport.
 //! Single process, one server and one private data root per installation.
 use axxt::{Host, Options};
 use axxt_core::{Core, Paths, Problem, random_id};

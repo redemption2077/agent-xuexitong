@@ -1,132 +1,109 @@
+mod history;
+mod location;
+mod media;
+mod requirements;
+#[cfg(test)]
+mod tests;
+
 use crate::{
     auth::Client,
     catalog::PrepareCheckin,
+    classroom::{check_detail, check_open, display_time, response},
     common::*,
     courses::Course,
     journal::{Preview, readback, receipt},
     net::{MOBILE, safe},
 };
+use media::Image;
+use requirements::{details, eligible, preflight};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+fn qr_error() -> Problem {
+    err("QR_MISMATCH", "请输入与当前活动一致的完整现场二维码。")
+}
 fn qr_input(link: &str, aid: &str) -> Result<String> {
-    let u = safe(link, false)?;
+    let link = link.trim();
     require(
-        matches!(
+        link.len() <= 4096 && !link.chars().any(|c| c.is_control() || c.is_whitespace()),
+        "QR_MISMATCH",
+        "现场二维码格式异常。",
+    )?;
+    let pairs = if let Some(query) = link.strip_prefix("SIGNIN:") {
+        url::form_urlencoded::parse(query.trim_start_matches('?').as_bytes())
+            .into_owned()
+            .collect::<Vec<_>>()
+    } else {
+        let u = safe(link, false).map_err(|_| qr_error())?;
+        if !matches!(
             u.host_str(),
             Some("mobilelearn.chaoxing.com" | "passport2.chaoxing.com")
-        ),
-        "QR_MISMATCH",
-        "不支持该二维码来源。",
-    )?;
-    let mut has_id = false;
-    let mut values = vec![];
-    for (key, value) in u.query_pairs() {
-        match key.as_ref() {
-            "activeId" | "activePrimaryId" | "id" | "aid" => {
-                require(value == aid, "QR_MISMATCH", "现场二维码与活动不匹配。")?;
-                has_id = true;
+        ) {
+            return Err(qr_error());
+        }
+        u.query_pairs().into_owned().collect()
+    };
+    let (mut key, mut value) = (None, None);
+    for (k, v) in pairs {
+        match k.as_str() {
+            "activeId" | "activeid" | "activePrimaryId" | "id" | "aid" => {
+                if key.replace(v).is_some() {
+                    return Err(qr_error());
+                }
             }
-            "enc" => values.push(value.into_owned()),
+            "enc" => {
+                if value.replace(v).is_some() {
+                    return Err(qr_error());
+                }
+            }
             _ => {}
         }
     }
-    require(
-        has_id
-            && values.len() == 1
-            && (6..=256).contains(&values[0].len())
-            && values[0]
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"_.=-".contains(&c)),
-        "QR_MISMATCH",
-        "请提供与本次活动一致的完整现场二维码链接。",
-    )?;
-    Ok(values.remove(0))
+    let enc = value.ok_or_else(qr_error)?;
+    if key.as_deref() != Some(aid)
+        || !(6..=256).contains(&enc.len())
+        || !enc
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.=-".contains(&c))
+    {
+        return Err(qr_error());
+    }
+    Ok(enc)
 }
 
-fn details(row: &Value, c: &Course, aid: &str, d: &Value) -> Result {
-    require(
-        row["type_id"] == 2 && d.as_object().is_some_and(|m| !m.is_empty()),
-        "NOT_SIGN",
-        "签到信息缺失。",
-    )?;
-    let subtype = string(&row["subtype"]);
-    for (k, expected) in [
-        ("activeId", aid),
-        ("courseId", &c.id),
-        ("classId", &c.class),
-        ("otherId", &subtype),
-    ] {
-        require(
-            d.get(k).is_none_or(|v| string(v) == expected),
-            "ACTIVITY_CHANGED",
-            "签到活动信息已变化。",
-        )?;
-    }
-    let mode = match subtype.as_str() {
-        "0" => match first(d, &["ifphoto", "ifPhoto"]).as_str() {
-            "1" | "true" => "photo",
-            "0" | "false" => "normal",
-            _ => return Err(err("NO_DETAIL", "无法核实是否要求拍照。")),
-        },
-        "2" => "qr",
-        "3" => "gesture",
-        "4" => "location",
-        "5" => "code",
-        _ => return Err(err("OFFICIAL_REQUIRED", "请在官方客户端处理此类型签到。")),
-    };
-    let restricted = mode == "location"
-        || [
-            "ifFace",
-            "ifface",
-            "isFace",
-            "ifLocation",
-            "locationCheck",
-            "isLocation",
-            "needLocation",
-            "needFace",
-            "ifBluetooth",
-            "needVerify",
-            "ifSignLimit",
-            "isScanSign",
-        ]
-        .iter()
-        .any(|key| truth(&d[key]))
-        || !matches!(string(&d["locationRange"]).as_str(), "" | "0" | "-1");
-    Ok(
-        json!({"course":c.key,"id":aid,"title":row["title"],"mode":mode,"starts":row["start_time"],"ends":row["end_time"],"requires_device":restricted}),
-    )
-}
 impl Client<'_> {
-    pub fn activity(&self, c: &Course, aid: &str, writing: bool) -> Result {
-        id(aid)?;
-        let mut rows = self
-            .activity_list(c, false)?
-            .into_iter()
-            .filter(|r| r["id"] == aid);
-        let missing = || err("ACTIVITY_MISSING", "未找到该课程的唯一活动。");
-        let row = rows.next().ok_or_else(missing)?;
-        if rows.next().is_some() {
-            return Err(missing());
-        }
-        if writing {
-            require(row["status_code"] == 1, "CLOSED", "活动不在进行中。")?;
-            require(
-                row["participated"] == false,
-                "ALREADY_OR_UNKNOWN",
-                "已经参与或无法确认参与状态。",
-            )?;
-        }
-        Ok(row)
-    }
     pub fn checkin(&self, c: &Course, aid: &str) -> Result {
-        let r = self.activity(c, aid, true)?;
-        let info = self
+        let row = self.activity(c, aid, false)?;
+        require(
+            matches!(int(&row["type_id"]), Some(2 | 54 | 74)),
+            "NOT_SIGN",
+            "请选择签到或签退活动。",
+        )?;
+        let raw = self
             .http
             .get(format!("{MOBILE}/v2/apis/active/getPPTActiveInfo"))
             .query(&[("activeId", aid)])
             .json()?;
-        details(&r, c, aid, &info["data"])
+        let mut v = details(&row, c, aid, response(&raw)?)?;
+        match self.record(c, &v) {
+            Ok(record) => {
+                v["record_checked"] = json!(true);
+                v["participated"] = record["participated"].clone();
+                v["record"] = record;
+            }
+            Err(e) if e.fatal() => return Err(e),
+            Err(e) => {
+                v["record_checked"] = json!(false);
+                v["record_error"] = json!(e.code);
+            }
+        }
+        let blocked = eligible(&v).err();
+        v["can_prepare"] = json!(blocked.is_none());
+        if let Some(reason) = blocked {
+            v["block_code"] = json!(reason.code);
+            v["block_message"] = json!(reason.message);
+        }
+        Ok(v)
     }
     fn photo(&self, photo: &str, folder: &str) -> Result {
         id(photo)?;
@@ -140,51 +117,84 @@ impl Client<'_> {
         let name = string(&row["name"]).to_ascii_lowercase();
         require(
             [".jpg", ".jpeg", ".png"].iter().any(|s| name.ends_with(s))
-                && !string(&row["object_id"]).is_empty(),
-            "OFFICIAL_REQUIRED",
-            "请在官方客户端拍照。",
+                && media::valid_object(&string(&row["object_id"]))
+                && row["puid"] == self.who.uid,
+            "PHOTO_MISSING",
+            "请从本人云盘选择 PNG 或 JPEG 照片。",
         )?;
         Ok(row.clone())
     }
     pub fn prepare_checkin(&self, q: PrepareCheckin) -> Result {
         let c = self.course(&q.course)?;
-        let aid = q.activity_id;
+        let aid = q.activity_id.clone();
         let info = self.checkin(&c, &aid)?;
-        require(
-            info["requires_device"] == false,
-            "OFFICIAL_REQUIRED",
-            "此活动需要本人在现场通过官方客户端完成验证。",
-        )?;
+        eligible(&info)?;
         let mut display = info.clone();
         let mut args = json!({});
-        let inputs = (
-            !q.code.is_empty(),
-            !q.qr_link.is_empty(),
-            !q.photo_id.is_empty(),
-        );
         let mode = string(&info["mode"]);
-        match (mode.as_str(), inputs) {
-            ("normal", (false, false, false)) => {}
-            ("gesture" | "code", (true, false, false))
-                if q.code.len() <= 20 && q.code.bytes().all(|b| b.is_ascii_alphanumeric()) =>
+        if mode == "qr" && info["rotating"] == true {
+            display["qr_notice"] =
+                json!("现场二维码会更新，可能早于预览失效。请核对现场显示的二维码。");
+        }
+        let inputs = [&q.code, &q.qr_link, &q.photo_id, &q.qr_file, &q.photo_file]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .count();
+        require(
+            inputs == usize::from(!matches!(mode.as_str(), "normal" | "location"))
+                && (q.folder.is_empty() || !q.photo_id.is_empty()),
+            "INPUT_REQUIRED",
+            "请只提供当前活动所需的一种现场材料。",
+        )?;
+        match mode.as_str() {
+            "normal" | "location" => {}
+            "gesture" | "code"
+                if !q.code.is_empty()
+                    && q.code.len() <= 20
+                    && q.code.bytes().all(|b| {
+                        if mode == "gesture" {
+                            b.is_ascii_digit()
+                        } else {
+                            b.is_ascii_alphanumeric()
+                        }
+                    }) =>
             {
-                args["code"] = json!(q.code)
+                args["code"] = json!(q.code);
+                display["code_length"] = json!(q.code.len());
             }
-            ("qr", (false, true, false)) => args["qr"] = json!(qr_input(&q.qr_link, &aid)?),
-            ("photo", (false, false, true)) => {
+            "qr" if !q.qr_link.is_empty() => args["qr"] = json!(qr_input(&q.qr_link, &aid)?),
+            "qr" if !q.qr_file.is_empty() => {
+                let photo = Image::staged(self, &q.qr_file)?;
+                photo.scan(&aid)?;
+                args["qr_file"] = photo.info();
+                display["qr_scanned"] = json!(true);
+            }
+            "photo" if !q.photo_id.is_empty() => {
                 let image = self.photo(&q.photo_id, &q.folder)?;
                 display["photo"] = image["name"].clone();
                 args = json!({"photo":q.photo_id,"folder":q.folder,"digest":fingerprint(&image)?});
             }
-            _ => {
-                return Err(err(
-                    "INPUT_REQUIRED",
-                    "请按本次现场活动的要求提供对应输入。",
-                ));
+            "photo" if !q.photo_file.is_empty() => {
+                let file = Image::staged(self, &q.photo_file)?.info();
+                display["photo"] = file.clone();
+                display["upload"] = json!(
+                    "确认后先把原图上传本人学习通云盘。原图可能包含拍摄位置等信息，考勤失败时云盘仍可能保留照片。"
+                );
+                args["photo_file"] = file;
             }
+            _ => return Err(err("INPUT_REQUIRED", "请按活动类型提供有效的现场输入。")),
         }
+        let mut ttl = self
+            .attach_location(&q, &info, &mut args, &mut display)?
+            .min(if mode == "qr" { 20 } else { 90 });
+        let t = now();
+        if let Some(end) = int(&info["ends_at"]) {
+            ttl = ttl.min((end + 999) / 1000 - t);
+        }
+        require(ttl > 0, "CLOSED", "活动已结束。")?;
         let label = format!(
-            "现场签到 · {} [{}] · {} [{aid}]",
+            "现场{} · {} [{}] · {} [{aid}]",
+            string(&info["action"]),
             c.name,
             c.key,
             string(&info["title"])
@@ -194,21 +204,20 @@ impl Client<'_> {
             kind: "checkin",
             target: json!(["checkin", c.key, aid]),
             label,
-            payload: json!({"details":info,"values":args}),
+            payload: json!({"details":info,"values":args,"valid_until":t+ttl}),
             display,
-            ttl: if mode == "qr" { 20 } else { 90 },
+            ttl,
         }
         .save()
     }
+
     pub fn commit_checkin(&self, body: &Value) -> Result {
         let d = &body["details"];
         let aid = string(&d["id"]);
         let c = self.course(&string(&d["course"]))?;
-        require(
-            &self.checkin(&c, &aid)? == d && d["requires_device"] == false,
-            "STALE",
-            "现场要求已变化，请重新预览。",
-        )?;
+        let fresh = self.checkin(&c, &aid)?;
+        eligible(&fresh)?;
+        require(&fresh == d, "STALE", "现场要求已变化，请重新预览。")?;
         require(
             !self.who.name.is_empty(),
             "ACCOUNT_UNVERIFIED",
@@ -217,10 +226,12 @@ impl Client<'_> {
         let v = &body["values"];
         let mut pairs = BTreeMap::from([
             ("activeId", aid.clone()),
+            ("courseId", c.id.clone()),
+            ("classId", c.class.clone()),
             ("uid", self.who.uid.clone()),
             ("fid", self.who.fid.clone()),
             ("name", self.who.name.clone()),
-            ("appType", "15".to_owned()),
+            ("appType", "15".into()),
         ]);
         if v["code"].is_string() {
             pairs.insert("signCode", string(&v["code"]));
@@ -229,14 +240,36 @@ impl Client<'_> {
             pairs.insert("enc", string(&v["qr"]));
         }
         if v["photo"].is_string() {
-            let image = self.photo(&string(&v["photo"]), &string(&v["folder"]))?;
+            let photo = self.photo(&string(&v["photo"]), &string(&v["folder"]))?;
             require(
-                fingerprint(&image)? == string(&v["digest"]),
+                fingerprint(&photo)? == string(&v["digest"]),
                 "STALE",
                 "照片已变化。",
             )?;
-            pairs.insert("objectId", string(&image["object_id"]));
+            pairs.insert("objectId", string(&photo["object_id"]));
         }
+        let mut upload = None;
+        for k in ["qr_file", "photo_file"] {
+            if !v[k].is_object() {
+                continue;
+            }
+            let image = Image::staged(self, &string(&v[k]["name"]))?;
+            require(image.info() == v[k], "STALE", "待交照片已变化。")?;
+            if k == "qr_file" {
+                pairs.insert("enc", image.scan(&aid)?);
+            } else {
+                upload = Some(image);
+            }
+        }
+        let still_open = || {
+            check_open(d)?;
+            require(
+                int(&body["valid_until"]).is_some_and(|t| t > now()),
+                "STALE",
+                "现场材料或预览已过期，请重新预览。",
+            )
+        };
+        still_open()?;
         let pre = self
             .http
             .get(format!("{MOBILE}/newsign/preSign"))
@@ -250,23 +283,42 @@ impl Client<'_> {
                 ("appType", "15"),
                 ("ut", "s"),
             ])
+            .single()
             .send()?;
-        let html = pre.text()?;
-        require(
-            !html.is_empty()
-                && ![
-                    "开启定位",
-                    "完成验证",
-                    "人脸识别",
-                    "打开学习通",
-                    "签到已结束",
-                ]
-                .iter()
-                .any(|s| html.contains(s)),
-            "OFFICIAL_REQUIRED",
-            "请在现场通过官方客户端完成要求。",
-        )?;
-        self.begin_write()?;
+        preflight(pre.status, pre.text()?, &aid)?;
+        still_open()?;
+        let position = self.resolved_position(d, v)?;
+        if let Some(pos) = &position {
+            location::add_fields(pos, &mut pairs)?;
+        }
+        let ready = || {
+            still_open()?;
+            if let Some(pos) = &position {
+                pos.check()?;
+            }
+            Ok(())
+        };
+        let uploaded = upload.is_some();
+        if let Some(file) = upload {
+            let object = match file.upload(self, ready) {
+                Ok(object) => object,
+                Err(e) if !self.started.get() => return Err(e),
+                Err(e) => {
+                    return Ok(json!({"state":"uncertain","verified":false,
+                    "phase":"photo_upload","code":e.code,"photo_uploaded":null,"checkin_sent":false,
+                    "message":"未能核实照片是否已上传，未发送考勤请求。请先检查本人云盘。"}));
+                }
+            };
+            pairs.insert("objectId", object);
+            if let Err(e) = self.verify_generation().and_then(|_| ready()) {
+                return Ok(json!({"state":"uncertain","verified":false,
+                    "phase":"photo_uploaded","code":e.code,"photo_uploaded":true,"checkin_sent":false,
+                    "message":"照片已上传本人云盘。现场条件已变化，未发送考勤请求。"}));
+            }
+        } else {
+            ready()?;
+            self.begin_write()?;
+        }
         let reply = receipt(
             self.http
                 .get(format!("{MOBILE}/pptSign/stuSignajax"))
@@ -274,41 +326,22 @@ impl Client<'_> {
                 .header("Referer", pre.url.as_str())
                 .single()
                 .send(),
-        )?;
-        let current = self.activity(&c, &aid, false)?;
-        Ok(readback(
-            reply,
-            current["type_id"] == 2 && current["participated"] == true,
-        ))
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn qr_binding() {
-        let url = "https://mobilelearn.chaoxing.com/a?activeId=11&enc=123456";
-        assert!(qr_input(url, "22").is_err());
-        assert!(qr_input(&format!("{url}&enc=123456"), "11").is_err());
-        assert!(qr_input(url, "11").is_ok());
-    }
-    #[test]
-    fn required_device() {
-        let c = Course {
-            key: "1:2".into(),
-            id: "1".into(),
-            class: "2".into(),
-            cpi: "3".into(),
-            name: "课程".into(),
-            teacher: "".into(),
-        };
-        let row = json!({"type_id":2,"subtype":"0"});
-        for field in ["ifFace", "ifBluetooth", "locationRange", "needVerify"] {
-            assert_eq!(
-                details(&row, &c, "12", &json!({"ifphoto":false,field:1})).unwrap()["requires_device"],
-                true
-            );
-        }
-        assert!(details(&row, &c, "12", &json!({"classId":"2"})).is_err());
+        );
+        let (reply, current) =
+            match reply.and_then(|r| self.record(&c, d).map(|record| (r, record))) {
+                Ok(pair) => pair,
+                Err(e) => {
+                    return Ok(json!({"state":"uncertain","verified":false,
+                "phase":"attendance","code":e.code,"photo_uploaded":uploaded,
+                "message":"未能核实本人的考勤记录，请先核对平台状态，勿重复提交。"}));
+                }
+            };
+        let ok = matches!(int(&current["status_code"]), Some(1 | 9))
+            && current["participated"] == true
+            && current["activity_id"] == aid;
+        let mut result = readback(reply, ok);
+        result["record"] = current;
+        result["photo_uploaded"] = json!(uploaded);
+        Ok(result)
     }
 }

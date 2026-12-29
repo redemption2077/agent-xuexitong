@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{cell::Cell, path::Path};
 
-const SESSION: &str = "rust-session.json";
-const QR: &str = "rust-qr-session.json";
+pub(crate) const SESSION: &str = "rust-session.json";
+pub(crate) const QR: &str = "rust-qr-session.json";
 const LIFETIME: i64 = 260;
 
 #[derive(Serialize, Deserialize)]
@@ -24,13 +24,17 @@ pub(crate) struct Session {
     saved: i64,
 }
 #[derive(Serialize, Deserialize)]
-struct Qr {
+pub(crate) struct Qr {
     at: i64,
     uuid: String,
     enc: String,
     cookies: Vec<SavedCookie>,
     approved: bool,
     ext: String,
+    // Older pending challenges have no digest. New ones bind the private image to the
+    // authenticated QR state so swapping two profiles' files cannot swap their display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    image_sha256: Option<String>,
 }
 impl Qr {
     fn path(&self) -> Result<&'static str> {
@@ -141,13 +145,15 @@ pub(crate) struct Client<'a> {
     pub who: Identity,
     pub owner: String,
     pub scope: String,
+    pub(crate) action_scope: Option<String>,
+    pub(crate) action_validity: Option<std::ops::Range<i64>>,
     pub started: Cell<bool>,
     generation: String,
 }
 impl<'a> Client<'a> {
     pub fn connect(app: &'a Core, verify: bool) -> Result<Self> {
         let s = app.session()?;
-        let http = Http::new(&s.cookies, &s.agent, app.fixture.clone())?;
+        let http = Http::new(&s.cookies, &s.agent, app.wire()?)?;
         let who = if verify {
             let user = identify(&http)?;
             assert_same(&s.identity, &user)?;
@@ -163,6 +169,8 @@ impl<'a> Client<'a> {
             who,
             owner,
             scope,
+            action_scope: None,
+            action_validity: None,
             started: Cell::new(false),
             generation: s.generation,
         })
@@ -178,6 +186,14 @@ impl<'a> Client<'a> {
     }
     pub fn begin_write(&self) -> Result<()> {
         self.verify_generation()?;
+        // Validation may take long enough to exhaust the shortest batch TTL.
+        if let Some(validity) = &self.action_validity {
+            require(
+                validity.contains(&now()),
+                "EXPIRED",
+                "批次已过期，未发送本项。",
+            )?;
+        }
         require(
             !self.started.replace(true),
             "DUPLICATE",
@@ -189,8 +205,27 @@ impl<'a> Client<'a> {
     }
 }
 impl Core {
+    pub(crate) fn wire(&self) -> Result<Override> {
+        match &self.fixture {
+            Some(wire) => Ok(wire
+                .for_account(self.account_id())?
+                .or_else(|| Some(wire.clone()))),
+            None => Ok(None),
+        }
+    }
+
     pub(crate) fn session(&self) -> Result<Session> {
-        self.paths.get(SESSION)?.ok_or_else(login_required)
+        let s: Session = self.paths.get(SESSION)?.ok_or_else(login_required)?;
+        self.verify_account(&s.identity)?;
+        Ok(s)
+    }
+    pub(crate) fn ensure_no_session(&self) -> Result<()> {
+        let file = self.paths.root.join(SESSION);
+        require(
+            !file.is_symlink() && !file.try_exists()?,
+            "ALREADY_LOGGED_IN",
+            "此账号已保存登录，请先退出或新建其他账号。",
+        )
     }
     pub(crate) fn save_login(&self, h: &Http, previous: Option<&Identity>, agent: &str) -> Result {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -210,42 +245,43 @@ impl Core {
             generation: random_id()?,
             saved: now(),
         };
-        if let Some(old) = self.paths.get::<Session>(SESSION)?
-            && old.identity.owner()? != s.identity.owner()?
-        {
-            self.clear_links()?;
-        }
+        self.ensure_no_session()?;
+        self.paths.check_credential_write()?;
+        self.bind_account(&s.identity)?;
         self.paths.put(SESSION, &s)?;
         clear_qr(&self.paths)?;
-        Ok(json!({"status":"verified","account":s.identity}))
+        Ok(json!({"status":"verified","account":s.identity,"account_id":self.account_id()}))
     }
     /// CLI-only migration. The previously installed client and its data are never modified.
     pub fn import_session(&self, path: &Path) -> Result {
-        let _guard = self.paths.lock("account.lock")?;
-        require(
-            !self.paths.root.join(SESSION).try_exists()?,
-            "ALREADY_LOGGED_IN",
-            "请先核实并退出已有的 Rust 会话。",
-        )?;
+        if self.account_id().is_empty() {
+            return self.account_core("")?.import_session(path);
+        }
+        let _guard = self.lock_account()?;
+        self.ensure_no_session()?;
+        self.paths.check_credential_write()?;
         let raw = read_private(path, 2 * MIB)?;
         let s: Session =
             serde_json::from_slice(&raw).map_err(|_| err("BAD_SESSION", "旧版会话格式不匹配。"))?;
-        let h = Http::new(&s.cookies, &s.agent, self.fixture.clone())?;
+        let h = Http::new(&s.cookies, &s.agent, self.wire()?)?;
         self.save_login(&h, Some(&s.identity), &s.agent)
     }
     pub(crate) fn status(&self, doctor: bool) -> Result {
-        let state = self.paths.get::<Session>(SESSION)?;
-        let qr = self.paths.get::<Qr>(QR)?;
+        let (state, qr, mut credentials) = self.credential_state()?;
         // Check again under the account lock so expiration cannot delete a replacement challenge.
         if qr.as_ref().is_some_and(|q| !q.active())
-            && let Ok(_guard) = self.paths.lock("account.lock")
+            && let Ok(_guard) = self.lock_account()
             && self.paths.get::<Qr>(QR)?.is_some_and(|q| !q.active())
         {
             clear_qr(&self.paths)?;
+            credentials["qr"] = json!("absent");
         }
         let mut out = json!({"version":VERSION,"stored_session":state.is_some(),"verification":"not_checked",
             "account":state.as_ref().map(|s|s.identity.short()),"qr_pending":qr.is_some_and(|q|q.active()),
-            "login_hint":if state.is_some() {"axxt profile"}else{"axxt login"}});
+            "login_hint": format!("axxt {} --account-id {}", if state.is_some() {"profile"}else{"login"}, self.account_id())});
+        out["account_id"] = json!(self.account_id());
+        out["account_name"] = json!(self.account_name());
+        out["credentials"] = credentials;
         if doctor {
             out["system"] = json!(std::env::consts::OS);
             out["arch"] = json!(std::env::consts::ARCH);
@@ -260,7 +296,16 @@ impl Core {
         Ok(out)
     }
     pub(crate) fn start_qr(&self) -> Result {
-        let h = Http::new(&[], AGENT, self.fixture.clone())?;
+        self.ensure_no_session()?;
+        self.paths.check_credential_write()?;
+        let wire = self.wire()?;
+        if let Some(cookies) = wire.as_ref().and_then(|w| w.demo_cookies()) {
+            let h = Http::new(&cookies, "axxt-offline", wire)?;
+            let mut data = self.save_login(&h, None, "axxt-offline")?;
+            data["demo"] = json!(true);
+            return Ok(data);
+        }
+        let h = Http::new(&[], AGENT, wire)?;
         let login = format!("{AUTH}/login");
         h.get(&login)
             .query(&[("fid", "-1"), ("refer", BASE)])
@@ -303,6 +348,7 @@ impl Core {
             cookies: h.cookies(),
             approved: false,
             ext: ext.into(),
+            image_sha256: Some(digest(&bytes)),
         };
         clear_qr(&self.paths)?;
         self.paths.write(state.path()?, &bytes)?;
@@ -311,19 +357,30 @@ impl Core {
             return Err(e);
         }
         Ok(
-            json!({"status":"waiting","path":self.paths.root.join(state.path()?),"expires_in":LIFETIME,
+            json!({"status":"waiting","account_id":self.account_id(),"path":self.paths.root.join(state.path()?),"expires_in":LIFETIME,
             "instruction":"用本人设备扫码。请勿上传或转发二维码。"}),
         )
     }
     pub fn qr_image(&self) -> Result<Vec<u8>> {
+        if self.account_id().is_empty() {
+            return self.account_core("")?.qr_image();
+        }
+        self.check_account()?;
         let state = self
             .paths
             .get::<Qr>(QR)?
             .filter(Qr::active)
             .ok_or_else(|| err("NO_QR", "没有有效的登录二维码。"))?;
-        read_private(&self.paths.root.join(state.path()?), MIB)
+        let bytes = read_private(&self.paths.root.join(state.path()?), MIB)?;
+        require(
+            state.image_sha256.is_none_or(|d| d == digest(&bytes)),
+            "QR_IMAGE_CHANGED",
+            "登录二维码与本次扫码不匹配，请重新申请。",
+        )?;
+        Ok(bytes)
     }
     pub(crate) fn poll_qr(&self) -> Result {
+        self.ensure_no_session()?;
         let mut state = self
             .paths
             .get::<Qr>(QR)?
@@ -332,7 +389,7 @@ impl Core {
             clear_qr(&self.paths)?;
             return Err(err("EXPIRED", "二维码已过期。"));
         }
-        let h = Http::new(&state.cookies, AGENT, self.fixture.clone())?;
+        let h = Http::new(&state.cookies, AGENT, self.wire()?)?;
         if !state.approved {
             let result = h
                 .post(format!("{AUTH}/getauthstatus/v2"))
@@ -359,21 +416,42 @@ impl Core {
                 };
             }
         }
-        self.save_login(&h, None, AGENT)
+        let saved = self.save_login(&h, None, AGENT);
+        if matches!(&saved, Err(e) if matches!(e.code, "ACCOUNT_CHANGED" | "ACCOUNT_EXISTS" | "ACCOUNT_UNVERIFIED"))
+        {
+            clear_qr(&self.paths)?;
+        }
+        saved
     }
     pub fn cancel_login(&self) -> Result<()> {
-        let _guard = self.paths.lock("account.lock")?;
+        if self.account_id().is_empty() {
+            return self.account_core("")?.cancel_login();
+        }
+        let _guard = self.lock_account()?;
+        self.paths.get::<Qr>(QR)?;
         clear_qr(&self.paths)
     }
     pub(crate) fn logout(&self) -> Result {
+        // A process started with a missing or incorrect key must not clear another login.
+        let (existing, _, _) = self.credential_state()?;
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         self.check_windows(true)?;
         #[cfg(any(target_os = "android", target_os = "ios"))]
         crate::exam::native::preflight()?;
+        // Legacy installations have no registry binding yet. Keep this identity reserved
+        // when the session is removed so the retained inbox cannot be reassigned.
+        if let Some(existing) = existing {
+            self.bind_account(&existing.identity)?;
+        }
         self.clear_history()?;
+        self.paths.remove("places.json")?;
         self.clear_links()?;
         clear_qr(&self.paths)?;
         self.paths.remove(SESSION)?;
+        if self.is_demo() {
+            self.paths.remove("demo-exam.json")?;
+            self.paths.remove("demo-exam-completed")?;
+        }
         for item in std::fs::read_dir(self.paths.root())? {
             let name = item?.file_name().to_string_lossy().into_owned();
             if let Some(k) = name
@@ -453,6 +531,45 @@ mod tests {
         }
     }
     #[test]
+    fn qr_survives_a_switch_without_reassigning_the_identity() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = Core {
+            paths: Paths::new(tmp.path().join("app"), tmp.path().join("out")).unwrap(),
+            fixture: Some(Arc::new(QrService(AtomicUsize::new(1)))),
+        };
+        let start = app.call("login_qr", json!({}));
+        let pinned = app
+            .account_core(start["data"]["account_id"].as_str().unwrap())
+            .unwrap();
+        let second = app.call(
+            "account_create",
+            json!({"name":"另一个账号", "activate":true}),
+        );
+        let id = second["data"]["id"].as_str().unwrap();
+        assert_ne!(pinned.account_id(), id);
+        assert!(pinned.qr_image().is_ok());
+        assert!(app.qr_image().is_err());
+        assert_eq!(app.call("login_poll", json!({}))["error"]["code"], "NO_QR");
+        assert_eq!(
+            pinned.call("login_poll", json!({}))["data"]["status"],
+            "verified"
+        );
+        assert_eq!(
+            app.call("status", json!({}))["data"]["stored_session"],
+            false
+        );
+        assert_eq!(app.call("login_qr", json!({}))["data"]["account_id"], id);
+        // The second synthetic QR resolves to the same identity. Never keep duplicate logins.
+        assert_eq!(
+            app.call("login_poll", json!({}))["error"]["code"],
+            "ACCOUNT_EXISTS"
+        );
+        assert!(app.qr_image().is_err());
+        assert!(app.account_core(id).unwrap().session().is_err());
+        assert!(pinned.session().is_ok());
+    }
+
+    #[test]
     fn qr_flow_uses_only_fixed_account_endpoint() {
         let tmp = tempfile::tempdir().unwrap();
         let app = Core {
@@ -476,6 +593,74 @@ mod tests {
         assert!(app.session().is_err());
     }
     #[test]
+    fn encrypted_qr_survives_pending_confirmation_and_ends_in_an_encrypted_session() {
+        use std::{fs, io::Write};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut key = tempfile::NamedTempFile::new_in(tmp.path()).unwrap();
+        key.write_all(&[127; 32]).unwrap();
+        let mut paths = Paths::new(tmp.path().join("app"), tmp.path().join("out")).unwrap();
+        paths.key_file = Some(key.path().into());
+        let app = Core {
+            paths,
+            fixture: Some(Arc::new(QrService(AtomicUsize::new(0)))),
+        };
+        let qr = app.call("login_qr", json!({}));
+        assert_eq!(qr["ok"], true, "{qr}");
+        let pending = fs::read(app.paths.root.join(QR)).unwrap();
+        assert!(serde_json::from_slice::<Qr>(&pending).is_err());
+        assert!(!String::from_utf8_lossy(&pending).contains("untrusted-id"));
+        assert_eq!(
+            app.call("status", json!({}))["data"]["credentials"]["qr"],
+            "aes_256_gcm"
+        );
+        let original = app.qr_image().unwrap();
+        app.paths.write("login-qr.png", b"different").unwrap();
+        assert_eq!(app.qr_image().unwrap_err().code, "QR_IMAGE_CHANGED");
+        app.paths.write("login-qr.png", &original).unwrap();
+        let mut missing = app.clone();
+        missing.paths.key_file = None;
+        assert_eq!(
+            missing.cancel_login().unwrap_err().code,
+            "CREDENTIAL_KEY_REQUIRED"
+        );
+        for operation in ["login_qr", "login_poll", "logout"] {
+            assert_eq!(
+                missing.call(operation, json!({}))["error"]["code"],
+                "CREDENTIAL_KEY_REQUIRED"
+            );
+        }
+        assert_eq!(
+            app.credential_command("decrypt").unwrap_err().code,
+            "CREDENTIAL_QR_PENDING"
+        );
+        assert_eq!(fs::read(app.paths.root.join(QR)).unwrap(), pending);
+        assert_eq!(
+            app.call("login_poll", json!({}))["data"]["status"],
+            "confirm_on_phone"
+        );
+        assert_ne!(fs::read(app.paths.root.join(QR)).unwrap(), pending);
+        assert_eq!(
+            app.call("login_poll", json!({}))["data"]["status"],
+            "verified"
+        );
+        assert!(!app.paths.root.join(QR).exists());
+        assert!(!app.paths.root.join("login-qr.png").exists());
+        assert_eq!(app.session().unwrap().identity.fid, "42");
+        assert_eq!(
+            app.credential_command("status").unwrap(),
+            json!({
+                "mode":"aes_256_gcm", "qr":"absent", "session":"aes_256_gcm"
+            })
+        );
+        let sealed = fs::read(app.paths.root.join(SESSION)).unwrap();
+        assert!(serde_json::from_slice::<Session>(&sealed).is_err());
+        assert!(!String::from_utf8_lossy(&sealed).contains("chaoxing.com"));
+        assert_eq!(app.call("logout", json!({}))["ok"], true);
+        assert!(!app.paths.root.join(SESSION).exists());
+        assert!(key.path().exists());
+    }
+
+    #[test]
     fn expired_qr_removed_on_status() {
         let app = Core::demo().unwrap();
         let qr = Qr {
@@ -484,6 +669,7 @@ mod tests {
             enc: "unused".into(),
             approved: false,
             ext: "png".into(),
+            image_sha256: None,
             cookies: vec![],
         };
         app.paths.put(QR, &qr).unwrap();

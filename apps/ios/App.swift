@@ -27,6 +27,7 @@ final class Workspace: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private var web: WKWebView!
     private var home: URL?
     private var examPane: ExamPane?
+    private let position = CurrentPosition()
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -37,9 +38,12 @@ final class Workspace: UIViewController, WKNavigationDelegate, WKUIDelegate {
         super.viewDidLoad()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        position.install(configuration)
+        configuration.applicationNameForUserAgent = "AgentXuexitong/0.2"
         web = WKWebView(frame: view.bounds, configuration: configuration)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         web.scrollView.contentInsetAdjustmentBehavior = .never
+        position.browser = web
         web.navigationDelegate = self
         web.uiDelegate = self
         web.isOpaque = false
@@ -62,6 +66,7 @@ final class Workspace: UIViewController, WKNavigationDelegate, WKUIDelegate {
                     return
                 }
                 self.home = url
+                self.position.origin = url
                 self.examPane = ExamPane(parent: self, client: self.web)
                 self.web.load(URLRequest(url: url))
             }

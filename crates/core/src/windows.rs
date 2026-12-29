@@ -4,6 +4,7 @@ use crate::{
     auth::Client,
     browser::{Browser, chromium},
     chapters::{cards_url, find_task},
+    classroom::group::desktop as group,
     common::*,
     courses::Course,
     journal::Preview,
@@ -11,6 +12,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    io::Write,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -114,6 +116,13 @@ impl Core {
         data["status"] = json!("opening");
         self.paths.put(&path, &data)?;
         let task = || -> Result<()> {
+            let from_pipe;
+            let payload = if data["mode"] == "group" {
+                from_pipe = group::receive(std::io::stdin().lock(), &payload)?;
+                &from_pipe
+            } else {
+                &payload
+            };
             let client = Client::connect(self, true)?;
             require(
                 client.scope == c.scope,
@@ -121,6 +130,9 @@ impl Core {
                 "窗口登录状态已改变。",
             )?;
             let mut b = Browser::authorized(&client, true)?;
+            if data["mode"] == "group" {
+                return group::serve(&client, key, payload, &mut data, &mut b);
+            }
             if data["mode"] == "exam" {
                 return crate::exam::desktop::serve(
                     &client,
@@ -356,7 +368,7 @@ impl Client<'_> {
         chromium()?;
         if kind == "exam" {
             crate::exam::desktop::preflight(self)?;
-        } else {
+        } else if kind != "group" {
             let c = self.course(&string(&payload["course"]))?;
             if kind == "study" {
                 let seq = selected(
@@ -380,13 +392,22 @@ impl Client<'_> {
         let key = random_id()?;
         let file = name(&key)?;
         self.begin_write()?;
-        self.app.paths.put(&file,&json!({"scope":self.scope,"mode":kind,"status":"starting","updated":now(),"body":payload,"verified":[]}))?;
+        let body = if kind == "group" {
+            json!(fingerprint(payload)?)
+        } else {
+            payload.clone()
+        };
+        self.app.paths.put(&file,&json!({"scope":self.scope,"mode":kind,"status":"starting","updated":now(),"body":body,"verified":[]}))?;
         let mut proc = Command::new(std::env::current_exe()?);
         use std::os::unix::process::CommandExt;
         proc.process_group(0)
-            .args(["window-worker", &key])
-            .env("AXXT_HOME", self.app.paths.root())
-            .stdin(Stdio::null())
+            .args(["window-worker", &key, "--account-id", self.app.account_id()])
+            .env("AXXT_HOME", self.app.host_paths().root())
+            .stdin(if kind == "group" {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         let mut worker = match proc.spawn() {
@@ -396,8 +417,19 @@ impl Client<'_> {
                 return Err(e.into());
             }
         };
+        if kind == "group" {
+            let sent = worker
+                .stdin
+                .take()
+                .is_some_and(|mut pipe| pipe.write_all(payload.to_string().as_bytes()).is_ok());
+            if !sent {
+                let _ = worker.wait();
+                self.app.paths.remove(&file)?;
+                return Err(err("GROUP_IO", "未能把任务发送到独立窗口，请核实。"));
+            }
+        }
         let mut status = String::from("starting");
-        for _ in 0..75 {
+        for _ in 0..if kind == "group" { 600 } else { 75 } {
             self.pause(200);
             let mut d = self.window(&key)?;
             status = string(&d["status"]);
@@ -405,6 +437,14 @@ impl Client<'_> {
                 break;
             }
             if worker.try_wait()?.is_some() {
+                if kind == "group" {
+                    // The child can finish between the earlier read and try_wait.
+                    // Never overwrite a fresh, independently checked receipt.
+                    d = self.window(&key)?;
+                    if d["group_result"].is_object() {
+                        break;
+                    }
+                }
                 status = "failed".into();
                 d["status"] = json!(status);
                 self.app.paths.put(&file, &d)?;
@@ -414,6 +454,9 @@ impl Client<'_> {
         thread::spawn(move || {
             let _ = worker.wait();
         });
+        if kind == "group" {
+            return Ok(group::outcome(&self.window(&key)?, &key, &payload["op"]));
+        }
         if kind == "exam" {
             let failed = matches!(status.as_str(), "failed" | "stopped" | "interrupted");
             return Ok(

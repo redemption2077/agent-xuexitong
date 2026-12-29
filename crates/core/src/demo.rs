@@ -1,8 +1,9 @@
 //! Offline teaching lab. All responses are synthetic; this wire cannot connect to a host.
+mod classroom;
 use crate::{
     Core,
     common::*,
-    net::{Stream, Wire},
+    net::{Override, SavedCookie, Stream, Wire},
     schedule::china,
     storage::Paths,
 };
@@ -12,16 +13,22 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     io::Cursor,
+    path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     },
 };
 use time::Duration;
 
 pub(crate) struct Campus {
-    pub _dir: tempfile::TempDir,
+    pub _dir: Arc<tempfile::TempDir>,
+    root: PathBuf,
+    uid: u32,
+    name: String,
+    profiles: Mutex<HashMap<String, Arc<Campus>>>,
     pub submitted: AtomicBool,
     pub writes: AtomicUsize,
     pub change: AtomicBool,
@@ -29,19 +36,17 @@ pub(crate) struct Campus {
     pub unconfirmed: AtomicBool,
     pub bad_feed: AtomicBool,
     pub wrong_id: AtomicBool,
-    poll: AtomicBool,
-    checkin: AtomicBool,
+    pub classroom: classroom::Lab,
     quiz: AtomicBool,
 }
-impl Core {
-    pub fn demo() -> Result<Self> {
-        Ok(Self::simulated()?.0)
-    }
-    pub(crate) fn simulated() -> Result<(Self, Arc<Campus>)> {
-        let tmp = tempfile::tempdir()?;
-        let paths = Paths::new(tmp.path().join("sandbox"), tmp.path().join("files"))?;
-        let wire = Arc::new(Campus {
-            _dir: tmp,
+impl Campus {
+    fn new(dir: Arc<tempfile::TempDir>, root: PathBuf, uid: u32, name: String) -> Self {
+        Self {
+            _dir: dir,
+            root,
+            uid,
+            name,
+            profiles: Mutex::new(HashMap::new()),
             submitted: false.into(),
             writes: 0.into(),
             change: false.into(),
@@ -49,16 +54,56 @@ impl Core {
             unconfirmed: false.into(),
             bad_feed: false.into(),
             wrong_id: false.into(),
-            poll: false.into(),
-            checkin: false.into(),
+            classroom: classroom::Lab::default(),
             quiz: false.into(),
-        });
+        }
+    }
+    fn seed(&self, core: &Core) -> Result<()> {
+        let who = Identity {
+            uid: self.uid.to_string(),
+            fid: "102".into(),
+            name: self.name.clone(),
+            school: "示例学院".into(),
+        };
+        core.bind_account(&who)?;
+        core.paths.put(
+            "rust-session.json",
+            &json!({"identity":who,"agent":"axxt-offline","generation":random_id()?,
+            "saved":now(),"cookies":self.demo_cookies()}),
+        )
+    }
+}
+impl Core {
+    pub fn demo() -> Result<Self> {
+        Ok(Self::simulated()?.0)
+    }
+    pub(crate) fn simulated() -> Result<(Self, Arc<Campus>)> {
+        let tmp = Arc::new(tempfile::tempdir()?);
+        let paths = Paths::new(tmp.path().join("sandbox"), tmp.path().join("files"))?;
+        let wire = Arc::new(Campus::new(
+            tmp.clone(),
+            paths.root.clone(),
+            101,
+            "林澈".into(),
+        ));
         let app = Core {
             paths,
             fixture: Some(wire.clone()),
         };
-        app.paths.put("rust-session.json",&json!({"identity":{"uid":"101","fid":"102","name":"林澈","school":"示例学院"},"agent":"axxt-offline","generation":"offline-test",
-            "saved":now(),"cookies":[{"name":"_uid","value":"101","domain":"chaoxing.com","path":"/"},{"name":"fid","value":"102","domain":"chaoxing.com","path":"/"}]}))?;
+        app.demo_profiles()?;
+        wire.seed(&app.account_core("primary")?)?;
+        let scoped = app.account_core("demo2")?;
+        let second = Arc::new(Campus::new(
+            tmp,
+            scoped.paths.root.clone(),
+            201,
+            "沈遥".into(),
+        ));
+        second.seed(&scoped)?;
+        wire.profiles
+            .lock()
+            .map_err(|_| bad())?
+            .insert("demo2".into(), second);
         Ok((app, wire))
     }
     pub fn is_demo(&self) -> bool {
@@ -117,6 +162,41 @@ fn timetable() -> Value {
             {"name":"高等数学","teacherName":"陈老师","location":"教学楼 105","dayOfWeek":day.weekday().number_from_monday(),"beginNumber":4,"length":2}]}})
 }
 impl Wire for Campus {
+    fn for_account(&self, id: &str) -> Result<Override> {
+        if matches!(id, "" | "primary") {
+            return Ok(None);
+        }
+        let mut profiles = self.profiles.lock().map_err(|_| bad())?;
+        let index = profiles.len() as u32 + 1;
+        let entry = profiles.entry(id.to_owned()).or_insert_with(|| {
+            Arc::new(Campus::new(
+                self._dir.clone(),
+                self.root.join("profiles").join(id),
+                1000 + index,
+                format!("演示同学 {index}"),
+            ))
+        });
+        Ok(Some(entry.clone()))
+    }
+    fn demo_cookies(&self) -> Option<Vec<SavedCookie>> {
+        Some(
+            [("_uid", self.uid.to_string()), ("fid", "102".into())]
+                .into_iter()
+                .map(|(name, value)| SavedCookie {
+                    name: name.into(),
+                    value,
+                    domain: "chaoxing.com".into(),
+                    path: "/".into(),
+                    host_only: false,
+                    http_only: false,
+                    expires: None,
+                })
+                .collect(),
+        )
+    }
+    fn demo_group_button(&self, input: &Value) -> Result {
+        self.classroom.group_button(self, input)
+    }
     fn exchange(&self, req: Request) -> Result<Stream> {
         let url = req.url();
         let path = url.path();
@@ -130,7 +210,7 @@ impl Wire for Campus {
         let today = crate::schedule::beijing().date();
         let tomorrow = today.next_day().unwrap();
         let reply=match path{
-            "/mooc/accountManage"=>format!("<div id='uid'>{}</div><span id='messageName'>林澈</span><ul id='messageFid'><li>示例学院</li></ul>",if self.wrong_id.load(SeqCst){"999"}else{"101"}),
+            "/mooc/accountManage"=>format!("<div id='uid'>{}</div><span id='messageName'>{}</span><ul id='messageFid'><li>示例学院</li></ul>",if self.wrong_id.load(SeqCst){999}else{self.uid},self.name),
             "/mooc2-ans/visit/courselistdata"=>["色彩与构成","现代文学选读","高等数学","计算机基础","设计史","大学英语"].iter().zip(["林老师","沈老师","陈老师","胡老师","李老师","张老师"]).enumerate().map(|(i,(name,teacher))|format!(r#"<a href="/visit/stucoursemiddle?courseid={}&clazzid={}&cpi=300"><span class="course-name" title="{name}"></span><p class="line2 color3" title="{teacher}"></p></a>"#,11+i,21+i)).collect(),
             "/visit/stucoursemiddle"=>r#"<input id="workEnc" value="demo"><input id="enc" value="demo"><input id="openc" value="demo">"#.into(),
             "/pc/curriculum/getMyLessons"=>timetable().to_string(),
@@ -140,10 +220,10 @@ impl Wire for Campus {
                 {"title":"读书会选篇已发布","isread":"0","content":"请在课程资料中查看讨论篇目。","createrName":"沈老师","sendTime":format!("{today} 08:30")},
                 {"title":"期末复习提纲","isread":"1","content":"复习提纲已上传。","createrName":"陈老师","sendTime":format!("{today} 08:10")}]}}).to_string(),
             "/mooc2-ans/mycourse/coursenotices"=>r#"<ul class=course-details><li><span class=label>课程公告：</span><div class=right-box>本周请准备一份小组练习。</div></li></ul>"#.into(),
-            "/mooc2-ans/wrongque/page"=>r#"<input id="stuId" value="101">"#.into(),
+            "/mooc2-ans/wrongque/page"=>format!(r#"<input id="stuId" value="{}">"#,self.uid),
             "/mooc2-ans/wrongque/data"=>r#"<div class="wrong-item"><b class="type">判断</b><p class="stem">蓝色通常属于冷色。</p><span class="answer">对</span></div>"#.into(),
             "/exam-ans/exam/test/examcode/examlist"=>{
-                let done=self._dir.path().join("sandbox/demo-exam-completed").is_file();
+                let done=self.root.join("demo-exam-completed").is_file();
                 let response=if done{"已交卷"}else{"未答"};
                 format!(r#"<table><tr class="dataTr"><td>1</td><td>色彩基础 · 单元练习</td><td>{today} 00:00 至 {tomorrow} 23:59</td><td>60</td><td>进行中</td><td>{response}</td><td>—</td><td>在线</td></tr></table>"#)
             },
@@ -170,19 +250,11 @@ impl Wire for Campus {
                 "success".into()
             }
             "/upload-ans/ueditorupload/attachment"|"/upload-ans/ueditorupload/upload"=>json!({"state":"SUCCESS","url":"/demo/uploaded.pdf"}).to_string(),
-            "/v2/apis/active/student/activelist"=>json!({"result":1,"data":{"activeList":[
-                {"id":50,"nameOne":"课堂签到","activeType":2,"otherId":0,"status":1,"userStatus":self.checkin.load(SeqCst) as i32},
-                {"id":60,"nameOne":"下周讨论主题","activeType":43,"status":1,"userStatus":self.poll.load(SeqCst) as i32}]}}).to_string(),
-            "/v2/apis/active/getPPTActiveInfo"=>json!({"data":{"activeId":50,"otherId":0,"ifphoto":0}}).to_string(),
-            "/newsign/preSign"=>"请确认课堂签到".into(),
-            "/pptSign/stuSignajax"=>{self.checkin.store(true,SeqCst);"success".into()},
-            "/v2/apis/quiz/quizDetail"=>json!({"data":{"pptActive":{"id":60},"questionlist":[{"type":0,"id":12,"content":"下周讨论什么？","answer":[{"name":"A","content":"光影"},{"name":"B","content":"构图"}]}]}}).to_string(),
-            "/widget/quickvote/doQuestion"=>{self.poll.store(true,SeqCst);"success".into()},
             "/mooc2-ans/coursedata/stu-datalist"=>r#"<dt onclick="toOpen('课程讲义.txt','txt',87,'x', 'x','x',1,1,'x','demo',false)">"#.into(),
-            "/pcuserpan/index"=>r#"const encstr = "abc"; const rootdir = "5"; const currentPuid = "101";"#.into(),
-            "/opt/listres"=>json!({"totalCount":1,"list":[{"id":91,"name":"练习.txt","isfile":1,"filesize":5,"encryptedId":"mock"}]}).to_string(),
+            "/pcuserpan/index"=>format!(r#"const encstr = "abc"; const rootdir = "5"; const currentPuid = "{}";"#,self.uid),
+            "/opt/listres"=>json!({"totalCount":2,"list":[{"id":92,"name":"现场.jpg","isfile":1,"filesize":80,"objectId":"class-photo"}, {"id":91,"name":"练习.txt","isfile":1,"filesize":5,"encryptedId":"mock"}]}).to_string(),
             "/download/downloadFileV2"|"/coursedata/downloadData"=>"hello".into(),
-            _=>return Err(err("DEMO_ONLY","演示数据没有此操作，未访问网络。"))
+            _=>return self.classroom.exchange(self,&req)
         };
         Ok(stream(reply))
     }

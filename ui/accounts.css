@@ -1,0 +1,337 @@
+/* The account list also appears in the batch picker. Long aliases must stay legible. */
+.ac-mobile {
+  display: none;
+}
+.ac-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ac-layout {
+  grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
+}
+.ac-layout.ac-choice {
+  grid-template-columns: minmax(235px, 0.75fr) minmax(0, 1.45fr);
+}
+.ac-layout > *,
+.ac-identity,
+.ac-rows,
+#ac-batch > *,
+.ac-result {
+  min-width: 0;
+}
+.ac-layout,
+#ac-batch,
+.ac-identity,
+.ac-receipt {
+  overflow-wrap: anywhere;
+}
+.ac-identity {
+  flex: 1;
+  gap: 12px;
+}
+.ac-identity small {
+  display: block;
+  margin-top: 3px;
+}
+.ac-identity .row {
+  gap: 7px;
+}
+.ac-identity .avatar {
+  width: 39px;
+  height: 39px;
+  font-size: 16px;
+}
+.ac-rows {
+  display: grid;
+  gap: 5px;
+}
+.ac-row {
+  padding: 15px 13px;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+.ac-row:not(.ac-here) .avatar {
+  background: #edf2f8;
+  color: #506583;
+}
+.ac-row.ac-here {
+  background: #f1f6ff;
+  border-color: #dae7ff;
+}
+.ac-controls {
+  gap: 8px;
+}
+.ac-controls .btn,
+.ac-controls .btn-outline {
+  min-height: 38px;
+  padding: 8px 12px;
+}
+.ac-controls .ac-manage {
+  padding-inline: 8px;
+}
+.sidebar .who {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  box-shadow: 0 18px 0 white;
+}
+.ac-remove,
+.ac-remove:hover {
+  color: #ab3038;
+}
+.ac-batch-link {
+  width: 100%;
+  gap: 15px;
+  text-align: left;
+}
+.ac-batch-link small {
+  margin-top: 4px;
+  display: block;
+}
+.ac-batch-link:hover {
+  border-color: #aac6ff;
+}
+.ac-batch-link > .ic {
+  color: var(--quiet);
+}
+.ac-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+}
+#ac-batch {
+  max-width: 1090px;
+  margin-inline: auto;
+}
+#ac-batch > .row:first-child {
+  min-height: 31px;
+}
+.ac-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 13px 15px;
+  gap: 12px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+  line-height: 1.55;
+}
+.ac-option input {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+}
+.ac-option .ic {
+  color: var(--quiet);
+}
+.ac-option:has(:checked) {
+  border-color: #93b5fa;
+  background: #f0f5ff;
+  color: #1a48b9;
+}
+.ac-option:has(:checked) .ic {
+  color: var(--blue);
+}
+.ac-option:has(:disabled) {
+  background: #f6f8fc;
+  cursor: default;
+  color: var(--quiet);
+}
+.ac-fields > .pill {
+  justify-self: start;
+}
+.ac-fields fieldset {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.ac-fields legend {
+  font-weight: 580;
+  padding: 0;
+  margin-bottom: 5px;
+  line-height: 1.6;
+}
+.ac-result .text {
+  justify-self: start;
+}
+.ac-result select {
+  text-overflow: ellipsis;
+}
+.ac-summary {
+  padding: 14px 16px;
+  background: #f4f7fd;
+  border-radius: 12px;
+}
+.ac-reports {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(395px, 100%), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.ac-data {
+  max-height: 55dvh;
+  overflow: auto;
+  padding-right: 5px;
+}
+.ac-data > .row,
+.ac-receipt {
+  padding: 12px 0;
+}
+.ac-data h3 {
+  font-size: 14px;
+  margin-bottom: 3px;
+}
+.ac-approval {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+.ac-history {
+  padding-block: 15px;
+}
+.ac-history summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink);
+}
+.ac-history summary span:first-child::before {
+  content: '›';
+  margin-right: 8px;
+  display: inline-block;
+  color: var(--blue);
+}
+.ac-history[open] summary span:first-child::before {
+  transform: rotate(90deg);
+}
+#ac-progress {
+  position: fixed;
+  top: calc(75px + env(safe-area-inset-top));
+  z-index: 4;
+  max-width: 90vw;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  padding: 13px 18px;
+  border-radius: 14px;
+  background: #152641;
+  color: white;
+  box-shadow: 0 4px 16px #15264120;
+}
+@media (min-width: 721px) and (max-width: 1150px) {
+  .ac-layout:not(.ac-choice) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (min-width: 721px) and (max-width: 1080px) {
+  .sidebar .logo {
+    padding-inline: 5px;
+    gap: 8px;
+  }
+  .sidebar .logo strong {
+    font-size: 16px;
+    white-space: nowrap;
+  }
+  .sidebar .who small span {
+    display: none;
+  }
+}
+@media (min-width: 721px) and (max-width: 850px) {
+  .ac-layout.ac-choice {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 850px) {
+  .ac-operations {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .ac-operations small {
+    flex-basis: 100%;
+  }
+  .ac-operations .ac-option {
+    flex: 1 0 auto;
+    justify-content: center;
+    padding: 10px;
+    font-size: 13px;
+    gap: 7px;
+  }
+}
+@media (max-width: 720px) {
+  .ac-mobile {
+    display: inline-flex;
+    width: 33px;
+    height: 33px;
+    font-size: 13px;
+  }
+  .ac-layout,
+  .ac-layout.ac-choice,
+  .ac-approval {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ac-row {
+    gap: 10px;
+    padding: 13px 10px;
+  }
+  .ac-identity,
+  .ac-option {
+    gap: 10px;
+  }
+  .ac-option {
+    padding: 12px;
+  }
+  .ac-identity .avatar {
+    width: 35px;
+    height: 35px;
+  }
+  .ac-operations .ic {
+    display: none;
+  }
+  #ac-batch .text {
+    min-height: 36px;
+  }
+}
+@media (max-width: 500px) {
+  .ac-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ac-controls {
+    justify-content: flex-end;
+    gap: 7px;
+  }
+  .ac-controls .pill {
+    margin-right: auto;
+  }
+  .ac-result .ac-identity {
+    flex-basis: 170px;
+  }
+}
+@media (max-width: 390px) {
+  .bar:has(.ac-mobile) {
+    gap: 5px;
+    padding-inline: 12px;
+  }
+  .bar:has(.ac-mobile) h1 {
+    font-size: 19px;
+  }
+  .ac-actions {
+    gap: 7px;
+  }
+  .ac-actions .btn,
+  .ac-actions .btn-outline,
+  .ac-actions .subtle {
+    padding-inline: 11px;
+  }
+}

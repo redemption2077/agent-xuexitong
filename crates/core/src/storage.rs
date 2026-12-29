@@ -1,4 +1,4 @@
-use crate::common::*;
+use crate::{common::*, credentials::is_credential};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -20,6 +20,8 @@ pub const MAX_DOWNLOAD: u64 = 500 * MIB;
 pub struct Paths {
     pub(crate) root: PathBuf,
     pub(crate) downloads: PathBuf,
+    pub(crate) key_file: Option<PathBuf>,
+    pub(crate) profile: Option<Box<crate::accounts::Profile>>,
 }
 impl Paths {
     pub fn new(root: PathBuf, downloads: PathBuf) -> Result<Self> {
@@ -29,9 +31,15 @@ impl Paths {
             "数据和下载目录须为独立的绝对路径。",
         )?;
         private_dir(&root)?;
-        Ok(Self { root, downloads })
+        Ok(Self {
+            root,
+            downloads,
+            key_file: None,
+            profile: None,
+        })
     }
-    pub fn from_env() -> Result<Self> {
+    // Resolve locations without creating the account directory for key-only maintenance.
+    pub(crate) fn environment_roots() -> Result<(PathBuf, PathBuf)> {
         let base = env::home_dir().ok_or_else(|| err("BAD_HOME", "找不到本机用户目录。"))?;
         let root = env::var_os("AXXT_HOME")
             .map(PathBuf::from)
@@ -39,7 +47,13 @@ impl Paths {
         let downloads = env::var_os("AXXT_DOWNLOADS")
             .map(PathBuf::from)
             .unwrap_or_else(|| base.join("Downloads/Agent-Xuexitong"));
-        Self::new(root, downloads)
+        Ok((root, downloads))
+    }
+    pub fn from_env() -> Result<Self> {
+        let (root, downloads) = Self::environment_roots()?;
+        let mut paths = Self::new(root, downloads)?;
+        paths.key_file = env::var_os("AXXT_KEY_FILE").map(PathBuf::from);
+        Ok(paths)
     }
     pub fn root(&self) -> &Path {
         &self.root
@@ -50,6 +64,9 @@ impl Paths {
         Ok(dir)
     }
     pub(crate) fn get<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
+        if is_credential(name) {
+            return self.read_credential(name);
+        }
         let file = self.root.join(name);
         if !file.try_exists()? {
             return Ok(None);
@@ -62,6 +79,9 @@ impl Paths {
     pub(crate) fn put<T: Serialize>(&self, name: &str, data: &T) -> Result<()> {
         let buf = serde_json::to_vec(data).map_err(|_| bad())?;
         require(buf.len() <= 2 * MIB as usize, "TOO_LARGE", "本地状态过大。")?;
+        if is_credential(name) {
+            return self.save_credential(name, buf);
+        }
         self.write(name, &buf)
     }
     pub(crate) fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
@@ -108,27 +128,55 @@ pub(crate) fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn opened(path: &Path, private: bool, write: bool) -> Result<File> {
+fn open_file(path: &Path, write: bool) -> Result<File> {
     require(!path.is_symlink(), "UNSAFE_FILE", "不接受文件链接。")?;
     let mut opts = OpenOptions::new();
     opts.read(true).write(write).create(write);
     #[cfg(unix)]
     opts.mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    let f = opts.open(path)?;
-    let m = f.metadata()?;
-    require(m.is_file(), "UNSAFE_FILE", "只支持普通文件。")?;
-    #[cfg(unix)]
-    if private {
+    Ok(opts.open(path)?)
+}
+
+#[cfg(unix)]
+fn checked_private(path: &Path, mut file: File, write: bool, owner: u32) -> Result<File> {
+    let mut retries = 3;
+    loop {
+        let info = file.metadata()?;
+        require(info.is_file(), "UNSAFE_FILE", "只支持普通文件。")?;
         require(
-            m.nlink() == 1
-                && m.uid() == rustix::process::geteuid().as_raw()
-                && m.mode() & 0o077 == 0,
+            info.uid() == owner && info.mode() & 0o077 == 0,
             "UNSAFE_FILE",
             "需要当前账号私有的普通文件，权限应为 0600。",
         )?;
+        match info.nlink() {
+            1 => return Ok(file),
+            // Atomic replace can unlink this descriptor between open and fstat. Never
+            // read it. Reopen the current name with NOFOLLOW and repeat every check.
+            0 if !write => {
+                require(retries > 0, "BUSY", "状态文件正在更新，请稍后再试。")?;
+                retries -= 1;
+                file = open_file(path, false)?;
+            }
+            _ => return Err(err("UNSAFE_FILE", "私有文件不能有其他链接。")),
+        }
     }
-    Ok(f)
+}
+
+fn opened(path: &Path, private: bool, write: bool) -> Result<File> {
+    let file = open_file(path, write)?;
+    #[cfg(unix)]
+    if private {
+        return checked_private(path, file, write, rustix::process::geteuid().as_raw());
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    require(
+        file.metadata()?.is_file(),
+        "UNSAFE_FILE",
+        "只支持普通文件。",
+    )?;
+    Ok(file)
 }
 pub(crate) fn private_rw(path: &Path) -> Result<File> {
     opened(path, true, true)
@@ -249,6 +297,9 @@ pub(crate) fn allowed_attachment(name: &str) -> bool {
         )
 }
 pub fn stage(paths: &Paths, path: &Path) -> Result {
+    let account = crate::Core::new(paths.clone()).account_core(paths.account_id())?;
+    let _guard = account.lock_account()?;
+    let paths = account.paths();
     let f = opened(path, false, false)?;
     let name = path.file_name().and_then(|s| s.to_str()).ok_or_else(bad)?;
     require(
@@ -301,6 +352,53 @@ mod tests {
         assert!(filename("NUL.jpg").is_err());
         assert!(!filename("../foo").unwrap().contains('/'));
     }
+    #[test]
+    #[cfg(unix)]
+    fn atomic_replace_reopens_only_safe_private_reads() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().join("data"), tmp.path().join("downloads")).unwrap();
+        let file = paths.root.join("accounts.json");
+        let uid = rustix::process::geteuid().as_raw();
+        let replace = || {
+            paths.write("accounts.json", b"old").unwrap();
+            let old = open_file(&file, false).unwrap();
+            paths.write("accounts.json", b"new").unwrap();
+            assert_eq!(old.metadata().unwrap().nlink(), 0);
+            old
+        };
+        let mut current = checked_private(&file, replace(), false, uid).unwrap();
+        let mut value = String::new();
+        current.read_to_string(&mut value).unwrap();
+        assert_eq!(value, "new");
+
+        // All validation still applies to the replacement. Simulate a different owner
+        // without changing ownership, user identity, or permissions outside this fixture.
+        let rejected = |handle, write, owner| {
+            assert_eq!(
+                checked_private(&file, handle, write, owner)
+                    .unwrap_err()
+                    .code,
+                "UNSAFE_FILE"
+            );
+        };
+        rejected(replace(), true, uid);
+        rejected(open_file(&file, false).unwrap(), false, uid.wrapping_add(1));
+        let old = replace();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        rejected(old, false, uid);
+        let old = replace();
+        let alias = paths.root.join("alias");
+        fs::hard_link(&file, &alias).unwrap();
+        rejected(old, false, uid);
+        let old = replace();
+        fs::remove_file(&file).unwrap();
+        symlink(&alias, &file).unwrap();
+        rejected(old, false, uid);
+        assert!(file.is_symlink());
+        assert!(read_private(&alias, 32).is_ok());
+    }
+
     #[test]
     #[cfg(unix)]
     fn block_links_and_world_readable() {

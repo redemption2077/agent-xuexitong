@@ -1,6 +1,8 @@
 package org.axxt.client;
 
 import android.app.Activity;
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.content.*;
 import android.net.Uri;
 import android.os.Bundle;
@@ -18,7 +20,9 @@ public final class MainActivity extends Activity {
     private ExamView examView;
     private volatile Uri origin;
     private ValueCallback<Uri[]> picker;
-    private static final int PICK = 501;
+    private static final int PICK = 501, POSITION = 502;
+    private GeolocationPermissions.Callback positionPrompt;
+    private String positionOrigin;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -43,6 +47,8 @@ public final class MainActivity extends Activity {
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setGeolocationEnabled(true);
+        settings.setUserAgentString(settings.getUserAgentString()+" AgentXuexitong/0.2");
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
@@ -53,12 +59,27 @@ public final class MainActivity extends Activity {
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView web, WebResourceRequest request) {
                 Uri u = request.getUrl();
+                if (!request.isForMainFrame() && "https".equals(u.getScheme()) &&
+                    "tile.openstreetmap.org".equals(u.getHost()) && u.getPort()==-1 && u.getUserInfo()==null &&
+                    u.getPath()!=null && u.getPath().matches("/[0-9]{1,2}/[0-9]{1,6}/[0-9]{1,6}[.]png")) return null;
                 if (!allowed(u) && !"data".equals(u.getScheme()) && !"blob".equals(u.getScheme()))
                     return new WebResourceResponse("text/plain","utf-8",null);
                 return null;
             }
         });
         view.setWebChromeClient(new WebChromeClient() {
+            @Override public void onGeolocationPermissionsShowPrompt(String source, GeolocationPermissions.Callback cb){
+                if(source==null || !allowed(Uri.parse(source)) || view.getUrl()==null ||
+                   !allowed(Uri.parse(view.getUrl())) || positionPrompt!=null){
+                    cb.invoke(source,false,false);return;
+                }
+                if(hasPositionPermission()){cb.invoke(source,true,false);return;}
+                positionPrompt=cb;positionOrigin=source;
+                requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION},POSITION);
+            }
+            @Override public void onGeolocationPermissionsHidePrompt(){
+                positionPrompt=null;positionOrigin=null;
+            }
             @Override public boolean onShowFileChooser(WebView web, ValueCallback<Uri[]> callback, FileChooserParams options) {
                 if (picker!=null) picker.onReceiveValue(null);
                 picker=callback;
@@ -101,6 +122,19 @@ public final class MainActivity extends Activity {
         return origin!=null && "http".equals(u.getScheme()) && "127.0.0.1".equals(u.getHost()) &&
             origin.getPort()==u.getPort() && u.getUserInfo()==null;
     }
+    private boolean hasPositionPermission(){
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED;
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);
+        if(code!=POSITION||positionPrompt==null)return;
+        GeolocationPermissions.Callback answer=positionPrompt;
+        String source=positionOrigin;
+        positionPrompt=null;positionOrigin=null;
+        answer.invoke(source,results.length>0&&hasPositionPermission()&&view.getUrl()!=null&&
+                      allowed(Uri.parse(view.getUrl()))&&allowed(Uri.parse(source)),false);
+    }
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
         if (code!=PICK || picker==null) return;
@@ -113,6 +147,8 @@ public final class MainActivity extends Activity {
         picker.onReceiveValue(uri==null?null:new Uri[]{uri});picker=null;
     }
     @Override protected void onDestroy(){
+        if(positionPrompt!=null)positionPrompt.invoke(positionOrigin,false,false);
+        positionPrompt=null;positionOrigin=null;
         if(examView!=null)examView.destroy();
         if(picker!=null)picker.onReceiveValue(null);
         if(view!=null)view.destroy();

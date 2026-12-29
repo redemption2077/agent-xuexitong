@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+  <key>NSLocationUsageDescription</key><string>仅在你选择本机定位时获取一次位置，用于地图选点或本人确认的课堂签到。</string>
   <key>CFBundleName</key><string>Agent 学习通</string>
   <key>CFBundleDisplayName</key><string>Agent 学习通</string>
   <key>CFBundleExecutable</key><string>AgentXuexitong</string>
@@ -8,7 +9,7 @@
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.2.0</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleVersion</key><string>3</string>
   <key>CFBundleIconFile</key><string>Agent.icns</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>

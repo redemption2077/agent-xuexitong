@@ -2,9 +2,8 @@ use crate::schedule::{iso, parse_time};
 use crate::{
     auth::Client,
     common::*,
-    courses::Course,
     dom::{self, sel, text},
-    net::{ANS, MOBILE},
+    net::ANS,
     schedule::time_string,
 };
 use regex::Regex;
@@ -83,48 +82,6 @@ fn exam(cells: &[String]) -> Option<Value> {
         json!({"name":cells[1],"start":start,"end":times.next(),"durationMin":cells[3],"status":cells[4],"answer":cells[5],"score":cells[6],"mode":cells[7]}),
     )
 }
-fn activity(row: &Value) -> Result {
-    let key = first(row, &["id", "activeId"]);
-    id(&key)?;
-    let kind = int(&row["activeType"])
-        .or_else(|| int(&row["type"]))
-        .ok_or_else(unknown)?;
-    let sub = string(&row["otherId"]);
-    let label = match kind {
-        2 => match sub.as_str() {
-            "0" => "普通签到",
-            "2" => "二维码签到",
-            "3" => "手势签到",
-            "4" => "位置签到",
-            "5" => "签到码签到",
-            _ => "签到",
-        },
-        4 => "抢答",
-        5 => "主题讨论",
-        11 => "选人",
-        14 => "问卷",
-        23 => "评分",
-        35 => "分组任务",
-        42 => "随堂测验",
-        43 => "投票",
-        45 => "通知",
-        _ => "活动",
-    };
-    let status = int(&row["status"]).unwrap_or(-1);
-    let title = dom::plain(&string(&row["nameOne"]));
-    let participated = match int(&row["userStatus"]) {
-        Some(1) => Some(true),
-        Some(0) => Some(false),
-        _ => None,
-    };
-    let start = time_string(&row["startTime"]);
-    Ok(
-        json!({"id":key,"type_id":kind,"type_name":label,"title":if title.is_empty(){label}else{&title},
-        "status_code":status,"status":match status{0=>"未开始",1=>"进行中",2=>"已结束",_=>"未知"},"participated":participated,
-        "subtype":sub,"time":if start.is_empty(){string(&row["nameFour"])}else{start.clone()},"start_time":start,"end_time":time_string(&row["endTime"]),
-        "attend_num":int(&row["attendNum"]),"release_num":int(&row["releaseNum"])}),
-    )
-}
 impl Client<'_> {
     pub fn notices(&self, kw: &str, unread: bool, limit: usize) -> Result {
         let mut all = Vec::new();
@@ -186,35 +143,6 @@ impl Client<'_> {
             )?;
         }
         Ok(json!(all))
-    }
-    pub fn activity_list(&self, c: &Course, upcoming: bool) -> Result<Vec<Value>> {
-        let raw = self
-            .http
-            .get(format!("{MOBILE}/v2/apis/active/student/activelist"))
-            .query(&[
-                ("fid", "0"),
-                ("courseId", &c.id),
-                ("classId", &c.class),
-                ("showNotStartedActive", if upcoming { "1" } else { "0" }),
-            ])
-            .json()?;
-        if !truth(&raw["result"]) {
-            return Err(unknown());
-        }
-        raw["data"]["activeList"]
-            .as_array()
-            .ok_or_else(unknown)?
-            .iter()
-            .map(activity)
-            .collect()
-    }
-    pub fn activities(&self, course: &str, ongoing: bool) -> Result {
-        let c = self.course(course)?;
-        let mut rows = self.activity_list(&c, true)?;
-        if ongoing {
-            rows.retain(|r| r["status_code"] == 1);
-        }
-        Ok(json!(rows))
     }
     pub fn exams(&self, query: &str) -> Result {
         let page = self.http.get(crate::exam::LIST).single().send()?;
@@ -339,11 +267,5 @@ mod tests {
         assert_eq!(n["unread"], true);
         assert_eq!(n["attachments"][0]["course_id"], "17");
         assert!(!n.to_string().contains("secret"));
-    }
-    #[test]
-    fn participation_unknown_is_not_false() {
-        let n = activity(&json!({"activeId":10,"activeType":2,"status":"1","otherId":5})).unwrap();
-        assert_eq!(n["type_name"], "签到码签到");
-        assert!(n["participated"].is_null());
     }
 }

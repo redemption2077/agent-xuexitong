@@ -1,4 +1,7 @@
+import { positionRequest } from './map.js'
+import { createClassroomUI } from './classroom.js'
 import { createExamUI } from './exams.js'
+import { createAccountsUI } from './accounts.js'
 // Agent Xuexitong. No third-party scripts, analytics, fonts or persistent course cache.
 const $ = (s) => document.querySelector(s)
 const app = $('#app'),
@@ -9,6 +12,9 @@ const esc = (v) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   )
 const path = {
+  account: 'M15 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm-10 13a7 7 0 0 1 14 0',
+  batch: 'M3 6l2 2 4-4m3 2h9M3 13l2 2 4-4m3 2h9M3 20l2 2 4-4m3 2h9',
+  classroom: 'M3 4h18v12H3ZM8 21l4-5 4 5M7 9h2l2-2 2 5 2-3h2',
   home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
   book: 'M12 6q-4-3-10-2v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15',
   cal: 'M7 2v4m10-4v4M3 9h18M5 4h14q2 0 2 2v13q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM7 13h2m4 0h4M7 17h2',
@@ -63,6 +69,7 @@ const heroArt = `<svg class="art" viewBox="0 0 460 172" fill="none" preserveAspe
  <path d="m379 42-61 113" stroke="white" stroke-width="2" opacity=".55"/>
 </svg>`
 const pages = {
+  classroom: '课堂',
   home: '今天',
   exam: '考试',
   book: '我的课程',
@@ -75,13 +82,23 @@ const pages = {
   agent: 'Agent 接入',
   grid: '工具箱',
   account: '账户',
+  batch: '批量操作',
 }
-const state = { page: 'home', key: '', info: null, seq: 0, dialog: 0, courses: null, tab: 0 }
+const landing = history.state?.axxtReturn
+const state = {
+  page: landing?.page === 'account' ? 'account' : 'home',
+  key: '',
+  info: null,
+  seq: 0,
+  dialog: 0,
+  courses: null,
+  tab: 0,
+}
+const currentId = () => state.info?.account_id || state.info?.status.data?.account_id || landing?.id
 let secret = location.hash.slice(1) || sessionStorage.getItem('axxt_key') || ''
-if (location.hash) history.replaceState(null, '', location.pathname)
+if (location.hash || landing) history.replaceState(null, '', location.pathname)
 let seq = 0,
-  timeout,
-  qrUrl
+  timeout
 const actions = new Map()
 const act = (fn) => {
   const id = String(++seq)
@@ -127,10 +144,6 @@ function close() {
   state.dialog++
 }
 sheet.addEventListener('cancel', () => state.dialog++)
-sheet.addEventListener('close', () => {
-  if (qrUrl) URL.revokeObjectURL(qrUrl)
-  qrUrl = null
-})
 function explain(e) {
   if (sheet.open) {
     const el = sheet.querySelector('.error')
@@ -157,6 +170,7 @@ document.addEventListener('keydown', (e) => {
     (e.metaKey || e.ctrlKey) &&
     e.key.toLowerCase() === 'k' &&
     !sheet.open &&
+    !app.inert &&
     state.info?.status.data?.stored_session
   ) {
     e.preventDefault()
@@ -169,6 +183,7 @@ async function api(path, data = null, headers = {}, image = false) {
     method: data === null ? 'GET' : 'POST',
     headers: {
       Authorization: 'Bearer ' + secret,
+      ...(currentId() && !path.startsWith('tool/') ? { 'X-Axxt-Account': currentId() } : {}),
       ...(!binary && data !== null ? { 'Content-Type': 'application/json' } : {}),
       ...headers,
     },
@@ -191,7 +206,9 @@ async function api(path, data = null, headers = {}, image = false) {
   }
   return result.data
 }
-const call = (tool, args = {}) => api('tool/' + tool, args)
+const globalTool = (name) => name === 'accounts' || name.startsWith('account_') || name.startsWith('batch_')
+const call = (tool, args = {}, accountId = currentId()) =>
+  api('tool/' + tool, accountId && !globalTool(tool) ? { ...args, account_id: accountId } : args)
 const available = (name) => state.info.tools.some((t) => t.name === name)
 const follow = async (name, args = {}, title = '详情') => {
   const n = modal(title, busy())
@@ -284,7 +301,7 @@ function showResult(title, data) {
 function navigation(key, small = false) {
   const name = key === 'more' ? '更多' : pages[key]
   const selected =
-    state.page === key || (key === 'more' && !['home', 'book', 'work', 'devices'].includes(state.page))
+    state.page === key || (key === 'more' && !['home', 'book', 'classroom', 'work'].includes(state.page))
   return item(
     icon(key) + `<span>${esc(name)}</span>`,
     () => (key === 'more' ? more() : go(key)),
@@ -294,7 +311,8 @@ function navigation(key, small = false) {
 function more() {
   modal(
     '更多',
-    ['exam', 'cal', 'bell', 'file', 'message', 'agent', 'grid', 'account']
+    ['exam', 'cal', 'bell', 'file', 'message', 'devices', 'agent', 'grid', 'batch', 'account']
+      .filter((k) => k !== 'batch' || available('batch_read'))
       .filter((k) => k !== 'message' || available('chats'))
       .map((k) => navigation(k))
       .join(''),
@@ -302,33 +320,36 @@ function more() {
 }
 function frame() {
   const account = state.info.status.data?.account,
-    who = account?.name || '未登录'
-  const main = ['home', 'book', 'cal', 'work', 'exam', 'bell', 'file', 'message'].filter(
+    who = state.info.status.data?.account_name || account?.name || '未登录'
+  const main = ['home', 'book', 'classroom', 'cal', 'work', 'exam', 'bell', 'file', 'message'].filter(
     (k) => k !== 'message' || available('chats'),
   )
   app.innerHTML = `<div class="layout"><aside class="sidebar">${brand}
     ${main.map((k) => navigation(k)).join('')}<div class="section-title">协作与工具</div>
+    ${available('batch_read') ? navigation('batch') : ''}
     ${['devices', 'agent', 'grid'].map((k) => navigation(k)).join('')}
-    <div class="space"></div>${item(`<span class="avatar">${esc(who[0])}</span><span class="grow"><b>${esc(who)}</b><small>${esc(account?.school || '管理账户')}</small></span>${icon('next')}`, () => go('account'), 'who')}</aside>
-    <div class="workspace"><header class="bar"><h1>${pages[state.page]}</h1>${state.info.demo ? pill('离线演示') : state.info.read_only ? pill('只读') : ''}<div class="grow"></div>
+    <div class="space"></div>${item(`<span class="avatar">${esc([...who][0])}</span><span class="grow"><b>${esc(who)}</b><small>管理账户<span> · ${esc(account?.name === who ? account.school || '已登录' : account?.name || '未登录')}</span></small></span>${icon('next')}`, () => go('account'), 'who')}</aside>
+    <div class="workspace"><header class="bar"><h1>${pages[state.page]}</h1>${state.info.read_only ? pill(state.info.demo ? '只读演示' : '只读') : state.info.demo ? pill('离线演示') : ''}<div class="grow"></div>
+    <button class="avatar ac-mobile" aria-label="管理账户 · ${esc(who)}" data-act="${act(() => go('account'))}">${esc([...who][0])}</button>
     <button class="search" aria-label="搜索课程" data-act="${act(searchDialog)}">${icon('search')}<span>搜索课程</span><kbd>⌘ K</kbd></button>
     <button class="square" aria-label="刷新" data-act="${act(refresh)}">${icon('sync')}</button></header>
     <main class="page" id="content">${busy()}</main></div>
-    <nav class="mobile-nav">${['home', 'book', 'work', 'devices', 'more'].map((k) => navigation(k, true)).join('')}</nav></div>`
+    <nav class="mobile-nav">${['home', 'book', 'classroom', 'work', 'more'].map((k) => navigation(k, true)).join('')}</nav></div>`
 }
 async function refresh() {
+  classroomUI.refresh()
   state.courses = null
   await boot()
 }
 async function go(page) {
-  if (examUI.guard(page)) return
+  if (accountsUI.guard(page) || examUI.guard(page) || classroomUI.guard(page)) return
   close()
   actions.clear()
   state.page = page
   const request = ++state.seq
   window.scrollTo(0, 0)
   const signed = state.info.status.data?.stored_session
-  if (!signed && !['devices', 'account', 'agent', 'grid'].includes(page)) return signIn()
+  if (!signed && !['devices', 'account', 'batch', 'agent', 'grid'].includes(page)) return signIn()
   frame()
   try {
     const f = {
@@ -337,13 +358,15 @@ async function go(page) {
       cal: calendar,
       work: assignments,
       exam: examUI.route,
+      classroom: classroomUI.route,
       bell: notices,
       file: files,
       message: chats,
       devices,
       agent,
       grid: toolsView,
-      account: accountView,
+      account: accountsUI.route,
+      batch: accountsUI.batchView,
     }
     const html = await f[page]()
     if (request === state.seq) $('#content').innerHTML = html
@@ -376,43 +399,15 @@ async function boot() {
     if (state.info.companion_only && !state.info.demo && !state.info.read_only) return companionOnly()
     await go(state.page)
   } catch (e) {
+    if (e.code === 'ACCOUNT_NOT_FOUND' && currentId()) return accountsUI.resetSelection()
     unlock(e.message)
   }
 }
 function signIn() {
   app.innerHTML = `<main class="center"><div class="panel entry stack">${brand}<h1>连接你的学习通</h1>
-   <p class="quiet">扫码后由当前设备管理登录会话。命令行、图形界面与 Agent 可以共用这次登录。</p>
-   ${available('login_qr') ? btn('获取登录二维码', login, 'btn', 'scan') : hint('当前服务为只读，请在主机登录。')}
+   ${accountsUI.signIn()}
    ${!state.info.read_only && state.info.local ? btn('作为辅助设备', companionOnly, 'btn-outline', 'phone') : ''}
    ${btn('查看 Agent 接入方式', () => go('agent'), 'subtle', 'agent')}</div></main>`
-}
-async function login() {
-  const n = modal('扫码登录', busy('正在获取二维码…'))
-  await call('login_qr')
-  if (n !== state.dialog) return
-  const blob = await api('qr', null, {}, true)
-  if (n !== state.dialog) return
-  qrUrl = URL.createObjectURL(blob)
-  sheet.querySelector('.body').innerHTML =
-    `<img class="qr" src="${esc(qrUrl)}" alt="学习通登录二维码"><p id="qr-state" class="quiet">请用本人学习通扫码确认，不要转发此二维码。</p>`
-  const poll = async () => {
-    if (n !== state.dialog) return
-    try {
-      const v = await call('login_poll')
-      if (n !== state.dialog) return
-      if (v.status === 'verified') {
-        close()
-        state.page = 'home'
-        await refresh()
-        return
-      }
-      if (v.status === 'confirm_on_phone') $('#qr-state').textContent = '请在学习通上确认登录。'
-      setTimeout(poll, 2500)
-    } catch (e) {
-      if (n === state.dialog) modal('扫码登录', hint(e.message, 'error') + btn('重新取码', login))
-    }
-  }
-  setTimeout(poll, 2500)
 }
 
 function beijing(date = new Date()) {
@@ -579,6 +574,7 @@ function courseCard(c) {
   )
 }
 async function courseSection(c, name, title, more = {}) {
+  if (name === 'activities') return classroomUI.forCourse(c)
   const n = modal(title, busy())
   const data = await call(name, { course: c.key, ...more })
   if (n !== state.dialog) return
@@ -613,10 +609,6 @@ async function courseSection(c, name, title, more = {}) {
           i,
         ),
       )
-      .join('')
-  else if (name === 'activities')
-    html = data
-      .map((a, i) => line('cal', a.title, a.type_name + ' · ' + a.status, () => activity(c, a), i))
       .join('')
   else if (name === 'announcements')
     html = data
@@ -662,22 +654,6 @@ async function showTasks(c, ch) {
         )
         .join('') || empty('暂无任务点')
     }</div>`,
-  )
-}
-function activity(c, a) {
-  const args = { course: c.key, activity_id: a.id }
-  let choice = ''
-  if (a.type_id === 2)
-    choice =
-      btn('查看现场要求', () => follow('checkin_info', args, '签到要求'), 'btn-outline') +
-      (available('prepare_checkin') ? btn('准备签到', () => tool('prepare_checkin', args)) : '')
-  else if ([14, 43].includes(a.type_id))
-    choice =
-      btn('查看问题', () => follow('poll', args, '问题'), 'btn-outline') +
-      (available('prepare_poll') ? btn('准备回答', () => tool('prepare_poll', args)) : '')
-  modal(
-    a.title,
-    `<p>${esc(a.type_name)} · ${esc(a.status)} · ${a.participated === null ? '参与状态未知' : a.participated ? '已参与' : '未参与'}</p><small>${esc(a.time)} — ${esc(a.end_time)}</small><div class="row wrap">${choice}${available('prepare_window') ? btn('课程窗口', () => follow('prepare_window', args, '课程窗口'), 'btn-outline') : ''}</div>`,
   )
 }
 async function searchDialog(name = '') {
@@ -922,6 +898,20 @@ async function chat(c) {
   )
 }
 const labels = {
+  scores: '依次填写各项整数分数',
+  comment: '评语',
+  reply_id: '指定回复编号',
+  qr_file: '二维码照片文件名',
+  photo_file: '现场照片文件名',
+  point: '坐标',
+  location: '指定坐标',
+  location_request: '位置请求编号',
+  place_name: '常用地点完整名称',
+  new_name: '新名称',
+  place_id: '已保存的地点编号',
+  include_coordinates: '显示已保存坐标',
+  category: '筛选类型',
+  include_class: '显示同学公开回复',
   course: '课程名或编号',
   query: '关键词',
   week: '周次',
@@ -966,6 +956,11 @@ const labels = {
   kind: '文件类型',
 }
 const inputNames = {
+  all: '全部',
+  attendance: '考勤',
+  interaction: '互动',
+  practice: '练习',
+  groups: '分组',
   previous: '上一题',
   overview: '整卷预览',
   back: '返回单题',
@@ -980,7 +975,10 @@ const inputNames = {
 function tool(name, preset = {}) {
   const t = state.info.tools.find((v) => v.name === name)
   if (!t) return toast('此运行环境未提供该操作。')
-  const fields = Object.entries(t.schema.properties)
+  if (globalTool(name)) return go(name.startsWith('batch_') ? 'batch' : 'account')
+  if (name === 'login_qr' || name === 'login_poll') return accountsUI.login()
+  if (name === 'logout') return accountsUI.logout()
+  const fields = Object.entries(t.schema.properties).filter(([key]) => key !== 'account_id')
   let body = `<p>${esc(t.description)}</p><code>ax_${name}</code>`
   for (const [k, v] of fields) {
     const required = t.schema.required?.includes(k),
@@ -1016,8 +1014,6 @@ function tool(name, preset = {}) {
         }
       }
     }
-    if (name === 'login_qr') return login()
-    if (name === 'logout') return logout()
     const result = await call(name, args)
     showResult(t.description.split('。')[0], result)
   }
@@ -1071,34 +1067,11 @@ function agent() {
     btn('查看记录', () => follow('actions', {}, '操作记录'), 'text'),
   )}</div>`
 }
-function logout() {
-  modal(
-    '退出当前账号',
-    `<p>会删除本机的 Rust 学习通会话、课程范围、主机配对和操作记录。待交副本与下载保留。</p><footer>${btn('取消', close, 'btn-outline')}${btn(
-      '退出登录',
-      async () => {
-        await call('logout')
-        close()
-        state.page = 'home'
-        await refresh()
-      },
-      'btn danger',
-    )}</footer>`,
-  )
-}
-function accountView() {
-  const a = state.info.status.data?.account
-  return panel(
-    a?.name || '未登录',
-    `<div class="stack"><p class="quiet">${esc(a?.school || '尚未验证')} · ${esc(state.info.os)} · ${esc(state.info.version)}</p>
-    <p>本地保存的账号信息仅代表上次登录。在线核对可检查会话是否有效。</p>
-    <div class="row wrap">${a ? btn('在线核对', () => follow('profile', {}, '当前身份'), 'btn-outline', 'person') : ''}
-    ${available('login_qr') && !state.info.demo ? btn('扫码登录', login, 'btn-outline', 'scan') : ''}
-    ${a && available('logout') && !state.info.demo ? btn('退出登录', logout, 'btn-outline', 'exit') : ''}
-    ${btn('诊断信息', () => follow('doctor', {}, '诊断信息'), 'btn-outline', 'grid')}</div></div>`,
-  )
-}
+const respondPosition = (r, remote) =>
+  positionRequest(r, remote, { api, call, modal, close, toast, refresh, esc, btn, hint, state })
 function interaction(r) {
+  if (r.kind === 'location')
+    return line('place', r.reason, '定位请求 · 请本人确认', () => respondPosition(r, true))
   return line(
     r.kind === 'photo' ? 'phone' : 'file',
     r.reason,
@@ -1299,41 +1272,94 @@ async function devices() {
     .join('')
   const history = requests
     .map((r) =>
-      line(
-        'file',
-        r.reason,
-        {
-          waiting: '等待本人选择文件',
-          declined: '已拒绝',
-          received: '已回传 · ' + (r.file?.name || ''),
-          cancelled: '已取消',
-          expired: '已过期',
-        }[r.state],
-        () =>
-          modal(
-            '文件请求',
-            pretty(r) +
-              (r.state === 'waiting' && available('cancel_transfer')
-                ? btn(
-                    '取消请求',
-                    async () => {
-                      await call('cancel_transfer', { request_id: r.request_id })
-                      close()
-                      await refresh()
-                    },
-                    'btn-outline',
-                  )
-                : ''),
+      r.kind === 'location' && !r.device_id && r.state === 'waiting' && available('request_location')
+        ? line('place', r.reason, '等待本机提供一次位置', () => respondPosition(r, false))
+        : line(
+            r.kind === 'location' ? 'place' : 'file',
+            r.reason,
+            {
+              waiting: r.kind === 'location' ? '等待配对设备定位' : '等待本人选择文件',
+              used: '本次位置已使用',
+              declined: '已拒绝',
+              received: r.kind === 'location' ? '位置已收到 · 尚未使用' : '已回传 · ' + (r.file?.name || ''),
+              cancelled: '已取消',
+              expired: '已过期',
+            }[r.state],
+            () =>
+              modal(
+                r.kind === 'location' ? '位置请求' : '文件请求',
+                pretty(r) +
+                  ((r.state === 'waiting' || (r.kind === 'location' && r.state === 'received')) &&
+                  available('cancel_transfer')
+                    ? btn(
+                        '取消请求',
+                        async () => {
+                          await call('cancel_transfer', { request_id: r.request_id })
+                          close()
+                          await refresh()
+                        },
+                        'btn-outline',
+                      )
+                    : ''),
+              ),
           ),
-      ),
     )
     .join('')
   return `<div class="deck">
    ${panel('已配对设备', `<div class="list">${list || empty('配对手机后，可向它请求一份文件或照片。')}</div>`, available('request_file') ? btn('添加设备', addDevice, 'btn', 'add') : '')}
-   ${requests.length ? panel('近期文件请求', `<div class="list">${history}</div>`, btn('刷新', refresh, 'text', 'sync')) : ''}
+   ${requests.length ? panel('近期设备请求', `<div class="list">${history}</div>`, btn('刷新', refresh, 'text', 'sync')) : ''}
    ${!state.info.read_only && state.info.local && !state.info.demo ? (await connected()) + btn('仅作为辅助设备使用', companionOnly, 'btn-outline', 'phone') : ''}
   </div>`
 }
+const classroomUI = createClassroomUI({
+  $,
+  act,
+  api,
+  call,
+  available,
+  state,
+  go,
+  modal,
+  close,
+  esc,
+  btn,
+  item,
+  badge,
+  pill,
+  hint,
+  busy,
+  empty,
+  panel,
+  toast,
+  courseList,
+  icon,
+  pick,
+  fileHeader,
+  follow,
+})
+const accountsUI = createAccountsUI({
+  $,
+  api,
+  call,
+  available,
+  state,
+  go,
+  modal,
+  close,
+  esc,
+  btn,
+  item,
+  badge,
+  pill,
+  hint,
+  busy,
+  empty,
+  panel,
+  toast,
+  icon,
+  follow,
+  currentId,
+})
 const examUI = createExamUI({
   call,
   available,

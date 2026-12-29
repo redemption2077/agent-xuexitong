@@ -9,7 +9,7 @@ fn main() {
         list.len()
     );
     println!(
-        "仅限终端的入口有 `login`、`mcp`、`demo mcp`、`ui`、`serve`、`access-key`、`health`、`import-session`、`schema`、`stage` 和 `reviewed`。配对和撤销在图形界面完成。\n"
+        "仅限终端的入口有 `login`、`mcp`、`demo mcp`、`ui`、`serve`、`access-key`、`health`、`import-session`、`credentials`、`schema`、`stage` 和 `reviewed`。单项操作可传 `--account-id`，在 MCP 中传 `account_id`。批量操作在每项内指定。配对和撤销在图形界面完成。\n"
     );
     println!("| CLI | MCP | 范围 | 参数 | 用途 |\n| --- | --- | --- | --- | --- |");
     for tool in list {

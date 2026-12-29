@@ -74,7 +74,7 @@ fn kind(n: i32) -> &'static str {
 pub(crate) fn rich(n: i32) -> bool {
     matches!(n, 4..=8 | 17 | 22 | 26)
 }
-fn asset(n: ElementRef<'_>, index: usize) -> Result<Resource> {
+pub(crate) fn asset(n: ElementRef<'_>, index: usize) -> Result<Resource> {
     static IMAGE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^/(?:star[34]|pic)/[a-zA-Z0-9._/-]+$").unwrap());
     static FILE: LazyLock<Regex> =

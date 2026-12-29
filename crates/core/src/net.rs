@@ -34,6 +34,7 @@ const APP: &[&str] = &[
     "mooc2-ans.chaoxing.com",
     "kb.chaoxing.com",
     "mobilelearn.chaoxing.com",
+    "groupweb.chaoxing.com",
     "notice.chaoxing.com",
     "learn.chaoxing.com",
     "pan-yz.cldisk.com",
@@ -163,6 +164,18 @@ pub(crate) struct Stream {
 }
 /// Tests and the built-in demo replace the entire wire. They cannot fall through to the network.
 pub(crate) trait Wire: Send + Sync {
+    // A demo profile may own an independent simulated campus. No alternative transport
+    // means this wire handles the request itself, never that networking is enabled.
+    fn for_account(&self, _id: &str) -> Result<Override> {
+        Ok(None)
+    }
+    fn demo_cookies(&self) -> Option<Vec<SavedCookie>> {
+        None
+    }
+    // Simulate the visible group editor, without inventing an HTTP submission route.
+    fn demo_group_button(&self, _input: &serde_json::Value) -> Result {
+        Err(unknown())
+    }
     fn exchange(&self, req: Request) -> Result<Stream>;
 }
 pub(crate) type Override = Option<Arc<dyn Wire>>;
@@ -313,6 +326,10 @@ pub(crate) struct Plan<'a> {
 impl Plan<'_> {
     pub fn query(mut self, pairs: &impl Serialize) -> Self {
         self.b = self.b.query(pairs);
+        self
+    }
+    pub fn json_body(mut self, data: &impl Serialize) -> Self {
+        self.b = self.b.json(data);
         self
     }
     pub fn form(mut self, pairs: &impl Serialize) -> Self {

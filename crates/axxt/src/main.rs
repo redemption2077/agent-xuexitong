@@ -13,7 +13,7 @@ use std::{
 
 fn usage() {
     println!(
-        "Agent Xuexitong {VERSION}  ·  用 Rust 重写学习通的开源第三方客户端\n\n  axxt ui [--demo]            本机图形界面\n  axxt serve                  自托管 Web 和 HTTP MCP\n  axxt access-key             查看本机服务密钥，仅供本人使用\n  axxt login [--no-open]      扫码登录\n  axxt mcp [--read-only]      启动 stdio MCP\n  axxt schema                 导出工具定义\n  axxt stage FILE             暂存待交文件\n  axxt import-session FILE    核实并导入本人的兼容会话\n\n用 axxt <操作> --help 查看参数，--json 输出紧凑 JSON。"
+        "Agent Xuexitong {VERSION}  ·  用 Rust 重写学习通的开源第三方客户端\n\n  axxt ui [--demo]            本机图形界面\n  axxt serve                  自托管 Web 和 HTTP MCP\n  axxt access-key             查看本机服务密钥，仅供本人使用\n  axxt login [--no-open | --browser]  扫码登录或浏览器登录\n  axxt mcp [--read-only]      启动 stdio MCP\n  axxt schema                 导出工具定义\n  axxt stage FILE             暂存待交文件\n  axxt import-session FILE    核实并导入本人的兼容会话\n  axxt credentials init-key --output PATH  在私有目录新建密钥，须用绝对路径\n  axxt credentials status|encrypt|decrypt  查看或转换本机凭据保护方式\n\n用 axxt accounts 查看账号编号。单账号操作、登录、凭据查看与转换、文件暂存、会话导入及 reviewed 可追加 --account-id ID 指定账号，不改变默认账号。\n\n用 axxt <操作> --help 查看参数，--json 输出紧凑 JSON。"
     );
     for t in tools() {
         println!("  {:<22} {}", t.name.replace('_', "-"), t.description);
@@ -107,12 +107,46 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
         .enable_all()
         .build()?)
 }
+// Hand-written local commands share the same account selector as schema-based tools.
+// Resolve before opening a browser, polling a QR challenge or reading a local input.
+fn account_args(args: &[String]) -> Result<(&str, Vec<String>)> {
+    let mut selected = None;
+    let mut rest = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--account-id" {
+            let id = iter.next().ok_or_else(invalid)?;
+            if selected.is_some() || !axxt_core::valid_account_id(id) {
+                return Err(invalid());
+            }
+            selected = Some(id.as_str());
+        } else {
+            rest.push(arg.clone());
+        }
+    }
+    Ok((selected.unwrap_or_default(), rest))
+}
 fn run(args: &[String]) -> Result<Option<Value>> {
     let Some(name) = args.first().map(|s| s.replace('-', "_")) else {
         usage();
         return Ok(None);
     };
     let rest = &args[1..];
+    let (id, local) = if matches!(
+        name.as_str(),
+        "login" | "window_worker" | "reviewed" | "import_session" | "stage" | "credentials"
+    ) {
+        if rest == ["--help"] || rest == ["-h"] {
+            usage();
+            return Ok(None);
+        }
+        let (id, args) = account_args(rest)?;
+        (id, Some(args))
+    } else {
+        ("", None)
+    };
+    let rest = local.as_deref().unwrap_or(rest);
+    let scoped = || Core::from_env()?.account_core(id);
     match name.as_str() {
         "__version" | "_V" => {
             println!("axxt {VERSION}");
@@ -172,31 +206,42 @@ fn run(args: &[String]) -> Result<Option<Value>> {
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         "login" if rest == ["--browser"] => {
-            let r = Core::from_env()?.browser_login()?;
+            let r = scoped()?.browser_login()?;
             return Ok(Some(json!({"ok":true,"data":r})));
         }
         "login" if rest.is_empty() || rest == ["--no-open"] => {
-            return login(&Core::from_env()?, rest.is_empty()).map(Some);
+            return login(&scoped()?, rest.is_empty()).map(Some);
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         "window_worker" if rest.len() == 1 => {
-            Core::from_env()?.window_worker(&rest[0])?;
+            scoped()?.window_worker(&rest[0])?;
             return Ok(None);
         }
         "reviewed" if rest.len() == 4 => {
             let result = match (rest[0].as_str(), rest[2].as_str()) {
-                ("--ticket", "--target") => Core::from_env()?.reviewed(&rest[1], &rest[3])?,
-                ("--target", "--ticket") => Core::from_env()?.reviewed(&rest[3], &rest[1])?,
+                ("--ticket", "--target") => scoped()?.reviewed(&rest[1], &rest[3])?,
+                ("--target", "--ticket") => scoped()?.reviewed(&rest[3], &rest[1])?,
                 _ => return Err(invalid()),
             };
             return Ok(Some(json!({"ok":true,"data":result})));
         }
         "import_session" if rest.len() == 1 => {
-            let result = Core::from_env()?.import_session(Path::new(&rest[0]))?;
+            let result = scoped()?.import_session(Path::new(&rest[0]))?;
+            return Ok(Some(json!({"ok":true,"data":result})));
+        }
+        "credentials" if rest.first().is_some_and(|s| s == "init-key") => {
+            if !id.is_empty() || rest.len() != 3 || rest[1] != "--output" {
+                return Err(invalid());
+            }
+            let result = Core::init_credential_key(Path::new(&rest[2]))?;
+            return Ok(Some(json!({"ok":true,"data":result})));
+        }
+        "credentials" if rest.len() == 1 => {
+            let result = scoped()?.credential_command(&rest[0])?;
             return Ok(Some(json!({"ok":true,"data":result})));
         }
         "stage" if rest.len() == 1 => {
-            let result = axxt_core::stage(Core::from_env()?.paths(), Path::new(&rest[0]))?;
+            let result = axxt_core::stage(scoped()?.paths(), Path::new(&rest[0]))?;
             return Ok(Some(json!({"ok":true,"data":result})));
         }
         _ => {}
@@ -248,5 +293,29 @@ fn main() -> ExitCode {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+
+    #[test]
+    fn local_account_selection_is_explicit_and_unique() {
+        let args = ["--browser", "--account-id", "primary"].map(String::from);
+        assert_eq!(
+            account_args(&args).unwrap(),
+            ("primary", vec!["--browser".to_string()])
+        );
+        assert_eq!(account_args(&[]).unwrap(), ("", vec![]));
+        for input in [
+            vec!["--account-id"],
+            vec!["--account-id", ""],
+            vec!["--account-id", "../primary"],
+            vec!["--account-id", "demo2", "--account-id", "primary"],
+        ] {
+            let args: Vec<_> = input.into_iter().map(String::from).collect();
+            assert!(account_args(&args).is_err());
+        }
     }
 }

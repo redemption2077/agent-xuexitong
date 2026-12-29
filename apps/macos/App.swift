@@ -9,6 +9,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     private var child: Process?
     private var root: URL?
     private var smoke = false
+    private let position = CurrentPosition()
 
     static func main() {
         let application = NSApplication.shared
@@ -42,7 +43,10 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         window.isReleasedWhenClosed = false
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        position.install(configuration)
+        configuration.applicationNameForUserAgent = "AgentXuexitong/0.2"
         web = WKWebView(frame: window.contentView!.bounds, configuration: configuration)
+        position.browser = web
         web.navigationDelegate = self
         web.uiDelegate = self
         web.autoresizingMask = [.width, .height]
@@ -69,6 +73,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
                     self.fail(); return
                 }
                 self.root = url
+                self.position.origin = url
                 self.web.load(URLRequest(url: url))
                 if self.smoke { self.verify(0) }
             }

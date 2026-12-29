@@ -177,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "axxt"
-version = "0.2.0-alpha.2"
+version = "0.2.0-alpha.3"
 dependencies = [
  "axum",
  "axum-server",
@@ -199,20 +199,25 @@ dependencies = [
 
 [[package]]
 name = "axxt-core"
-version = "0.2.0-alpha.2"
+version = "0.2.0-alpha.3"
 dependencies = [
  "base64 0.22.1",
  "command-fds",
  "cookie",
  "cookie_store",
+ "coordtransform",
  "getrandom 0.3.4",
  "html-escape",
+ "image",
  "libc",
  "mime_guess",
  "percent-encoding",
  "prost",
+ "qrcode",
  "regex",
  "reqwest",
+ "ring",
+ "rqrr",
  "rusqlite",
  "rustix",
  "schemars",
@@ -224,11 +229,12 @@ dependencies = [
  "tempfile",
  "time",
  "url",
+ "zeroize",
 ]
 
 [[package]]
 name = "axxt-mobile"
-version = "0.2.0-alpha.2"
+version = "0.2.0-alpha.3"
 dependencies = [
  "axxt",
  "axxt-core",
@@ -379,6 +385,12 @@ dependencies = [
  "time",
  "url",
 ]
+
+[[package]]
+name = "coordtransform"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19bbb9b12da62ba1ef82b2f4893ddf72e64bf1cd423f26a4f7c5ec0054be2c11"
 
 [[package]]
 name = "cpufeatures"

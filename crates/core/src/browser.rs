@@ -302,7 +302,12 @@ impl Browser {
 }
 impl Core {
     pub fn browser_login(&self) -> Result {
-        let _guard = self.paths.lock("account.lock")?;
+        if self.account_id().is_empty() {
+            return self.account_core("")?.browser_login();
+        }
+        let _guard = self.lock_account()?;
+        self.ensure_no_session()?;
+        self.paths.check_credential_write()?;
         require(!self.is_demo(), "DEMO_ONLY", "演示模式不连接真实登录页。")?;
         let mut browser = Browser::launch(true)?;
         browser.goto("https://passport2.chaoxing.com/login?refer=https%3A%2F%2Fi.chaoxing.com")?;

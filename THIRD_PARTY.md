@@ -10,7 +10,7 @@
 | [yjp-jdp / chaoxing-mcp](https://github.com/yjp-jdp/chaoxing-mcp) | 扫码登录、作业草稿和附件 | [b9c5fbe](https://github.com/yjp-jdp/chaoxing-mcp/tree/b9c5fbec135971a325991f2f19ed32afa257eae0) |
 | [ShizkMoon / xuexitong-submit](https://github.com/ShizkMoon/xuexitong-submit) | 选课歧义、漏答检查、提交后回查 | [57c0405](https://github.com/ShizkMoon/xuexitong-submit/tree/57c04059fe908ff07cd2b256b71735a2244920e0) |
 | [HEDBS / chaoxing-sign](https://github.com/HEDBS/chaoxing-sign) | 签到类型与现场输入 | [6be3193](https://github.com/HEDBS/chaoxing-sign/tree/6be3193c66e9f05b8c4a7d316ad80629c2ee2b37) |
-| [AneryCoft / course_helper](https://github.com/AneryCoft/course_helper) | 课堂互动功能及字段语义对照 | GPL-3.0，未复用源码 |
+| [AneryCoft / course_helper](https://github.com/AneryCoft/course_helper) | 课堂互动功能及字段语义对照 | [d9dc834](https://github.com/AneryCoft/course_helper/tree/d9dc834962dd72fac09d2efb944bf8643bf7c84e)，GPL-3.0，未复用源码 |
 | [yatori-dev / yatori-xxt](https://github.com/yatori-dev/yatori-xxt) | CLI 与 MCP 任务状态设计对照 | [6063d4e](https://github.com/yatori-dev/yatori-xxt/tree/6063d4ed709a112285ffbe8836243ba612ff5ab9) |
 | [Samueli924 / chaoxing](https://github.com/Samueli924/chaoxing) | 课程与任务点读取、章节测验的数据流、失败状态与回归思路 | [f4c9b39](https://github.com/Samueli924/chaoxing/tree/f4c9b3979ba9ae6577a6ea302317817136254e75)，仅作对照 |
 
@@ -34,6 +34,22 @@
 - [上海师范大学超星教学平台学生手册](https://jwc.shnu.edu.cn/_upload/article/files/e8/8b/2076529e4144aae7839f161e04c9/1df9188f-eb8d-4002-ae9e-10858175615d.pdf) 与 [湖南人文科技学院电脑端考试操作手册](https://www.huhst.edu.cn/jxjyxy2025/info/1053/8327.htm) 用于核对题型、考试说明、保存与交卷。
 - [Trashwbin / MultiAI-Answer-cx](https://github.com/Trashwbin/MultiAI-Answer-cx/tree/7e25f50a3df6a8e09a9fdab769c2b6e67d7c070b) 公开的网页考试交互说明用于核对单题页、整卷预览、显示顺序与结果页。
 - [ZhaoJun233 / fuckCourse](https://github.com/ZhaoJun233/fuckCourse/blob/3c25144ce31e247056a2085790ac696eb834ebe0/docs/chaoxing-exams.md) 的考试流程文档与字段布局用于理解列表、封面、答题卡和暂存的区别。没有移植 GPL 实现，提交操作由官方页面处理。
+
+## 课堂互动与考勤
+
+课堂功能以公开学生端的操作和数据格式为参考，Rust 请求、校验、回查与虚构测试数据由本项目实现。未直接移植其他客户端的脚本、题库或自动化策略。对照资料只用于确定功能含义和接口兼容性，不代表所有学校都会返回相同字段。
+
+- [超星课堂活动介绍](https://special.chaoxing.com/mobile/mooc/tocard/98553013?courseId=98551464)、[学习通 6.6.0 教师手册](https://jwc.hati.edu.cn/__local/9/86/02/E6FBC5B6B44787269E86E1520AE_7966AFAC_40A8FA.pdf#page=28)、[成都理工大学公开手册](https://wxc.cdut.edu.cn/chaoxinyd.pdf#page=11)、[学生手册](https://www.sdor.cn/_upload/article/files/a1/ad/2139b5424c518b948bb811c6aaf3/74349f28-bbc6-4c33-a19b-f0f2f2ed0d58.pdf#page=9)用于确认五种签到、动态码、课堂活动和题型。
+- [imfiiish / chaoxing](https://github.com/imfiiish/chaoxing/blob/11e8c0932234068befe34698899b76145b1b4243/docs/API.md#L1724)的本人考勤记录与状态定义。[oines / xxt-sign-android](https://github.com/oines/xxt-sign-android/blob/8d253b6008874b655817f10cd3f556fa803a8f51/docs/签退机制.md)的签退编号及发布时间。[lihe-he / xuexitong](https://github.com/lihe-he/xuexitong/blob/d164be027bddbac3259f475d752d5d9db0b9b59b/cxsign/signer/photo.py)和 [huverse / SuperXD](https://github.com/huverse/SuperXD/blob/e477a0bf0204b13d935ce666cfc5dfb6966b3922/lib/toolbox/chaoxing/chaoxing_photo.dart)的云盘照片上传字段。
+- [AneryCoft / course_helper](https://github.com/AneryCoft/course_helper/tree/d9dc834962dd72fac09d2efb944bf8643bf7c84e/lib/api)、[SnowyFRX / HFUTone](https://github.com/SnowyFRX/HFUTone/blob/65b39de6a563c511cfc699680811f314de910280/src/cxinteract.py)的活动类型、选人、评分、投票、问卷和随堂练习说明。[RRRRUDDDD / chaoxing-gui](https://github.com/RRRRUDDDD/chaoxing-gui/tree/2edf5632c205962b0e3465fba59443203f7d2931)、[mikubob / ChaoXingDeskTop](https://github.com/mikubob/ChaoXingDeskTop/blob/e88db85aa08badc7df81d8f26e24d1af231343b6/desktop/vendor/chaoxing/api/ACTIVITY_PROTOCOL.md)、[shirohapantsu / mcp-xxt](https://github.com/shirohapantsu/mcp-xxt/blob/c98f4deeb05a34617e0fa5aed7238989449873b9/skills/mcp-xxt/references/protocol.md)的学生侧题目、题图与选项限制及提交状态。
+- [Kenxu2022 / CXUtils](https://github.com/Kenxu2022/CXUtils/tree/e03273dcc82d4519d2410b8b079a1c5d7d43f3ff)、[CXUtils_APP](https://github.com/Kenxu2022/CXUtils_APP/blob/d289e3711732615185931f7a680f431c2512bf86/lib/pages/home/buzzin_page.dart#L237-L249)对抢答人数和参与结果的说明。[apograss / nanyee](https://github.com/apograss/nanyee/blob/7bdcd5645023625b6f9dda1a798e4ae05e9fafbd/android/app/src/test/java/de/nanyee/app/XxtClassroomApiTest.kt#L39-L41)的空评分响应只是合成样例。
+- [课堂讨论资料](docs/DISCUSSIONS.md)记录超星公开前端资源与 CXUtils、ChaoXingDeskTop、XATUHelper 的版本。[分组任务资料](docs/GROUPS.md)记录超星的操作说明与 lifegpc、Kelejun 和 fo0kie 等作者公开的跳转与回查行为。另参考了 [Marshmellond / XuexitongJob](https://github.com/Marshmellond/XuexitongJob/blob/97c5ab366ddb240ec0edc0032beff855291dcaf4/Xuexitong.py) 对课堂列表中分组任务与讨论的分类。
+
+## 定位与地图
+
+[coordtransform 0.4.0](https://github.com/athxx/coordtransform-rs) 用于本机坐标换算，见 [MIT 声明](licenses/coordtransform.txt)。该依赖内置的区域边界数据源于 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)，适用 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)。坐标系含义参见[百度地图说明](https://lbsyun.baidu.com/docs/jsapi/jsapi4/guide/concept/coord)。
+
+可选在线底图来自 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。图块服务适用[使用政策](https://operations.osmfoundation.org/policies/tiles/)，应用仅在用户开启时请求当前视口内的图块，不捆绑图块或批量离线下载。Apple 客户端使用 [Core Location](https://developer.apple.com/documentation/corelocation)，浏览器及 Android 客户端使用系统支持的网页定位。
 
 ## 工具链
 
