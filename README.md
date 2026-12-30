@@ -1,22 +1,26 @@
-<p align="center"><img alt="" width="78" src="ui/brand.svg"></p>
-
 # Agent Xuexitong · Agent 学习通
 
-**用 Rust 重写学习通，让你的 AI Agent 成为学习通的操作入口。**
+**让你的 AI Agent 通过 MCP Server 操作超星学习通。**
 
-Agent Xuexitong 是开源第三方学习通客户端。你可以直接在常用的 Agent 里说出目标，也可以打开桌面或手机界面亲自处理。课程、考勤、课堂互动、作业、考试和消息共用一套 Rust 核心。多个登录可以并存，一次请求能明确指定账号，也能逐项处理跨账号任务。
+Agent Xuexitong 是一个用 Rust 重写的开源第三方学习通客户端，面向学生。你可以在常用的 Agent 里查课程、作业、课表、资料和通知，参与课堂互动，或核对一次提交的结果。
 
-Rust 共享核心 · MCP 优先 · CLI · macOS · Android · iOS · Docker
+> 帮我找出这周要交的作业，按截止时间排好。没查到的课程和时间不确定的作业单独列出来。再对照我的日历，找两个空闲时段，先给我看安排。
+
+如果你的 Agent 已接入日历、文件或笔记等其他 MCP 工具，它可以把这些步骤串起来。学习通客户端负责读取平台数据和返回回执，跨工具协作由你的 Agent 按授权完成。第三方服务需要单独接入。
 
 [快速上手](#快速上手) · [接入 Agent](#接入-agent) · [学生端逐项对照](docs/STUDENT.md) · [274 个操作](docs/COMMANDS.md) · [课堂与位置](docs/CLASSROOM.md) · [多账号](docs/ACCOUNTS.md) · [批量操作](docs/BATCH.md) · [独立考试](docs/EXAMS.md) · [功能覆盖](docs/COVERAGE.md) · [手机协作](docs/DEVICES.md) · [自托管](docs/HOSTING.md) · [验证范围](docs/REVIEW.md) · [上游署名](THIRD_PARTY.md)
 
-![离线演示首页，包含虚构的课程、作业和通知](docs/images/desktop.png)
+## 开发现状 · 0.2.0-alpha.4
 
-> **0.2.0-alpha.4** · 我们的目标是做最强的开源第三方学习通客户端，最终完整替代官方客户端。当前仍有功能和学校特有流程未覆盖。请保留官方客户端供身份核验、特殊活动和实际结果核对。本项目独立开发，与超星及学校无隶属关系。
+项目的目标是让开源客户端覆盖学习通学生端的日常使用。**现阶段优先完善 Rust 核心，补足真实平台兼容性测试。** 代码编写、重构和测试都有 AI Agent 深度参与。前端 UI 确实还有比较重的「AI 味」，界面设计和交互细节留到后面再改。
+
+开发时参考了 [Samueli924/chaoxing](https://github.com/Samueli924/chaoxing) 等成熟 Python 项目的实现方式，包括如何读取任务点、处理章节测验和判断提交结果，再用 Rust 重新实现相关流程。具体参考范围、版本和许可证见[来源与致谢](THIRD_PARTY.md)。
+
+目前真实平台验证仍然不足。已有部分只读流程经过实际核对，作业提交、考试和课堂写入主要通过离线模拟测试。学校部署、页面版本和账号权限都可能影响结果。请保留官方客户端，用于身份核验和核对关键记录。详见[验证范围](docs/REVIEW.md)。本项目与超星及学校无隶属关系。
 
 ## 这一版适合做什么
 
-在自己的 Agent 里查找任务、整理资料和核对回执。桌面和手机也能接着操作。先读[学生端替代情况](docs/COVERAGE.md)，其中按任务区分平台能力、官方窗口和本机数据。当前重点是学生端，教师和教务功能不在范围内。
+同一套 Rust 核心提供 MCP Server 和 CLI，也供桌面、手机及 Docker 自托管使用。[学生端功能对照](docs/COVERAGE.md)按任务区分原生操作、官方窗口和本机数据。教师和教务功能不在开发范围内。
 
 - [全局搜索、课程快照与精简 MCP](docs/AGENT.md) · [日程与提醒](docs/PLANNER.md) · [学情与成绩](docs/INSIGHTS.md)
 - [选课与课程管理](docs/ENROLLMENT.md) · [学习任务与图谱](docs/LEARNING_PLANS.md) · [课件](docs/STUDY.md) · [直播回放](docs/LIVECLASS.md) · [统一扫码](docs/SCAN.md)
@@ -27,7 +31,7 @@ Rust 共享核心 · MCP 优先 · CLI · macOS · Android · iOS · Docker
 
 ## 快速上手
 
-在 macOS 或 Linux 上准备稳定版 Rust 和 C 编译器。先运行离线演示，无需提供账号或选择模型。
+在 macOS 或 Linux 上准备 Git、[稳定版 Rust 和 Cargo](https://rustup.rs/) 以及 C 编译器。macOS 可用 Xcode 命令行工具，Debian 或 Ubuntu 可用 `build-essential`。第一次构建需联网下载依赖。安装后先运行离线演示，无需学习通账号或模型密钥。
 
 ```sh
 git clone https://github.com/redemption2077/agent-xuexitong.git
@@ -36,9 +40,11 @@ cargo install --locked --path crates/axxt
 axxt ui --demo
 ```
 
-演示使用独立的临时目录和两个虚构的登录账号。打开「课堂」体验签到、随堂练习、投票、讨论与分组任务。切换到「批量操作」可以为两个账号分别选择课程与活动。打开「我的课程 → 色彩与构成 → 课程作业 → 冷暖色对比练习」，可以从读题一路体验到预览和回查。也可以点击「考试 → 色彩基础 · 单元练习」，体验五种题型的单题作答、整卷预览、暂存、漏答检查与交卷回查。退出进程时丢弃演示状态。
+如果终端找不到 `axxt`，请将 Cargo 的安装目录加入 `PATH`。默认目录为 `$HOME/.cargo/bin`。若本机未自动打开浏览器，用 `axxt ui --demo --print-url` 获取一次本机链接。链接含临时访问密钥，请勿分享。
 
-已有 Rust 安装会继续使用原账号，无需搬动会话。新增登录与切换见[多账号指南](docs/ACCOUNTS.md)。桌面与自托管环境可选择启用[登录凭据加密](docs/CREDENTIALS.md)。
+演示使用临时目录和两个虚构账号。打开「我的课程 → 色彩与构成 → 课程作业 → 冷暖色对比练习」，可以从读题一路体验到预览和回查。按 Ctrl+C 停止服务，演示状态随进程退出而丢弃。要在 Agent 里体验同一套流程，请把下方配置的 `args` 改成 `["demo", "mcp"]`。每个演示进程都有独立数据。
+
+从演示切换到本人账号时，去掉 `--demo`。已有 Rust 安装会继续使用原账号，无需搬动会话。新增登录与切换见[多账号指南](docs/ACCOUNTS.md)。桌面与自托管环境可选择启用[登录凭据加密](docs/CREDENTIALS.md)。
 
 使用本人账号时，执行 `axxt ui` 后扫码，或直接运行以下命令。
 
@@ -54,7 +60,7 @@ axxt brief --limit 5
 
 ## 接入 Agent
 
-任何支持 stdio MCP 的客户端均可使用 `axxt mcp`。在终端执行 `command -v axxt` 获取实际路径，将下面的示例合并进 Codex 配置。
+任何支持 stdio MCP 的客户端均可使用 `axxt mcp`。在终端执行 `command -v axxt` 获取实际路径，将示例中的 `command` 替换为该路径，再合并进 Codex 配置。用 stdio 启动时，终端等待客户端输入属于正常现象。
 
 ```toml
 [mcp_servers.xuexitong]
@@ -116,31 +122,26 @@ MCP 初始化时提供[内置提示词](crates/core/src/instructions.txt)。区�
 
 [课堂操作](docs/CLASSROOM.md)支持按账号、课程和活动定位。用 `ax_save_place` 保存地点，再用 `ax_prepare_checkin` 的 `place_name` 指定完整名称。一次性输入坐标用 `location`。电脑与手机都能请求系统定位，手机也能通过配对为远端主机提供一次位置。需要平台专用核验时请本人在官方端完成。
 
-![离线演示里的课堂活动](docs/images/classroom.png)
-
 [多账号](docs/ACCOUNTS.md)可通过 `account_id` 直接访问各自的任务。发起[批量操作](docs/BATCH.md)时，Agent 需要明确列出每个账号和目标。全部预览成功后才能确认，执行时逐项核对结果，出现不明结果就停止。真实的远程操作无法保证整批回滚。
 
 [主题讨论](docs/DISCUSSIONS.md)按课堂可见范围读取，默认不展开同学回复。[分组任务](docs/GROUPS.md)区分本人和小组记录，确认前检查提交权限与已有内容。当前正式写入的课堂适配以模拟回归为主，真实只读验证与限制见[验证说明](docs/REVIEW.md)。
-
-<p align="center"><img src="docs/images/gesture.png" width="30%" alt="手势签到模拟"><img src="docs/images/practice.png" width="30%" alt="随堂练习与题图"><img src="docs/images/batch.png" width="30%" alt="多账号逐项核对"></p>
 
 ## 考试与章节测验
 
 独立考试使用专门的[考试流程](docs/EXAMS.md)。查询安排不会进入试卷，确认进入后可能开始计时。填写答案、平台暂存与正式交卷分开处理。常见单选、多选、判断、填空和简答题可以在同一个界面操作。桌面使用独立 Chromium 窗口，移动端使用原生应用内的独立 WebView。
 
-![离线试卷和答题卡，含虚构数据](docs/images/exam.png)
-
 ## 一次作业提交的生命周期
 
-1. 通过 `homework` 核对课程和作业编号。普通详情读取不会跟随跳转进入作答页。明确要求进入时再传 `--open-form`，平台可能记录开始时间。
-2. 使用 `prepare-homework` 预览。默认是草稿。正式交卷指定 `--mode submit`。要添加附件，先在本机运行 `axxt stage "./作品.pdf"`，再以题号映射到待交文件名。
-3. 查看账号、目标、答案及附件摘要。经本人明确同意后，使用本次返回的 `ticket` 和 `target` 执行一次 `confirm`。放弃时用 `cancel`。
-4. `verified` 表示回查到平台记录，`accepted` 只表示请求被受理。`uncertain` 需要核实，禁止自动重发。查看 `actions` 了解本机记录。
+1. 用 `homework` 核对课程和作业编号。`assignment` 默认只读要求。确认要进入作答页后再传 `--open-form`，平台可能从此时开始计时。
+2. 确认 `writable=true`，阅读题目、选项与附件。用同一次读取的 `revision` 预览。作业默认暂存，正式交卷须指定 `--mode submit`。如需附件，先用 `axxt stage "./作品.pdf"` 暂存文件，再按题号指定 `--files`。
+3. 核对预览中的账号、对象、合并后的答案及附件。本人明确同意后，使用预览返回的 `ticket` 和 `target` 执行一次 `confirm`。放弃用 `cancel`。遇到 `STALE` 请重新读题和核对答案。
+4. 查看[作业回执](docs/COURSEWORK.md#作业与章节测验回执)的 `verification`。`accepted` 表示请求已受理，`recorded` 表示平台已记录提交，`matched` 表示逐项核对一致。`unverified` 表示无法核实，`mismatch` 表示核对失败。遇到不确定结果先查 `actions` 和平台记录，避免重发。
 
-示例编号均为虚构，长答案可以经标准输入传递。
+以下是已登录环境中的命令格式。课程和题号为虚构示例，使用时替换为本人的实际编号和答案。读题后，将返回的 `data.revision` 原样填入第二条命令。预览不会执行提交。
 
 ```sh
-axxt prepare-homework --course "11:21" --work-id 81 --mode draft --answers - <<'ANSWERS'
+axxt assignment --course "11:21" --work-id 81 --open-form
+axxt prepare-homework --course "11:21" --work-id 81 --revision "替换为本次答卷的版本" --mode draft --answers - <<'ANSWERS'
 {"41":"B","42":"用暖色表现光源，背景留出冷色。"}
 ANSWERS
 ```
@@ -151,10 +152,19 @@ ANSWERS
 | --- | --- |
 | 自己的电脑 | `axxt mcp` 接入 Agent，`axxt ui` 打开界面 |
 | NAS、Docker 或 VPS | [Compose 与 Streamable HTTP](docs/HOSTING.md)，远端使用 HTTPS |
-| 手机独立运行 | [Android 与 iOS 构建](docs/DEVICES.md)，应用进程内运行 Rust 核心 |
-| 手机仅作辅助 | 扫描主机的短时配对码，按请求定位或双向传送本人选中的文件 |
+| 手机独立运行 | [Android 与 iOS 源码构建](docs/DEVICES.md)，应用内运行 Rust 核心。安装到 iPhone 需要开发者签名 |
+| 手机辅助模式 | 通过短时配对码连接主机。定位和文件传送需要设备授权，真机、局域网和公网环境仍待更多验证 |
 
-<p align="center"><img src="docs/images/ios.png" width="30%" alt="iOS 演示"><img src="docs/images/android.png" width="30%" alt="Android 演示"><img src="docs/images/companion.png" width="30%" alt="已确认回传的辅助设备"></p>
+在装有 Docker 和 Compose 的主机上，进入仓库根目录后运行以下命令。
+
+```sh
+docker compose up --build -d --wait
+docker compose ps
+docker compose exec axxt axxt health
+docker compose exec axxt axxt access-key
+```
+
+最后一条只在本人终端运行。用返回的管理密钥打开 [本机界面](http://127.0.0.1:6176)，请勿把密钥发到聊天或仓库。服务默认仅映射到本机，数据保存在命名卷。`docker compose down` 会保留该卷。远端访问、HTTPS 和无浏览器容器的功能限制见[自托管说明](docs/HOSTING.md)。
 
 ## 参与项目
 

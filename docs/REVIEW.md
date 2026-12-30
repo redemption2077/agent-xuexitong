@@ -1,6 +1,12 @@
 # 代码审查与验证范围
 
-## 0.2.0-alpha.4 回归
+## 源码交付修复
+
+提交 `c2557d81` 的本地检查使用了被 Git 忽略的源码，因此当时的结果不能证明从 GitHub 克隆后可构建。提交 [16bb1ba](https://github.com/redemption2077/agent-xuexitong/commit/16bb1ba6a717aab3478c26b9383dc4f7a3ac4f91) 恢复了 `profile`、`messages` 和 `inbox` 中的原文件。请从当前主分支检出，按[开发验证步骤](../CONTRIBUTING.md)复核，或查看对应提交的 [CI 记录](https://github.com/redemption2077/agent-xuexitong/actions/workflows/ci.yml)。
+
+本轮兼容性修复用合成响应复现了截止时间漏读、首页只读部分课程、普通题省略版本、草稿覆盖和回执误报。没有使用真实学习通账号。页面适配和提交结果仍需在不同学校的真实环境中分别验证。
+
+## 0.2.0-alpha.4 原开发目录的历史回归
 
 - Mac 上运行 `AXXT_TEST_CHROME=1 AXXT_TEST_MCP=1 scripts/check.sh`，格式、严格 Clippy 和 466 项 Rust 测试通过，其中含单独运行的 13 项合成浏览器测试。12 套 MCP 脚本通过，桌面服务提供 274 个操作、126 个只读查询。完整、精简和只读目录均经 stdio 复核。
 - 全局搜索、快照、课堂、作业和多账号使用桌面与窄屏离线演示回归。验证了读写隔离、快照更新与删除、分组作业分类、题图、学生互评和受限窗口。双端文件交接使用同一台电脑上的独立客户端和隔离 HTTPS 服务测试。

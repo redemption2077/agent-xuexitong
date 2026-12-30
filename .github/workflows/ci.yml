@@ -38,6 +38,13 @@ jobs:
       - name: Exercise stdio clients against the isolated demo
         run: |
           for suite in scripts/test-*-mcp.cjs; do node "$suite"; done
+      - name: Check home pagination and coursework in offline Chrome
+        if: runner.os == 'Linux'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+          export NODE_PATH="$RUNNER_TEMP/ui/node_modules"
+          node scripts/test-home-ui.cjs
+          node scripts/test-work-ui.cjs
   compose:
     runs-on: ubuntu-latest
     timeout-minutes: 35

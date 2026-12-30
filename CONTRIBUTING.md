@@ -7,6 +7,7 @@ Rust 工作区由 `crates/core`、`crates/axxt` 和 `crates/mobile` 组成。优
 需要稳定版 Rust、Rustfmt、Clippy 和 C 工具链。Node 用于可选的界面和 MCP 协议测试。使用锁文件构建。
 
 ```sh
+scripts/check-checkout.sh
 cargo build --locked --workspace
 scripts/check.sh
 AXXT_TEST_CHROME=1 AXXT_TEST_MCP=1 scripts/check.sh
@@ -32,8 +33,14 @@ node scripts/test-exam-ui.cjs
 node scripts/test-classroom-ui.cjs
 node scripts/test-position-ui.cjs
 node scripts/test-accounts-ui.cjs
+node scripts/test-home-ui.cjs
+node scripts/test-work-ui.cjs
+node scripts/test-discovery-mcp.cjs
+node scripts/test-work-mcp.cjs
 node scripts/test-classroom-mcp.cjs
 ```
+
+每次推送和拉取请求都会在 [GitHub Actions](.github/workflows/ci.yml) 的 Linux 和 macOS 干净检出上运行构建、格式、Clippy、测试、命令文档比对和离线 MCP 客户端。Linux 另测首页和作业界面、Compose 无缓存构建、健康状态、重启与重建后的数据卷。`scripts/test-compose.sh` 使用本机 6176 端口和本地镜像标签，限一次性 Docker 环境使用，退出时移除本次创建的测试项目及测试卷。
 
 ## 增加功能
 

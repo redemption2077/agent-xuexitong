@@ -7,7 +7,7 @@
 在仓库根目录执行下面的命令。首次构建从 Rust 官方镜像编译程序，运行镜像不包含编译工具或浏览器。
 
 ```sh
-docker compose up --build -d
+docker compose up --build -d --wait
 docker compose ps
 docker compose exec axxt axxt health
 docker compose exec axxt axxt access-key
