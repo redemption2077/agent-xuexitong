@@ -33,6 +33,7 @@ jobs:
       - name: Check generated reference and JavaScript
         run: |
           cargo run --locked --quiet -p axxt --example reference | diff -u docs/COMMANDS.md -
+          python3 scripts/check-qa-matrix.py
           node scripts/check-embedded-js.cjs
           for module in ui/*.js; do node --input-type=module --check < "$module"; done
           for script in scripts/*.cjs; do node --check "$script"; done

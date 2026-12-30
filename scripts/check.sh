@@ -15,6 +15,7 @@ if command -v node >/dev/null; then
   done
   if [[ "${AXXT_TEST_MCP:-}" == 1 ]]; then
     cargo build --locked -p axxt
+    python3 scripts/check-qa-matrix.py "${CARGO_TARGET_DIR:-target}/debug/axxt"
     for test in scripts/test-*-mcp.cjs; do
       node "$test"
     done
