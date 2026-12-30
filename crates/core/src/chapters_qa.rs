@@ -155,3 +155,35 @@ fn synthetic_course_and_class_are_bound_on_legacy_links() {
         assert_eq!(result["items"], json!([]));
     }
 }
+
+// REAL_REDACTED. Two attachments carry legacy identifiers. Only the
+// document with a top-level job and a matching study record was completed.
+#[test]
+fn real_redacted_completion_requires_the_student_record_not_the_legacy_handle() {
+    let page = r#"<script>mArg={"attachments":[
+        {"type":"document","aid":21,"jobid":"job-a","property":{"module":"insertdoc","_jobid":"job-a","objectid":"one"}},
+        {"type":"document","aid":22,"property":{"module":"insertdoc","_jobid":"job-b","objectid":"two"}},
+        {"type":"video","aid":23,"jobid":"job-c","isPassed":true,"playTime":0,"attDuration":85,"property":{"module":"insertvideo","_jobid":"job-c"}},
+        {"type":"video","aid":24,"jobid":"job-d","isPassed":true,"playTime":80000,"attDuration":80,"property":{"module":"insertvideo","_jobid":"job-d"}},
+        {"aid":25,"property":{"module":"insertimage","_jobid":"legacy"}}]};</script>"#;
+    let rows = cards(page, &course(), "7").unwrap();
+    assert_eq!(rows[0]["state"], "unknown");
+    assert_eq!(rows[1]["state"], "unknown");
+    assert_eq!(rows[2]["state"], "passed");
+    assert_eq!(rows[2]["play_time_ms"], 0);
+    assert_eq!(rows[3]["play_time_ms"], 80000);
+    assert_eq!(rows[4]["state"], "resource");
+    assert!(rows[4]["job_id"].as_str().unwrap().is_empty());
+}
+
+// REAL_REDACTED. Labels in the official directory describe the section,
+// not every attachment in it and not the number of grade points.
+#[test]
+fn real_redacted_completed_badge_is_not_a_task_total() {
+    let html = UNITS
+        .replace("2个待完成任务点", "已完成")
+        .replace("0 / 2", "2 / 2");
+    let t = tree(&html).unwrap();
+    assert_eq!(t["items"][0]["badge"], "已完成");
+    assert!(t["items"][0]["pending_count"].is_null());
+}

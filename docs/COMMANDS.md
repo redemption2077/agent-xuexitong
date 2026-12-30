@@ -271,7 +271,7 @@ macOS 和 Linux 的 CLI 与 MCP 共用 274 个操作。参数后的 ∗ 表示�
 | `axxt study-next` | `ax_study_next` | 本机状态 | `--account-id` `--job-id`∗ `--window-id`∗ | 仅当本人确认文档或图书已读完且 window_status 为 awaiting_reader 时，以 current.job_id 继续原清单。不可跳过任务或上报学习进度。 |
 | `axxt study-plan-chapter` | `ax_study_plan_chapter` | 查询 | `--account-id` `--course`∗ `--ref`∗ `--task-id`∗ | 根据本人学习任务返回的 ref 核对关联章节。只返回已在本班目录开放的章节，不打开学习页。 |
 | `axxt study-plans` | `ax_study_plans` | 查询 | `--account-id` `--course`∗ `--task-id` | 读取本班课程的学习任务，指定 task_id 查看已分配的计划项目、要求、时间和本人完成记录。完成所有项目不代表已达标。 |
-| `axxt tasks` | `ax_tasks` | 查询 | `--account-id` `--chapter-id`∗ `--course`∗ `--pending` | 读取一节的附件与正文概况。content_pages 含正文、插图及链接统计，可能与附件重叠。pending=true 也返回 unknown，不能推断完成。检查 complete、coverage 和 required。 |
+| `axxt tasks` | `ax_tasks` | 查询 | `--account-id` `--chapter-id`∗ `--course`∗ `--pending` | 读取一节的附件与正文概况。content_pages 含正文、插图及链接统计，可能与附件重叠。pending=true 也返回 unknown，不能推断完成。检查 complete、coverage 和 record_issue。本人记录确认的完成项标有 state_source。任务数不表示分值。 |
 | `axxt term` | `ax_term` | 查询 | `--account-id` | 当前跨课查询范围。本机没有选课记录时使用全部课程。 |
 | `axxt transfer-status` | `ax_transfer_status` | 查询 | `--account-id` `--request-id` | 按编号查看设备请求，留空列出最近记录。received 表示已收到材料，位置只在当前活动短期可用，尚未提交。 |
 | `axxt trash-note` | `ax_trash_note` | 本机状态 | `--account-id` `--note-id`∗ `--revision`∗ | 按编号和最新版本将指定本机笔记移至回收站，不改动平台。 |

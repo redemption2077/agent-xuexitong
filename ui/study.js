@@ -29,6 +29,9 @@ export function createStudyUI(ctx) {
     audio: '音频',
     document: '文档',
     image: '图片',
+    vote: '投票问卷',
+    read: '阅读',
+    hyperlink: '超链接',
     book: '图书',
     quiz: '测验',
     live: '直播与回放',
@@ -110,6 +113,8 @@ export function createStudyUI(ctx) {
       kinds[t.kind] || '其他资源',
       t.duration ? fmt(t.duration) : '',
       t.document_pages ? t.document_pages + ' 页' : '',
+      t.play_time_ms != null ? '播放位置 ' + fmt(Math.floor(t.play_time_ms / 1000)) : '',
+      t.state_source === 'learning_records' ? '本人学习记录已核实' : '',
       t.manual_preview ? '仅手动预览' : '',
       t.requires_person ? '需本人核验' : '',
     ]
@@ -203,7 +208,7 @@ export function createStudyUI(ctx) {
     for (const [index, ch] of data.items.entries()) {
       const meta = [
         ch.number,
-        ch.locked ? '暂未开放' : '',
+        ch.locked ? '暂未开放' : ch.badge || '',
         ch.pending_count != null ? ch.pending_count + ' 项待完成' : '',
       ]
       const section = line(
@@ -304,6 +309,7 @@ export function createStudyUI(ctx) {
             esc(summary) +
             '</span></div>' +
             (data.complete ? '' : hint('本章分页、待完成数量或内容未能核实，请到官方课程页核对。')) +
+            (data.record_issue ? hint('部分任务的本人学习记录未能核实，无法据此判断是否完成。') : '') +
             cardContents(data) +
             (content ? list(content) : message(data.complete ? '本章未列出任务附件' : '附件清单未核实')) +
             '<div class="row wrap between">' +

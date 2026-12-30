@@ -15,6 +15,7 @@ use url::Url;
 
 mod content;
 mod directory;
+pub(crate) mod receipts;
 
 #[cfg(test)]
 fn tree(html: &str) -> Result {
@@ -37,6 +38,7 @@ struct Chapter {
     complete: bool,
     content_pages: Vec<Value>,
     coverage: &'static str,
+    record_issue: Option<&'static str>,
 }
 #[cfg(test)]
 fn cards(html: &str, c: &Course, ch: &str) -> Result<Vec<Value>> {
@@ -129,6 +131,9 @@ fn parse_page(html: &str, c: &Course, ch: &str, page: usize) -> Result<CardPage>
             let prop = &item["property"];
             let kind = match prop["module"].as_str() {
                 Some("insertimage") => "image",
+                Some("insertreadV2") => "read",
+                Some("hyperlink") => "hyperlink",
+                Some("insertvote") => "vote",
                 Some("insertbook") => "book",
                 Some("insertaudio") => "audio",
                 Some("insertvideo") => "video",
@@ -144,11 +149,22 @@ fn parse_page(html: &str, c: &Course, ch: &str, page: usize) -> Result<CardPage>
             };
             let mut name = first(prop, &["name", "title", "bookname"]);
             if name.is_empty() {
-                name = kind.to_owned();
+                name = match kind {
+                    "image" => "图片",
+                    "vote" => "投票问卷",
+                    "read" => "阅读",
+                    "hyperlink" => "超链接",
+                    _ => kind,
+                }
+                .to_owned();
             }
             let mut job = first(item, &["jobid", "_jobid"]);
             if job.is_empty() {
                 job = first(prop, &["_jobid", "jobid"]);
+            }
+            let direct_job = string(&item["jobid"]);
+            if kind == "image" && direct_job.is_empty() && item["job"].is_null() {
+                job.clear();
             }
             require(
                 job.len() <= 180
@@ -195,6 +211,19 @@ fn parse_page(html: &str, c: &Course, ch: &str, page: usize) -> Result<CardPage>
             let duration = int(&item["attDuration"])
                 .or_else(|| int(&prop["duration"]))
                 .filter(|n| (1..=864000).contains(n));
+            let play_ms = (kind == "video")
+                .then(|| int(&item["playTime"]))
+                .flatten()
+                .filter(|ms| *ms >= 0);
+            let receipt = receipts::identity(&json!(ch), &item["jobid"], &item["aid"]);
+            let manual_preview = state == "unknown"
+                && direct_job.is_empty()
+                && item["job"].is_null()
+                && (item["isPassed"].is_null()
+                    || matches!(string(&item["isPassed"]).as_str(), "0" | "false"))
+                && !job.is_empty()
+                && matches!(kind, "video" | "audio" | "document" | "book")
+                && !first(prop, &["objectid", "objectId", "bookid"]).is_empty();
             let resource = fingerprint(&(
                 &prop["objectid"],
                 &prop["objectId"],
@@ -204,9 +233,9 @@ fn parse_page(html: &str, c: &Course, ch: &str, page: usize) -> Result<CardPage>
                 (kind == "microCourse").then_some(&prop["url"]),
             ))?;
             rows.push(json!({"job_id":job,"kind":clean(kind,48),"state":state,"name":clean(&name,256),"duration":duration,
-                "page":page,"card_index":card_index,"required":required,"play_time":null,
-                "manual_preview":state=="unknown" && required.is_none() && item["job"].is_null() && item["isPassed"].is_null()
-                    && !job.is_empty() && matches!(kind,"video"|"audio"|"document"|"book") && !first(prop,&["objectid","objectId","bookid"]).is_empty(),
+                "page":page,"card_index":card_index,"required":required,"play_time_ms":play_ms,
+                "_receipt":receipt,"_no_pass_flag":item["isPassed"].is_null(),
+                "manual_preview":manual_preview,
                 "document_pages":if kind=="document" {int(&prop["pagenum"]).filter(|n|*n>0)} else {None},
                 "requires_person":item["randomFaceCaptureTimeList"].as_array().is_some_and(|a|!a.is_empty()),
                 "_resource":resource,"_live_job":live_job,"_live_id":live_id,"_module":string(&prop["module"]),
@@ -432,7 +461,26 @@ impl Client<'_> {
             complete = false;
             coverage = "pending_mismatch";
         }
+        let mut record_issue = None;
+        if complete && rows.iter().any(receipts::needs) {
+            match self
+                .chapter_receipts(c, ch)
+                .and_then(|e| receipts::reconcile(&mut rows, &e))
+            {
+                Ok(()) => {}
+                Err(e) if e.fatal() || matches!(e.code, "BAD_URL" | "TARGET_CHANGED") => {
+                    return Err(e);
+                }
+                Err(e) => {
+                    if e.code == "RECORD_CONFLICT" {
+                        complete = false;
+                    }
+                    record_issue = Some(e.code);
+                }
+            }
+        }
         Ok(Chapter {
+            record_issue,
             rows,
             pages,
             complete,
@@ -443,6 +491,7 @@ impl Client<'_> {
     pub fn tasks(&self, s: &str, ch: &str, pending: bool) -> Result {
         let c = self.course(s)?;
         let Chapter {
+            record_issue,
             mut rows,
             pages,
             complete,
@@ -461,7 +510,7 @@ impl Client<'_> {
             }
         }
         Ok(
-            json!({"items":rows,"chapter_id":ch,"unknown":unknown,"pages":pages,"complete":complete,"content_pages":content_pages,"coverage":coverage}),
+            json!({"items":rows,"chapter_id":ch,"unknown":unknown,"pages":pages,"complete":complete,"content_pages":content_pages,"coverage":coverage,"record_issue":record_issue}),
         )
     }
     pub fn progress(&self, offset: usize, limit: usize) -> Result {

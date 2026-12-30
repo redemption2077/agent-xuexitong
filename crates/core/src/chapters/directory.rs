@@ -181,10 +181,16 @@ pub(super) fn parse(html: &str, course: Option<&Course>) -> Result {
             .filter(|p| has(*p, "catalog_level"))
             .count()
             .max(usize::from(unit_index.is_some()));
+        let completed = tag
+            .select(&sel(".catalog_task .bntHoverTips"))
+            .any(|e| text(e).trim() == "已完成");
         let pending = badge(tag).unwrap_or_else(|| {
             malformed += 1;
             None
         });
+        if completed && pending.is_some() {
+            malformed += 1;
+        }
         if let Some(i) = unit_index {
             let n = units[i]["section_count"].as_u64().unwrap_or_default() + 1;
             units[i]["section_count"] = json!(n);
@@ -193,7 +199,7 @@ pub(super) fn parse(html: &str, course: Option<&Course>) -> Result {
             visible::text_of(tag).contains("暂未开放") || tag.attr("aria-disabled") == Some("true");
         items.push(
             json!({"chapter_id":key,"number":clean(&number,48),"title":name,"locked":locked,
-           "level":level,"unit_index":unit_index,"pending_count":pending}),
+           "level":level,"unit_index":unit_index,"pending_count":pending,"badge":(completed && pending.is_none()).then_some("已完成")}),
         );
     }
     let body = visible::text_of(doc.root_element());
