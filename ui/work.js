@@ -361,6 +361,32 @@ export function createWorkUI(ctx) {
     const assertOwner = () => {
       if (currentId() !== account) throw new Error('账号已变化，请重新打开作业。')
     }
+    // Keep the visible answers and the upload selection together. In
+    // particular, a slow file copy must finish before we capture a preview.
+    let editingLocked = false
+    async function withWorksheetLock(message, action) {
+      if (editingLocked) return
+      assertOwner()
+      const dialog = state.dialog
+      const body = sheet.querySelector('.body')
+      const setBusy = (busy) => {
+        body.querySelectorAll('[data-work-item]').forEach((node) => {
+          node.inert = busy
+        })
+        body.querySelectorAll('.wk-actions button').forEach((button) => {
+          button.disabled = busy
+        })
+        body.querySelector('#wk-busy').textContent = busy ? message : ''
+      }
+      editingLocked = true
+      try {
+        setBusy(true)
+        await action()
+      } finally {
+        editingLocked = false
+        if (isCurrent(dialog, account) && body.isConnected) setBusy(false)
+      }
+    }
     const readInput = () => {
       if (!writable) return
       for (const [i, q] of questions.entries()) {
@@ -524,8 +550,10 @@ export function createWorkUI(ctx) {
         const n = state.dialog
         pick(async (f) => {
           if (!isCurrent(n, account)) return
-          const file = await api('stage', f, fileHeader(f.name))
-          if (isCurrent(n, account)) set(file.name)
+          await withWorksheetLock('正在保存待交文件…', async () => {
+            const file = await api('stage', f, fileHeader(f.name))
+            if (isCurrent(n, account)) set(file.name)
+          })
         })
       }
       let requestNumber = 0
@@ -554,22 +582,23 @@ export function createWorkUI(ctx) {
             (rows || empty('没有可用文件')) +
             '</div>'
         }
-        const copy = async (file) => {
-          if (!valid()) return
-          const saved =
-            source === 'inbox'
-              ? file
-              : source === 'drive'
-                ? await call(
-                    'drive_stage',
-                    { folder: file.folder, file_id: file.id, revision: file.revision },
-                    account,
-                  )
-                : await call('offline_stage', { offline_id: file.offline_id }, account)
-          if (!valid()) return
-          set(saved.name)
-          if (source !== 'inbox') toast('已保存待交副本，尚未上传到作业。')
-        }
+        const copy = (file) =>
+          withWorksheetLock('正在准备所选附件…', async () => {
+            if (!valid()) return
+            const saved =
+              source === 'inbox'
+                ? file
+                : source === 'drive'
+                  ? await call(
+                      'drive_stage',
+                      { folder: file.folder, file_id: file.id, revision: file.revision },
+                      account,
+                    )
+                  : await call('offline_stage', { offline_id: file.offline_id }, account)
+            if (!valid()) return
+            set(saved.name)
+            if (source !== 'inbox') toast('已保存待交副本，尚未上传到作业。')
+          })
         const data = await call(
           source,
           source === 'drive'
@@ -680,9 +709,11 @@ export function createWorkUI(ctx) {
       const extra = form.resources.map((_, i) => (used.has(i + 1) ? '' : media(i + 1))).join('')
       const issues = (form.issues || []).map((m) => hint(m)).join('')
       const buttons = writable
-        ? '<footer class="wk-actions">' +
-          (form.can_draft ? btn('预览草稿', () => prepare('draft'), 'btn-outline') : '') +
-          btn('预览提交', () => prepare('submit')) +
+        ? '<div role="status" id="wk-busy"></div><footer class="wk-actions">' +
+          (form.can_draft
+            ? btn('预览草稿', () => withWorksheetLock('正在核对答卷…', () => prepare('draft')), 'btn-outline')
+            : '') +
+          btn('预览提交', () => withWorksheetLock('正在核对答卷…', () => prepare('submit'))) +
           '</footer>'
         : ''
       const start =

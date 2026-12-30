@@ -163,11 +163,36 @@ async function exercise(browser, width, height) {
       .waitFor()
     await click('选择已有文件')
     await dialog.locator('.wk-picker').getByRole('button', { name: '离线资料', exact: true }).click()
+    let releaseCopy
+    const gate = new Promise((resolve) => {
+      releaseCopy = resolve
+    })
+    await page.route(
+      '**/api/tool/offline_stage',
+      async (route) => {
+        await gate
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    const staging = page.waitForRequest('**/api/tool/offline_stage')
     await dialog
       .locator('.wk-picker')
       .getByRole('button', { name: /配色提示.txt/ })
       .click()
+    await staging
+    try {
+      assert.equal(await button('预览草稿').isDisabled(), true, 'draft must wait for the selected file')
+      assert.equal(await button('预览提交').isDisabled(), true, 'submit must wait for the selected file')
+    } finally {
+      releaseCopy()
+    }
+    const preview = page.waitForRequest('**/api/tool/prepare_homework')
     await click('预览草稿')
+    const payload = (await preview).postDataJSON()
+    assert.match(payload.files['42'], /配色提示/)
+    assert.ok(payload.revision)
+    await title('核对草稿')
     await contains('配色提示.txt')
     await click('确认暂存')
     await title('草稿结果')
