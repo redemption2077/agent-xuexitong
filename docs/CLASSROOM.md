@@ -6,7 +6,7 @@
 
 ## 如何解释历史记录
 
-`ax_classroom` 的 `complete` 只覆盖本次请求的课程批次，`coverage=returned_activity_lists` 表示取到这些课的活动列表。平台没有给出历史总量时，不能据此断言所有历史记录都在列表中。有明确缺页标记时返回不完整错误。已结束不等于本人参加过。
+`ax_classroom` 的 `complete` 只覆盖本次请求的课程批次，`coverage=returned_activity_lists` 表示取到这些课的活动列表。历史统计只计已返回的活动，遇到明确的缺页标记会报错。查本人参与情况，请用活动详情或考勤记录。
 
 投票详情有本人记录时，`participation_source=student_record` 表示平台返回了本人已提交的记录。`answer_visibility=not_returned` 表示此次响应没有回显本人答案。即使能读到所有题目和选项，也不能倒推本人选择或班级结果。考勤表中的缺失状态按“待核实”处理，教师代签单列。
 
@@ -20,7 +20,7 @@
 | 活动 | 读取 | 操作 | 回查依据 |
 | --- | --- | --- | --- |
 | 签到、签退 | `ax_checkin_info`、`ax_attendance` | `ax_prepare_checkin` | 本人活动编号、考勤记录与签到类型 |
-| 抢答 | `ax_buzz` | `ax_prepare_buzz` | 本人参与记录，另列是否被选中，不能据此推断积分 |
+| 抢答 | `ax_buzz` | `ax_prepare_buzz` | 本人参与记录与是否被选中。积分见 `ax_class_points` |
 | 选人 | `ax_pick` | 教师发起，学生刷新查看 | 选中人数与本人状态，不返回同学名单 |
 | 投票、问卷 | `ax_poll` | `ax_prepare_poll` | 本人提交状态和平台实际回显的答案 |
 | 随堂练习 | `ax_class_quiz`、`ax_classroom_image` | `ax_prepare_class_quiz` | 提交前复查题目版本和时间，提交后核实答卷 |

@@ -22,7 +22,7 @@
 
 目录的 `units` 保留标题和没有小节的章，`items` 只列可定位小节，`unit_index` 从零开始。折叠目录仍可有小节。未识别的条目、重复编号或分页会令 `complete=false`。
 
-任务清单的 `content_pages` 单列可见正文、图片和链接数量，和附件可能重叠。附件为空时仍可能有下一页。`coverage` 说明分页收尾依据，`complete` 只代表当前可读清单的覆盖情况。图片资源用 `resource` 标示。未给出任务标记时 `required=null`，历史编号不能证明完成，未给出播放进度也不能当成零。标为 `manual_preview` 的视频或文档可按 `page` 和 `card_index` 单独打开，客户端不触发播放，不计作已通过。
+任务清单的 `content_pages` 单列可见正文、图片和链接数量，和附件可能重叠。附件为空时仍可能有下一页。`coverage` 说明分页收尾依据，`complete` 只代表当前可读清单的覆盖情况。图片资源用 `resource` 标示。未给出任务标记时 `required=null`，缺少进度时显示待核实。标为 `manual_preview` 的视频或文档可按 `page` 和 `card_index` 单独打开，客户端不触发播放，不计作已通过。
 
 `badge` 记录目录标注，`pending_count` 表示明确的待完成个数。二者都不能说明课程权重或每项分值。任务附件有独立的 `jobid`，缺少通过标记时，客户端只对已识别的类型查询本人学习记录，最多八页。只有当前班级下章节号、任务号、附件号和类型唯一匹配，且记录明确完成，才补记 `passed` 与 `state_source=learning_records`。缺少记录不推断未做，核对出错见 `record_issue`。仅有 `property._jobid` 可作定位线索。
 
