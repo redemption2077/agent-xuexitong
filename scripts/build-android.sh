@@ -23,7 +23,7 @@ out=$(cd "$out"; pwd)
 scratch=$(mktemp -d "$out/build.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch"/{classes,apk/lib/arm64-v8a}
-cargo build --locked --release --target aarch64-linux-android -p axxt-mobile
+scripts/build-release-rust.sh --target aarch64-linux-android -p axxt-mobile
 cp "${CARGO_TARGET_DIR:-$PWD/target}/aarch64-linux-android/release/libaxxt_mobile.so" "$scratch/apk/lib/arm64-v8a/"
 mkdir -p "$scratch/apk/assets/licenses"
 cp LICENSE THIRD_PARTY.md "$scratch/apk/assets/"
