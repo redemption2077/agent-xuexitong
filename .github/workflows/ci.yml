@@ -1,11 +1,41 @@
 name: Clean checkout
-on: [push, pull_request]
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  scope:
+    name: Check documentation and select tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.select.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 scripts/check-doc-links.py
+      - id: select
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-scope.sh
   workspace:
+    needs: scope
+    if: needs.scope.outputs.build != 'false'
     name: Rust and offline MCP (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -61,6 +91,8 @@ jobs:
           node scripts/test-exam-review-ui.cjs
           node scripts/test-exam-images.cjs
   compose:
+    needs: scope
+    if: needs.scope.outputs.build != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:

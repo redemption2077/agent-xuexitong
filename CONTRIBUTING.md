@@ -47,7 +47,9 @@ node scripts/test-work-mcp.cjs
 node scripts/test-classroom-mcp.cjs
 ```
 
-每次推送和拉取请求都会在 [GitHub Actions](.github/workflows/ci.yml) 的 Linux 和 macOS 干净检出上运行构建、格式、Clippy、测试、命令文档比对和离线 MCP 客户端。两端还会核对发布路径、工具矩阵及内嵌 JavaScript。Linux 另跑隔离浏览器用例、首页、作业、课程管理、章节、课堂及考试界面，同时验证 Compose 无缓存构建、健康状态和重建后的数据卷。`scripts/test-compose.sh` 使用本机 6176 端口和本地镜像标签，限一次性 Docker 环境使用，退出时移除本次创建的测试项目及测试卷。
+[GitHub Actions](.github/workflows/ci.yml) 检查发往 `main` 的拉取请求和合入 `main` 的提交。只改手写 Markdown 时检查本地链接。已通过检查的分支合入后，若文件完全一致且分支已包含最新主线，直接复用检查结果。
+
+完整检查会在 Linux 和 macOS 干净检出上运行构建、格式、Clippy、测试、命令文档比对和离线 MCP 客户端。两端还会核对发布路径、工具矩阵及内嵌 JavaScript。Linux 另跑隔离浏览器用例、首页、作业、课程管理、章节、课堂及考试界面，同时验证 Compose 无缓存构建、健康状态和重建后的数据卷。`scripts/test-compose.sh` 使用本机 6176 端口和本地镜像标签，限一次性 Docker 环境使用，退出时移除本次创建的测试项目及测试卷。
 
 ## 增加功能
 
@@ -57,5 +59,7 @@ node scripts/test-classroom-mcp.cjs
 4. 更新工具文档、支持范围与上游版本。只使用可以再分发的代码，保留原始授权。更新依赖时同步更新打包用许可声明。
 
 ## 构建客户端
+
+各端共用根目录的 [icon.png](icon.png)。更换图标时替换这张正方形原图，网页、macOS、iOS 和 Android 构建时会自动生成对应尺寸。
 
 参见[桌面与手机](docs/DEVICES.md)和[自托管](docs/HOSTING.md)。Linux 静态版可用 `cargo zigbuild --release --locked -p axxt --target aarch64-unknown-linux-musl` 后运行 `scripts/bundle-linux.sh aarch64`。x86_64 使用相应的 Rust 目标和参数。
