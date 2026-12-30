@@ -477,8 +477,8 @@ catalog! {
     PrepareScanLesson (prepare_scan_lesson, Preview, true, true, "预览本人提供的直播、同步课堂或速课原始分享入口。确认后可能产生访问记录，不会自行播放。") {#[serde(default)] text:String,#[serde(default)] qr_file:String,#[serde(default)] scan_ref:String}
     Poll (poll, Read, true, true, "读取本人投票或问卷的题干、选项和参与状态。participated=true 仍可能不回显本人选择，见 answer_visibility。") { course: String, activity_id: String }
     PreparePoll (prepare_poll, Preview, true, true, "预览投票或问卷，以题号为键。多选用选项 value 数组。建议传入刚读到的 revision。") { course: String, activity_id: String, answers: Answers, #[serde(default)] revision:String }
-    Chapters (chapters, Read, true, true, "列出课程章节和平台进度。units 按目录顺序保留一级标题及空章，items 为可定位小节，unit_index 从零起，pending_count 仅取明确待做数。请检查 complete。") { course: String }
-    Tasks (tasks, Read, true, true, "读取一节的附件与正文概况。content_pages 含正文、插图及链接统计，可能与附件重叠。pending=true 也返回 unknown，不能推断完成。检查 complete、coverage 和 record_issue。本人记录确认的完成项标有 state_source。任务数不表示分值。") { course: String, chapter_id: String, #[serde(default)] pending: bool }
+    Chapters (chapters, Read, true, true, "按 courses 的唯一 key 查目录和进度。units 保留空章，items 为可定位小节，unit_index 从零起。pending_count 为待做个数，空值表示未标明，不代表分值。请检查 complete。") { course: String }
+    Tasks (tasks, Read, true, true, "读取一节的附件与正文概况。content_pages 含正文、插图及链接统计，可能与附件重叠。pending=true 也返回 unknown，不能推断完成。检查 complete、coverage 和 record_issue。empty_marker 是分页结束提示。本人记录确认的完成项标有 state_source。任务数不表示分值。") { course: String, chapter_id: String, #[serde(default)] pending: bool }
     Progress (progress, Read, true, true, "跨课任务点完成情况。未返回总数或失败的条目独立标出，不计为完成。") { #[serde(default)] offset: usize, #[serde(default="default_10")] #[schemars(range(min = 1, max = 30))] limit: usize }
     Materials (materials, Read, true, true, "列出指定目录的课程资料，folder 使用斜杠分隔的目录编号。搜索会下钻最多 30 个目录。") { course: String, #[serde(default)] folder: String, #[serde(default)] search: String }
     Download (download, File, true, true, "下载已列出的课程资料。中断后可再次请求，平台提供强版本标识时尝试续传。返回路径、大小、SHA-256 与 offline_id。") { course: String, file_id: String, #[serde(default)] folder: String }

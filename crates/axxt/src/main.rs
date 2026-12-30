@@ -277,6 +277,13 @@ fn run(args: &[String]) -> Result<Option<Value>> {
         .find(|t| t.name == name)
         .ok_or_else(invalid)?;
     if rest == ["--help"] || rest == ["-h"] {
+        let switches = spec.schema["properties"]
+            .as_object()
+            .and_then(|props| props.iter().find(|(_, field)| field["type"] == "boolean"));
+        if let Some((key, _)) = switches {
+            let key = key.replace('_', "-");
+            println!("布尔参数直接用 --{key} 或 --no-{key}，无需再传 true 或 false。");
+        }
         println!(
             "{}\n{}",
             spec.description,

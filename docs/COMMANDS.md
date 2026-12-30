@@ -36,7 +36,7 @@ macOS 和 Linux 的 CLI 与 MCP 共用 274 个操作。参数后的 ∗ 表示�
 | `axxt buzz` | `ax_buzz` | 查询 | `--account-id` `--activity-id`∗ `--course`∗ | 查看抢答问题、本人参与状态和已公布的本人结果，不参与抢答。 |
 | `axxt cancel` | `ax_cancel` | 本机状态 | `--account-id` `--ticket`∗ | 取消未执行的预览，不能撤回已发出的请求。 |
 | `axxt cancel-transfer` | `ax_cancel_transfer` | 本机状态 | `--account-id` `--request-id`∗ | 取消待处理的设备请求或撤销未使用的当次定位。 |
-| `axxt chapters` | `ax_chapters` | 查询 | `--account-id` `--course`∗ | 列出课程章节和平台进度。units 按目录顺序保留一级标题及空章，items 为可定位小节，unit_index 从零起，pending_count 仅取明确待做数。请检查 complete。 |
+| `axxt chapters` | `ax_chapters` | 查询 | `--account-id` `--course`∗ | 按 courses 的唯一 key 查目录和进度。units 保留空章，items 为可定位小节，unit_index 从零起。pending_count 为待做个数，空值表示未标明，不代表分值。请检查 complete。 |
 | `axxt chat-contacts` | `ax_chat_contacts` | 查询 | `--account-id` `--directory` `--page` `--query` | 本账号的通讯录。directory=true 时只查询本人单位可见范围，必须指定关键词。联系人列表页码从 0 开始。 |
 | `axxt chat-group` | `ax_chat_group` | 查询 | `--account-id` `--chat-id`∗ `--page` `--query` | 查看本人已加入的群聊、本人是否群主、可见成员和管理权限。query 仅筛选当前页。 |
 | `axxt chat-settings` | `ax_chat_settings` | 查询 | `--account-id` `--chat-id`∗ | 查询本人会话的置顶与免打扰状态。null 表示不确定或平台使用了其他通知策略。 |
@@ -271,7 +271,7 @@ macOS 和 Linux 的 CLI 与 MCP 共用 274 个操作。参数后的 ∗ 表示�
 | `axxt study-next` | `ax_study_next` | 本机状态 | `--account-id` `--job-id`∗ `--window-id`∗ | 仅当本人确认文档或图书已读完且 window_status 为 awaiting_reader 时，以 current.job_id 继续原清单。不可跳过任务或上报学习进度。 |
 | `axxt study-plan-chapter` | `ax_study_plan_chapter` | 查询 | `--account-id` `--course`∗ `--ref`∗ `--task-id`∗ | 根据本人学习任务返回的 ref 核对关联章节。只返回已在本班目录开放的章节，不打开学习页。 |
 | `axxt study-plans` | `ax_study_plans` | 查询 | `--account-id` `--course`∗ `--task-id` | 读取本班课程的学习任务，指定 task_id 查看已分配的计划项目、要求、时间和本人完成记录。完成所有项目不代表已达标。 |
-| `axxt tasks` | `ax_tasks` | 查询 | `--account-id` `--chapter-id`∗ `--course`∗ `--pending` | 读取一节的附件与正文概况。content_pages 含正文、插图及链接统计，可能与附件重叠。pending=true 也返回 unknown，不能推断完成。检查 complete、coverage 和 record_issue。本人记录确认的完成项标有 state_source。任务数不表示分值。 |
+| `axxt tasks` | `ax_tasks` | 查询 | `--account-id` `--chapter-id`∗ `--course`∗ `--pending` | 读取一节的附件与正文概况。content_pages 含正文、插图及链接统计，可能与附件重叠。pending=true 也返回 unknown，不能推断完成。检查 complete、coverage 和 record_issue。empty_marker 是分页结束提示。本人记录确认的完成项标有 state_source。任务数不表示分值。 |
 | `axxt term` | `ax_term` | 查询 | `--account-id` | 当前跨课查询范围。本机没有选课记录时使用全部课程。 |
 | `axxt transfer-status` | `ax_transfer_status` | 查询 | `--account-id` `--request-id` | 按编号查看设备请求，留空列出最近记录。received 表示已收到材料，位置只在当前活动短期可用，尚未提交。 |
 | `axxt trash-note` | `ax_trash_note` | 本机状态 | `--account-id` `--note-id`∗ `--revision`∗ | 按编号和最新版本将指定本机笔记移至回收站，不改动平台。 |
