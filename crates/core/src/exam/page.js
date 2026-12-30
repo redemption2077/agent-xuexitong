@@ -372,10 +372,27 @@ async (request) => {
       comment: headerText('.examComment,.exam-comment,.totalComment,.teacherRemark,.teacherComment'),
       can_review: !!controlForReview(),
     }
-    const objective = headerText('.result_Main .result_number').match(
-      /^本次客观题成绩[：:]?\s*(\d+(?:\.\d+)?)\s*分$/,
+    // A previous best may differ from the current paper. Never infer a
+    // final result from a partial score, individual marks or a retake link.
+    const current = headerText('.result_Main .result_number,.detailsHead .AnswerCard .achievement')
+    const objective = current.match(/^本次客观题成绩\s*[：:]?\s*(\d+(?:\.\d+)?)\s*分$/)
+    const attempt = current.match(/^本次成绩\s*[：:]?\s*(\d+(?:\.\d+)?)\s*分$/)
+    const final = headerText('.result_Main .last_number,.detailsHead .Finalresult').match(
+      /^最终成绩\s*[：:]?\s*(\d+(?:\.\d+)?)\s*分$/,
     )
     if (objective) report.objective_score = objective[1]
+    if (attempt) report.attempt_score = attempt[1]
+    if (final) {
+      report.final_score = final[1]
+      if (!report.score) report.score = final[1] + ' 分'
+    }
+    const retakes = headerText('.result_Main .Retake')
+      .replace(/\s+/g, '')
+      .match(/^本次考试允许重考(\d{1,4})次[，,]已重考(\d{1,4})次(?:重考)?$/)
+    if (retakes && Number(retakes[2]) <= Number(retakes[1])) {
+      report.retakes_allowed = Number(retakes[1])
+      report.retakes_used = Number(retakes[2])
+    }
     const recordLines = all(document, '.result_Main .result_gray_div > p')
       .filter((n) => visible(n) && outside(n))
       .map(publishedText)

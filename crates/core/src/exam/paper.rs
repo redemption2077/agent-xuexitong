@@ -50,6 +50,14 @@ pub(super) struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub objective_score: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt_score: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_score: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retakes_allowed: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retakes_used: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub submitted_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_minutes: Option<u32>,

@@ -49,7 +49,7 @@
 
 只有同一条已交记录出现唯一可识别的回看按钮时，才提供「预览回看试卷」。确认后打开官方窗口。若已经在原考试窗口的交卷结果页，`report.can_review=true` 时可选择「预览试卷详情」，或向 `ax_prepare_exam_review` 同时传入 `exam_key`、`window_id` 和 `revision`。已有窗口时请优先复用，避免打开多个窗口。
 
-窗口显示 `submitted` 时，`report` 只描述当前页。可见的客观题分数单列为 `objective_score`，不能据此填写总分 `score`。提交时间 `submitted_at`、用时 `duration_minutes` 和交卷方式 `submission_method` 仅在正式结果页有明确标记时返回。详情页的 `can_review` 表示本页能否继续进入详情。多空填空的分项可见时保留 `mine_parts` 和 `reference_parts`。试题的 `feedback` 可包含 `mine`、`reference`、`analysis`、`score`、`comment`。空白字段表示本页没有显示对应内容。不会从正确性标记倒推答案，不提取折叠或隐藏的解析，也不会构造详情网址。当前没有详情按钮时，可能是教师未开放、页面有变化或入口未识别。
+窗口显示 `submitted` 时，`report` 只描述当前页。成绩按原标签分开保存。本次成绩用 `attempt_score`，最终成绩用 `final_score`，两者在多次作答时可能不同。重考上限 `retakes_allowed` 与已用次数 `retakes_used` 只反映文字提示，不提供重考操作。可见的客观题分数单列为 `objective_score`，不能据此填写总分 `score`。提交时间 `submitted_at`、用时 `duration_minutes` 和交卷方式 `submission_method` 仅在正式结果页有明确标记时返回。详情页的 `can_review` 表示本页能否继续进入详情。多空填空的分项可见时保留 `mine_parts` 和 `reference_parts`。试题的 `feedback` 可包含 `mine`、`reference`、`analysis`、`score`、`comment`。空白字段表示本页没有显示对应内容。不会从正确性标记倒推答案，不提取折叠或隐藏的解析，也不会构造详情网址。当前没有详情按钮时，可能是教师未开放、页面有变化或入口未识别。
 
 ## 材料、小题和图片
 

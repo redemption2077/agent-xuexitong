@@ -261,6 +261,10 @@ export function createExamUI({
   }
   function review(p) {
     const r = p.report || {}
+    const headline =
+      r.final_score != null
+        ? '最终成绩 · ' + r.final_score + ' 分'
+        : r.score || (r.grading === 'pending' ? '待批阅' : '本页暂未显示总成绩')
     const detail =
       r.can_review && available('prepare_exam_review')
         ? btn(
@@ -276,7 +280,9 @@ export function createExamUI({
     return panel(
       '批阅记录',
       `<div class="stack">
-      <h3 class="details">${esc(r.score || (r.grading === 'pending' ? '待批阅' : '本页暂未显示总成绩'))}</h3>
+      <h3 class="details">${esc(headline)}</h3>
+      ${r.attempt_score != null ? '<p>本次成绩 · ' + esc(r.attempt_score) + ' 分</p>' : ''}
+      ${r.retakes_used != null && r.retakes_allowed != null ? '<p>已重考 ' + esc(r.retakes_used) + ' 次 · 允许重考 ' + esc(r.retakes_allowed) + ' 次</p>' : ''}
       ${r.objective_score ? `<p>本次客观题成绩 · ${esc(r.objective_score)} 分</p>` : ''}
       ${r.submitted_at ? `<p>提交时间 · ${esc(r.submitted_at)}</p>` : ''}
       ${r.duration_minutes != null ? `<p>考试用时 · ${esc(r.duration_minutes)} 分钟</p>` : ''}

@@ -662,3 +662,84 @@ fn native_review_filters_once_before_the_only_eligible_click() {
         json!([1, 1])
     );
 }
+
+// REAL_REDACTED. The official summary and marked paper switched to two
+// different score labels after publication. Values and target IDs replaced.
+#[test]
+#[ignore = "Private Chromium, published review controls without network requests"]
+fn published_grade_separates_attempt_final_and_retake_labels() {
+    let mut b = Browser::launch(false).unwrap();
+    let look = "exam/test/look?courseId=1&classId=2&examId=11&examAnswerId=22";
+    let detail = "exam/test/reVersionPaperMarkContentNew?courseId=1&classId=2&id=22";
+    let html = r#"<main class="result_Main">
+      <h2 class="result_number">本次成绩 <b>0</b> 分</h2>
+      <div class="last_number">最终成绩 <b>17.5</b> 分</div>
+      <div class="Retake">本次考试允许重考<span>2</span>次，已重考<span>1</span>次
+          <a href="javascript:;" onclick="window.restarted=true">重考</a></div>
+      </main>"#;
+    set(&mut b, html);
+    let page = inspect(&mut b, look);
+    let record = &page["page"]["report"];
+    assert_eq!(record["attempt_score"], "0");
+    assert_eq!(record["final_score"], "17.5");
+    assert_eq!(record["score"], "17.5 分");
+    assert!(record["objective_score"].is_null());
+    assert_eq!(record["retakes_allowed"], 2);
+    assert_eq!(record["retakes_used"], 1);
+    assert_eq!(record["can_review"], false);
+    assert_eq!(
+        perform(&mut b, look, &page, json!({"op":"review"}))["result"],
+        "blocked"
+    );
+    assert_eq!(
+        b.eval("()=>!!window.restarted", Value::Null).unwrap(),
+        false
+    );
+    let marked = r#"<input type="hidden" name="examId" value="11">
+      <header class="detailsHead"><div class="rightPosition">
+        <div class="Finalresult"><span>最终成绩 <i>17.5</i> 分<div class="ranktips" hidden>排名</div></span></div>
+        <div class="AnswerCard"><span class="achievement">本次成绩 <i>0</i>分</span></div>
+      </div></header>
+      <section class="questionLi scroll_71">
+         <h3 class=mark_name><span class=colorShallow>简答题</span><span class=qtContent>练习题</span></h3>
+         <div class=mark_answer><div class=mark_score><div class="totalScore fr"><i>0</i>分</div></div></div>
+      </section>"#;
+    set(&mut b, marked);
+    let submitted = inspect(&mut b, detail);
+    let r = &submitted["page"]["report"];
+    assert_eq!(r["attempt_score"], record["attempt_score"]);
+    assert_eq!(r["final_score"], record["final_score"]);
+    assert!(r["retakes_used"].is_null());
+    assert_eq!(
+        submitted["page"]["questions"][0]["feedback"]["score"],
+        "0分"
+    );
+    // SYNTHETIC. The previous best may be released while the current
+    // paper is still pending. Unknown retake counts are never a permission.
+    let partial = html
+        .replace("本次成绩", "本次客观题成绩")
+        .replace("已重考<span>1", "已重考<span>9");
+    set(&mut b, &partial);
+    let view = inspect(&mut b, look);
+    let r = &view["page"]["report"];
+    assert_eq!(r["objective_score"], "0");
+    assert_eq!(r["final_score"], "17.5");
+    assert!(r["attempt_score"].is_null());
+    assert!(r["retakes_allowed"].is_null() && r["retakes_used"].is_null());
+    for blocked in [
+        html.replace("class=\"last_number\"", "class=\"last_number\" hidden"),
+        html.replace("最终成绩", "考核规则"),
+        html.replace("17.5", "<span aria-hidden=true>17.5</span>"),
+        html.replace(
+            "</main>",
+            "<div class=last_number>最终成绩 20 分</div></main>",
+        ),
+    ] {
+        set(&mut b, &blocked);
+        let state = inspect(&mut b, look);
+        let r = &state["page"]["report"];
+        assert_eq!(r["score"], "");
+        assert!(r["final_score"].is_null());
+        assert_eq!(r["attempt_score"], "0");
+    }
+}
