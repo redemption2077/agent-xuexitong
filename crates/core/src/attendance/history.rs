@@ -183,3 +183,28 @@ mod tests {
         );
     }
 }
+
+// REAL_REDACTED. The same personal register can contain teacher-recorded
+// check-ins and rows without any userStatus or submission timestamp.
+#[test]
+fn missing_fields_are_unknown_even_in_a_complete_attendance_register() {
+    let c = Course {
+        key: "11:21".into(),
+        id: "11".into(),
+        class: "21".into(),
+        cpi: "22".into(),
+        name: "示例".into(),
+        teacher: String::new(),
+    };
+    let body = json!({"result":1,"data":{"page":1,"pageNum":1,"pageSize":20,"total":3,"list":[
+        {"activeid":51,"activeType":2,"userStatus":1,"submittime":"01-01 12:00"},
+        {"activeid":52,"activeType":2,"userStatus":2,"submittime":"01-01 12:01"},
+        {"activeid":53,"activeType":2}
+    ]}});
+    let v = decode(&c, "101", &body).unwrap();
+    assert_eq!(v["complete"], true);
+    assert_eq!(v["counts"], json!({"已签到":1,"教师代签":1,"待核实":1}));
+    assert_eq!(v["items"][1]["participated"], true);
+    assert!(v["items"][2]["participated"].is_null());
+    assert!(v["items"][2]["submitted_at"].is_null());
+}

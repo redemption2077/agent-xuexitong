@@ -18,8 +18,14 @@ pub(super) fn address(course: &Course, ch: &str, t: &Value) -> Result<Url> {
 }
 
 pub(super) fn input(url: &Url, t: &Value, start: bool) -> Value {
+    // A prepared sequence stores the original state as initial. A direct
+    // card has state instead. Only an explicitly pending task can start.
+    let pending = t
+        .get("initial")
+        .or_else(|| t.get("state"))
+        .is_some_and(|s| s == "pending");
     json!({"address":url.as_str(),"job":t["job_id"],"kind":t["kind"],"title":t["name"],
-        "personal":t["requires_person"]==true,"manualPlay":t["initial"]=="optional" || t["initial"]=="passed","start":start})
+        "personal":t["requires_person"]==true,"manualPlay":!pending || t["manual_preview"]==true,"start":start})
 }
 
 // Site data must never introduce fields into a status file or control response.
@@ -211,4 +217,22 @@ pub(super) fn failed(data: &mut Value, problem: &Problem) {
     });
     data["reason"] = json!(problem.message);
     data["updated"] = json!(now());
+}
+
+// SYNTHETIC. A stale or absent state must never enable automatic playback.
+#[test]
+fn only_pending_card_or_prepared_sequence_can_start() {
+    let url = Url::parse("https://mooc1.chaoxing.com/").unwrap();
+    for card in [
+        json!({}),
+        json!({"state":"unknown"}),
+        json!({"initial":"passed","state":"pending"}),
+        json!({"initial":null,"state":"pending"}),
+        json!({"initial":"pending","manual_preview":true}),
+    ] {
+        assert_eq!(input(&url, &card, true)["manualPlay"], true);
+    }
+    for card in [json!({"initial":"pending"}), json!({"state":"pending"})] {
+        assert_eq!(input(&url, &card, true)["manualPlay"], false);
+    }
 }

@@ -25,16 +25,43 @@ pub(super) struct ExamTab<B: Engine> {
     pub key: String,
     pub id: String,
     pub owner: String,
+    pub target: Value,
     pub review_only: bool,
     pub bound: Option<String>,
 }
+// The browser and the local socket can return only a fixed reason and bounded
+// counts. Never surface page HTML, URLs, IDs, user text or answer payloads.
+pub(super) fn structure_error(details: &Value) -> Problem {
+    let reason = details["reason"]
+        .as_str()
+        .filter(|v| {
+            matches!(
+                *v,
+                "total"
+                    | "section"
+                    | "sheet_visibility"
+                    | "sheet_key"
+                    | "sheet_number"
+                    | "sheet_count"
+                    | "sheet_question"
+                    | "sheet_order"
+                    | "question"
+            )
+        })
+        .unwrap_or("unknown");
+    let count = |key: &str| details[key].as_u64().filter(|n| *n <= 5000);
+    err("EXAM_STRUCTURE","试题或答题卡结构无法完整核对，请查看官方窗口。")
+        .with(json!({"reason":reason,"questions":count("questions"),"marks":count("marks"),"sections":count("sections")}))
+}
 impl<B: Engine> ExamTab<B> {
-    fn evaluate(&mut self, input: Value) -> Result {
+    fn evaluate(&mut self, mut input: Value) -> Result {
+        input["target"] = self.target.clone();
         let r = self.browser.run_page(input)?;
         match r["code"].as_str() {
             Some("TARGET_CHANGED") => Err(err("TARGET_CHANGED", "试卷或账号已改变。")),
             Some("OFFICIAL_REQUIRED") => Err(err("OFFICIAL_REQUIRED", "请本人处理平台要求。")),
-            Some("EXAM_STRUCTURE") => Err(err("EXAM_STRUCTURE", "当前控件或题号有歧义。")),
+            Some("EXAM_STRUCTURE") => Err(structure_error(&r)),
+            Some("EXAM_BUSY") => Err(err("EXAM_BUSY", "考试页面正在加载或保存。")),
             _ => Ok(r),
         }
     }
@@ -171,8 +198,8 @@ impl<B: Engine> ExamTab<B> {
         }
         Ok(
             json!({"state":"accepted","verified":false,"phase":current.page.phase,"matched_ids":confirmed.keys().collect::<Vec<_>>(),
-            "page_matched":true,"save_indicator":indicator,
-            "message":if indicator{"页面已提示暂存，且回读答案一致。尚未交卷。"}else{"页面填写内容一致，服务器暂存未核实。请在官方窗口检查。"}}),
+            "page_matched":true,"save_indicator":indicator,"server_saved":null,
+            "message":if indicator{"页面已提示暂存，且回读答案一致。尚未交卷。"}else{"页面填写内容一致。尚未核实服务器暂存，请切页回读后再关闭窗口。"}}),
         )
     }
     // Keep the browser bridge bounded. Intermediate calls stage bytes on the same
@@ -315,6 +342,27 @@ impl<B: Engine> ExamTab<B> {
                         json!({"state":"verified","verified":true,"phase":"submitted","message":"已核对官方试卷详情。"}),
                     );
                 }
+                continue;
+            }
+            if op == Operation::Start
+                && after.page.phase == Phase::NeedsUser
+                && action
+                    .as_ref()
+                    .is_ok_and(|response| response["result"] == "clicked")
+                && after.binding == before.binding
+                && !after.page.notice.is_empty()
+            {
+                return Ok(
+                    json!({"state":"accepted","phase":"needs_user","verified":false,
+                    "message":"已点击进入，官方页面仍需确认或验证。请在原窗口完成后重新读题，勿重复开考。"}),
+                );
+            }
+            if matches!(op, Operation::Page(_))
+                && matches!(after.page.phase, Phase::NeedsUser | Phase::Closed)
+            {
+                // Intermediate documents may have no title or a zero timer.
+                // Poll the already-open page only. Never reissue the click.
+                last = Some(after.page.phase);
                 continue;
             }
             if matches!(

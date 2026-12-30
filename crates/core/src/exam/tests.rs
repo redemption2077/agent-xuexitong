@@ -298,6 +298,7 @@ fn groups_recheck_saved_answers_and_report_partial_progress() {
             key: digest("case"),
             owner: "101".into(),
             review_only: false,
+            target: Value::Null,
             bound: None,
         };
         let rev = t.inspect().unwrap().revision("scope").unwrap();
@@ -521,4 +522,88 @@ fn partial_material_answers_do_not_mark_the_whole_question_complete() {
     assert_eq!(s.validate(&client.scope, &rev, op.clone()).unwrap(), op);
     s.page.questions[0].children[1].id = "42.1".into();
     assert_eq!(s.verify().unwrap_err().code, "EXAM_STRUCTURE");
+}
+
+#[test]
+fn diagnostic_counts_cannot_leak_arbitrary_browser_values() {
+    let p = controller::structure_error(
+        &json!({"reason":"sensitive","marks":59,"questions":6000,"sections":"secret","extra":"private"}),
+    );
+    assert_eq!(
+        p.details,
+        json!({"reason":"unknown","marks":59,"questions":null,"sections":null})
+    );
+    let r = controller::structure_error(&json!({"reason":"sheet_visibility","questions":3}));
+    assert_eq!(r.details["reason"], "sheet_visibility");
+}
+
+#[test]
+fn real_redacted_overview_editor_needs_the_single_question_save_path() {
+    // REAL_REDACTED. Both a multi-blank and a short answer survived immediate
+    // DOM readback in overview, but neither survived navigating away. The
+    // official single-question view persisted both after normal navigation.
+    let mut screen:Screen=serde_json::from_value(json!({
+        "key":digest("synthetic"),"window_id":random_id().unwrap(),"name":"示例",
+        "binding":"[\"12\",\"34\"]",
+        "page":{"phase":"answering","navigation":["back"],"total":2,
+        "questions":[{"id":"1","kind":"blanks","stem":"填空","blanks":2},{"id":"2","kind":"text","stem":"简答"}],
+        "sheet":[{"number":1,"answered":false,"position":{"section":1,"ordinal":1,"question_id":"1"}},
+        {"number":2,"answered":false,"position":{"section":2,"ordinal":1,"question_id":"2"}}]}
+    })).unwrap();
+    let page = screen.show("scope").unwrap();
+    assert_eq!(page["questions"][0]["single_view_required"], true);
+    assert_eq!(page["questions"][1]["single_view_required"], true);
+    let answers = serde_json::from_value(json!({"1":["甲","乙"],"2":"丙"})).unwrap();
+    let op = Operation::Save(answers);
+    let version = screen.revision("scope").unwrap();
+    assert_eq!(
+        screen
+            .validate("scope", &version, op.clone())
+            .unwrap_err()
+            .code,
+        "SINGLE_VIEW_REQUIRED"
+    );
+    screen.page.navigation = vec![ExamPage::Next];
+    screen.page.questions.truncate(1);
+    let version = screen.revision("scope").unwrap();
+    assert!(
+        screen
+            .validate(
+                "scope",
+                &version,
+                Operation::Save(serde_json::from_value(json!({"1":["甲","乙"]})).unwrap())
+            )
+            .is_ok()
+    );
+    assert!(screen.show("scope").unwrap()["questions"][0]["single_view_required"].is_null());
+}
+
+// SYNTHETIC. Teacher settings can change while an official window remains
+// open. A new restriction must be handled before dispatching a fresh action.
+#[test]
+fn changing_policy_or_unclear_answer_blocks_a_live_confirmation() {
+    let row = json!({"answer":"作答中","status":"进行中","can_open":true,"mode":"在线"});
+    for starting in [true, false] {
+        recheck_attempt(&row, starting).unwrap();
+        for (field, value) in [
+            ("mode", "仅限手机"),
+            ("mode", "要求人脸核验"),
+            ("mode", "监考"),
+            ("answer", "待核实"),
+            ("answer", "已交卷"),
+            ("status", "未开放"),
+        ] {
+            let mut changed = row.clone();
+            changed[field] = json!(value);
+            assert!(
+                recheck_attempt(&changed, starting).is_err(),
+                "{field}={value}"
+            );
+        }
+    }
+    let mut no_entry = row;
+    no_entry["can_open"] = json!(false);
+    assert!(recheck_attempt(&no_entry, true).is_err());
+    // A closed entry link alone does not mean the active paper is closed.
+    assert!(recheck_attempt(&no_entry, false).is_ok());
 }

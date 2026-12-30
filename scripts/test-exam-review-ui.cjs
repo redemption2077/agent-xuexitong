@@ -14,11 +14,13 @@ async function test(browser, width) {
     const [url] = await once(lines, 'line')
     page = await browser.newPage({ viewport: { width, height: 820 }, locale: 'zh-CN' })
     const faults = [],
-      writes = []
+      writes = [],
+      paperReads = []
     await page.route('**/*', (r) => {
       const dest = new URL(r.request().url())
       if (dest.origin !== new URL(url).origin) return r.abort()
       if (dest.pathname === '/api/tool/confirm') writes.push(1)
+      if (dest.pathname === '/api/tool/exam_paper') paperReads.push(r.request().postDataJSON())
       return r.continue()
     })
     page.on('pageerror', (e) => faults.push(e.message))
@@ -82,6 +84,19 @@ async function test(browser, width) {
     await swatch.waitFor()
     await fits()
     assert.equal(await page.locator('#exam-form').count(), 0)
+    assert.equal(writes.length, 6)
+    // DEMO. Resuming a displayed read-only review must not transfer the
+    // same full paper twice. An explicit reload still reads the bound window.
+    await click('考试列表')
+    const before = paperReads.length
+    await click('继续当前考试')
+    await text('批阅记录').waitFor()
+    assert.equal(paperReads.length, before + 1)
+    assert.equal(paperReads.at(-1).account_id, 'primary')
+    await click('重新读取')
+    await text('批阅记录').waitFor()
+    assert.equal(paperReads.length, before + 2)
+    assert.ok(paperReads.at(-1).window_id)
     assert.equal(writes.length, 6)
     assert.deepEqual(faults, [])
     console.log(

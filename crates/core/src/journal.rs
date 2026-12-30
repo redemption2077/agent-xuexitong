@@ -379,6 +379,19 @@ impl Client<'_> {
                 summary[key] = result[key].clone();
             }
         }
+        if kind == "exam_submit" || kind == "exam_save" {
+            for k in [
+                "submission_recorded",
+                "answers_matched",
+                "page_matched",
+                "save_indicator",
+                "server_saved",
+            ] {
+                if let Some(v) = result.get(k).filter(|v| v.is_boolean() || v.is_null()) {
+                    summary[k] = v.clone();
+                }
+            }
+        }
         for k in ["state", "message", "code", "verified", "window_id", "phase"] {
             if !result[k].is_null() {
                 summary[k] = result[k].clone();

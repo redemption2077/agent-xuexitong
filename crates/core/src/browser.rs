@@ -85,6 +85,9 @@ impl Browser {
                 "--disable-extensions",
                 "--disable-component-update",
                 "--lang=zh-CN",
+                // On macOS --lang alone leaves Accept-Language in English,
+                // while the HTTP client and the official control labels use Chinese.
+                "--accept-lang=zh-CN,zh",
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -242,17 +245,15 @@ impl Browser {
     pub(crate) fn exited(&mut self) -> bool {
         self.child.try_wait().ok().flatten().is_some()
     }
-    pub(crate) fn only_exam_list(&mut self) -> bool {
+    pub(crate) fn no_exam_pages(&mut self) -> bool {
         let session = std::mem::take(&mut self.session);
         let tabs = self.cdp("Target.getTargets", json!({}));
         self.session = session;
         tabs.is_ok_and(|t| {
             t["targetInfos"].as_array().is_some_and(|rows| {
-                rows.iter().filter(|t| t["type"] == "page").all(|t| {
-                    t["url"]
-                        .as_str()
-                        .is_some_and(|s| s.split(['?', '#']).next() == Some(crate::exam::LIST))
-                })
+                rows.iter()
+                    .filter(|t| t["type"] == "page")
+                    .all(|t| t["url"].as_str().is_some_and(inactive_exam_page))
             })
         })
     }
@@ -319,6 +320,15 @@ impl Browser {
         Ok(browser)
     }
 }
+// Closing the final exam tab on macOS can leave the private Chrome
+// process on a new tab. Do not keep a stale worker lock indefinitely.
+// An unfamiliar document or dialog is never a reason to tear it down.
+fn inactive_exam_page(s: &str) -> bool {
+    matches!(
+        s,
+        "chrome://newtab/" | "chrome://new-tab-page/" | "about:blank"
+    ) || s.split(['?', '#']).next() == Some(crate::exam::LIST)
+}
 impl Core {
     pub fn browser_login(&self) -> Result {
         self.browser_sign_in(false)
@@ -373,6 +383,19 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_idle_or_list_pages_release_the_exam_worker() {
+        assert!(inactive_exam_page("chrome://newtab/"));
+        assert!(inactive_exam_page(&format!("{}?page=1", crate::exam::LIST)));
+        for s in [
+            "https://mooc1-api.chaoxing.com/exam-ans/mooc2/exam/preview",
+            "https://example.invalid/",
+            "chrome://settings/",
+            "",
+        ] {
+            assert!(!inactive_exam_page(s));
+        }
+    }
     #[test]
     #[ignore = "Requires local Chromium; synthetic about:blank document only"]
     fn private_pipe() {

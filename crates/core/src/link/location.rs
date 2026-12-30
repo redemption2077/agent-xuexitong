@@ -58,9 +58,11 @@ mod desktop {
                     while Instant::now() < until && now() < expires {
                         match listener.accept() {
                             Ok((mut pipe, _)) => {
-                                if pipe
-                                    .set_read_timeout(Some(Duration::from_millis(500)))
-                                    .is_err()
+                                // Accepted sockets inherit O_NONBLOCK on macOS.
+                                if pipe.set_nonblocking(false).is_err()
+                                    || pipe
+                                        .set_read_timeout(Some(Duration::from_millis(500)))
+                                        .is_err()
                                 {
                                     continue;
                                 }

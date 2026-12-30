@@ -274,6 +274,7 @@ mod tests {
                 id: random_id().unwrap(),
                 key: digest("local"),
                 owner: "101".into(),
+                target: Value::Null,
                 bound: None,
                 review_only: false,
             };

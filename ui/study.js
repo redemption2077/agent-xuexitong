@@ -28,6 +28,10 @@ export function createStudyUI(ctx) {
     video: '视频',
     audio: '音频',
     document: '文档',
+    image: '图片',
+    vote: '投票问卷',
+    read: '阅读',
+    hyperlink: '超链接',
     book: '图书',
     quiz: '测验',
     live: '直播与回放',
@@ -37,6 +41,7 @@ export function createStudyUI(ctx) {
     pending: '待完成',
     passed: '已完成',
     optional: '选学',
+    resource: '资源',
     unknown: '待核实',
     changed: '资源已变化',
   }
@@ -104,7 +109,15 @@ export function createStudyUI(ctx) {
         })
       : ''
   const info = (t) =>
-    [kinds[t.kind] || '其他资源', t.duration ? fmt(t.duration) : '', t.requires_person ? '需本人核验' : '']
+    [
+      kinds[t.kind] || '其他资源',
+      t.duration ? fmt(t.duration) : '',
+      t.document_pages ? t.document_pages + ' 页' : '',
+      t.play_time_ms != null ? '播放位置 ' + fmt(Math.floor(t.play_time_ms / 1000)) : '',
+      t.state_source === 'learning_records' ? '本人学习记录已核实' : '',
+      t.manual_preview ? '仅手动预览' : '',
+      t.requires_person ? '需本人核验' : '',
+    ]
       .filter(Boolean)
       .join(' · ')
   const list = (s, msg) => (s ? '<div class="list">' + s + '</div>' : empty(msg))
@@ -150,8 +163,7 @@ export function createStudyUI(ctx) {
       '核对学习窗口',
       (id) => call(tool, args, id),
       (p, id) => {
-        if (p.state !== 'preview' || p.account_id !== id)
-          throw new Error('当前账号已改变，请重新读取任务。')
+        if (p.state !== 'preview' || p.account_id !== id) throw new Error('当前账号已改变，请重新读取任务。')
         const sequence = p.preview.sequence || []
         const start = () => {
           if (id !== currentId()) return toast('请在原账号重新预览。')
@@ -189,6 +201,54 @@ export function createStudyUI(ctx) {
   const studyTask = (args) => preview('prepare_study', args)
   const courseWindow = (c, activityId = '') =>
     preview('prepare_window', { course: c.key, activity_id: activityId })
+  function directory(c, data) {
+    const units = data.units || []
+    const grouped = units.map(() => [])
+    const ungrouped = []
+    for (const [index, ch] of data.items.entries()) {
+      const meta = [
+        ch.number,
+        ch.locked ? '暂未开放' : ch.badge || '',
+        ch.pending_count != null ? ch.pending_count + ' 项待完成' : '',
+      ]
+      const section = line(
+        'book',
+        ch.title,
+        meta.filter(Boolean).join(' · '),
+        () => (ch.locked ? toast('章节暂未开放') : showTasks(c, ch)),
+        index,
+      )
+      const group = Number.isInteger(ch.unit_index) && grouped[ch.unit_index]
+      if (group) group.push(section)
+      else ungrouped.push(section)
+    }
+    const progress = data.progress
+      ? message('已完成任务点 ' + data.progress.finished + ' / ' + data.progress.total)
+      : ''
+    const headings = units
+      .map(
+        (u, index) =>
+          '<h3 class="details">' +
+          esc(u.title) +
+          '</h3>' +
+          (grouped[index].join('') || message(data.complete ? '本章暂无小节' : '未读到小节')),
+      )
+      .join('')
+    return progress + headings + ungrouped.join('') + (data.empty ? empty('暂无章节') : '')
+  }
+  function cardContents(data) {
+    return (data.content_pages || [])
+      .map((page) => {
+        const parts = [
+          page.has_text ? '正文' : '',
+          page.image_count ? '图片 ' + page.image_count + ' 张' : '',
+          page.link_count ? '链接 ' + page.link_count + ' 个' : '',
+          page.media_count ? '音视频 ' + page.media_count + ' 个' : '',
+        ].filter(Boolean)
+        return parts.length ? message('第 ' + (page.page + 1) + ' 页 · ' + parts.join(' · ')) : ''
+      })
+      .join('')
+  }
   function showTasks(c, ch) {
     const base = { course: c.key, chapter_id: ch.chapter_id }
     return load(
@@ -211,7 +271,12 @@ export function createStudyUI(ctx) {
                 btn(t.state === 'passed' ? '查看本人答卷' : '打开测验', () => openQuestions('quiz', args)),
             )
           }
-          if (data.complete && supported(t) && t.state !== 'unknown' && available('prepare_study'))
+          if (
+            data.complete &&
+            supported(t) &&
+            (t.state !== 'unknown' || t.manual_preview) &&
+            available('prepare_study')
+          )
             return studyTask({ ...position, job_id: t.job_id })
           return modal(
             t.name,
@@ -233,6 +298,7 @@ export function createStudyUI(ctx) {
           )
           .join('')
         const summary =
+          (data.unknown || !data.complete ? '已确认 ' : '') +
           rows.filter((t) => t.state === 'pending').length +
           ' 项待完成' +
           (data.unknown ? ' · ' + data.unknown + ' 项待核实' : '')
@@ -243,15 +309,15 @@ export function createStudyUI(ctx) {
             '<span class="quiet">' +
             esc(summary) +
             '</span></div>' +
-            (data.complete ? '' : hint('本章分页未读全。请到官方课程页查看剩余内容。')) +
-            list(content, '本章节暂无资源') +
+            (data.complete ? '' : hint('本章分页、待完成数量或内容未能核实，请到官方课程页核对。')) +
+            (data.record_issue ? hint('部分任务的本人学习记录未能核实，无法据此判断是否完成。') : '') +
+            cardContents(data) +
+            (content ? list(content) : message(data.complete ? '本章未列出任务附件' : '附件清单未核实')) +
             '<div class="row wrap between">' +
             btn('刷新任务点', () => showTasks(c, ch), 'btn-outline', 'sync') +
             (start ? btn('按顺序学习', () => studyTask(base), 'btn', 'study') : '') +
             '</div>' +
-            (start
-              ? message('按待做顺序学习，在测验、互动或未识别的任务前停止。也可以单独选择一项。')
-              : ''),
+            (start ? message('按待做顺序学习，在测验、互动或未识别的任务前停止。也可以单独选择一项。') : ''),
         )
       },
     )
@@ -447,10 +513,7 @@ export function createStudyUI(ctx) {
       '全部学习窗口',
       (id) => call('window_list', {}, id),
       (data) =>
-        modal(
-          '全部学习窗口',
-          recent(data) + btn('进入学习中心', () => go('study'), 'btn-outline', 'study'),
-        ),
+        modal('全部学习窗口', recent(data) + btn('进入学习中心', () => go('study'), 'btn-outline', 'study')),
     )
   }
   async function page() {
@@ -483,5 +546,5 @@ export function createStudyUI(ctx) {
       '</div></div>'
     )
   }
-  return { page, windows, progress, showTasks, courseWindow, studyTask }
+  return { page, windows, progress, directory, showTasks, courseWindow, studyTask }
 }

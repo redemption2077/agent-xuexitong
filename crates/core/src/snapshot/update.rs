@@ -188,6 +188,9 @@ fn works(list: &[Work]) -> Projection {
 }
 fn exams(data: Value) -> Result<Projection> {
     let mut result = Projection::default();
+    if data["more_pages"] == true {
+        result.gaps.insert("MORE_PAGES".into(), 1);
+    }
     if let Some(count) = data["unparsed"].as_u64().filter(|&v| v > 0) {
         result.gaps.insert("UNPARSED".into(), count as usize);
     }

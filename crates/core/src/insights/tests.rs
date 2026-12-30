@@ -359,3 +359,34 @@ fn score_access_markers_are_distinct_even_on_multiline_pages() {
         assert_eq!(result["available"], expected == "open");
     }
 }
+
+// REAL_REDACTED task status, placeholder and grouping fields. The course
+// and dashboard shell use DEMO data; neither contributes completion flags.
+#[test]
+fn real_redacted_task_history_keeps_an_unfinished_vote_and_a_finished_document_distinct() {
+    let core = simulation(|req| {
+        (req.url().path()=="/stat2/task/s/progress/detail").then(||body(json!({
+        "data":{"pageInfo":{"totalPage":1},"results":[
+            {"id":31,"combineName":"章节示例","list":[
+                {"chapterId":31,"jobId":"demo-v","attachmentId":22,"type":"投票问卷",
+                  "name":"问卷示例","status0":-1,"status":"未完成","completeTime":"-"},
+                {"chapterId":31,"jobId":"demo-d","attachmentId":23,"type":"文档",
+                  "name":"阅读示例","status0":1,"status":"已完成","completeTime":"01-02 09:30"}
+            ]}
+        ]}
+    })))
+    });
+    let result = data(
+        &core,
+        "learning_records",
+        json!({"course":"11:21","page":1}),
+    );
+    let rows = &result["items"];
+    assert_eq!(rows[0]["complete"], false);
+    assert!(rows[0]["finished_at"].is_null());
+    assert_eq!(rows[1]["complete"], true);
+    assert_eq!(rows[1]["finished_at"], "01-02 09:30");
+    assert!(!result.to_string().contains("_receipt"));
+    assert!(!result.to_string().contains("_chapter_id"));
+    assert!(!result.to_string().contains("demo-d"));
+}

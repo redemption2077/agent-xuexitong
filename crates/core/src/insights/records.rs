@@ -67,6 +67,28 @@ fn duration(doc: &Html) -> Value {
     let take = |pattern: &Regex| pattern.captures(&text).and_then(|m| number(&json!(m[1])));
     json!({"video_minutes":take(&VIDEO),"reading_minutes":take(&READ)})
 }
+// The student record can use -1 for incomplete. A numeric flag and
+// contradictory visible text may never be promoted to a receipt.
+fn task_status(code: Option<i64>, label: &str) -> Option<bool> {
+    let from_code = match code {
+        Some(1) => Some(true),
+        Some(-1 | 0) => Some(false),
+        _ => None,
+    };
+    let from_text = match label {
+        "已完成" => Some(true),
+        "未完成" | "未开始" => Some(false),
+        _ => None,
+    };
+    if from_code.is_some() && from_text.is_some() && from_code != from_text {
+        return None;
+    }
+    if code.is_some() && from_code.is_none() || !label.is_empty() && from_text.is_none() {
+        return None;
+    }
+    from_code.or(from_text)
+}
+
 impl Portal<'_, '_> {
     fn history(&self, page: usize) -> Result {
         let (url, doc) = self.html("/task/s/index", true)?;
@@ -103,12 +125,16 @@ impl Portal<'_, '_> {
                     "本页任务记录不完整。",
                 )?;
                 let state = label(&task["status"]);
-                let complete = match (int(&task["status0"]), state.as_str()) {
-                    (Some(1), "未完成") | (Some(0), "已完成") => None,
-                    (Some(1), _) | (_, "已完成") => Some(true),
-                    (Some(0), _) | (_, "未完成" | "未开始") => Some(false),
-                    _ => None,
-                };
+                let complete = task_status(int(&task["status0"]), &state);
+                let receipt = crate::chapters::receipts::identity(
+                    &task["chapterId"],
+                    &task["jobId"],
+                    &task["attachmentId"],
+                );
+                let finished = clean(&string(&task["completeTime"]), 48);
+                let finished = (complete == Some(true)
+                    && !matches!(finished.as_str(), "" | "-" | "--" | "—" | "/"))
+                .then_some(finished);
                 let watch = &task["list"][0];
                 self.check(watch)?;
                 let score = &task["workScore"];
@@ -119,7 +145,8 @@ impl Portal<'_, '_> {
                     None
                 };
                 items.push(json!({"chapter":title,"title":name,"kind":label(&task["type"]),
-                    "status":state,"complete":complete,"finished_at":clean(&string(&task["completeTime"]),48),
+                    "status":state,"complete":complete,"finished_at":finished,
+                    "_receipt":receipt,"_chapter_id":string(&task["chapterId"]),
                     "chapter_percent":percentage(&chapter["completePercent"]),"duration":label(&task["intro"]),
                     "watch_time":label(&watch["watchTimeStr"]),"watch_ms":count(&watch["watchTime"]),"score":points}));
             }
@@ -131,6 +158,39 @@ impl Portal<'_, '_> {
     }
 }
 impl Client<'_> {
+    // A bounded read of only the task history. Do not request unrelated
+    // grade, class or activity summaries when reconciling one chapter.
+    pub(crate) fn chapter_receipts(&self, course: &Course, chapter: &str) -> Result<Vec<Value>> {
+        const MAX_HISTORY_PAGES: u64 = 8;
+        let portal = Portal::open(self, &course.key)?;
+        require(
+            portal.course.key == course.key && portal.course.cpi == course.cpi,
+            "ACCOUNT_CHANGED",
+            "核对学习记录时选课关系已改变。",
+        )?;
+        let mut rows = Vec::new();
+        let mut total = None;
+        for page in 1..=MAX_HISTORY_PAGES {
+            let mut result = portal.history(page as usize)?;
+            let count = result["total_pages"].as_u64().ok_or_else(unknown)?;
+            require(
+                count <= MAX_HISTORY_PAGES && total.is_none_or(|n| n == count),
+                "INCOMPLETE",
+                "学习记录超出核对范围或分页已变化。",
+            )?;
+            total = Some(count);
+            for row in result["items"].as_array_mut().ok_or_else(unknown)? {
+                if row["_chapter_id"] == chapter {
+                    rows.push(row.take());
+                }
+            }
+            if page >= count {
+                break;
+            }
+        }
+        Ok(rows)
+    }
+
     pub(crate) fn class_points(&self, course: &str) -> Result {
         let portal = Portal::open(self, course)?;
         let v = portal.module("point")?;
@@ -213,4 +273,14 @@ impl Client<'_> {
         out["errors"] = json!(errors);
         Ok(out)
     }
+}
+
+#[test]
+fn real_redacted_minus_one_is_unfinished_and_synthetic_conflicts_remain_unknown() {
+    assert_eq!(task_status(Some(-1), "未完成"), Some(false));
+    assert_eq!(task_status(Some(1), "已完成"), Some(true));
+    assert_eq!(task_status(Some(-1), "已完成"), None);
+    assert_eq!(task_status(Some(1), "未开始"), None);
+    assert_eq!(task_status(Some(1), "超时"), None);
+    assert_eq!(task_status(Some(99), "已完成"), None);
 }

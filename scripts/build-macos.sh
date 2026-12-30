@@ -6,7 +6,7 @@ out=${AXXT_OUT:-"$PWD/dist"}/macos
 app="$out/Agent Xuexitong.app"
 bin="$app/Contents/MacOS"
 mkdir -p "$bin" "$app/Contents/Resources" "$out/Agent.iconset"
-cargo build --locked --release -p axxt
+scripts/build-release-rust.sh -p axxt
 cp "${CARGO_TARGET_DIR:-$PWD/target}/release/axxt" "$bin/axxt"
 cp apps/macos/Info.plist "$app/Contents/"
 cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"

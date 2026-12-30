@@ -481,7 +481,9 @@ async function go(page) {
     }
     const view = await f[page]()
     if (request !== state.seq) return
-    $('#content').innerHTML = page === 'home' ? view.html : view
+    $('#content').innerHTML = typeof view === 'string' ? view : view.html
+    // Attach handlers before the newly inserted controls can receive input.
+    view.mount?.()
     if (page === 'home') await view.readMore()
   } catch (e) {
     if (request !== state.seq) return
@@ -838,18 +840,7 @@ async function courseSection(c, name, title, more = {}) {
         ),
       )
       .join('')
-  else if (name === 'chapters')
-    html = data.items
-      .map((ch, i) =>
-        line(
-          'book',
-          ch.title,
-          ch.locked ? '暂未开放' : ch.number,
-          () => (ch.locked ? toast('章节暂未开放') : showTasks(c, ch)),
-          i,
-        ),
-      )
-      .join('')
+  else if (name === 'chapters') html = studyUI.directory(c, data)
   else if (name === 'announcements') html = noticesUI.announcement(c, data)
   else return showResult(title, data)
   modal(
@@ -858,9 +849,6 @@ async function courseSection(c, name, title, more = {}) {
       (data.warning ? hint(data.warning) : '') +
       `<div class="list">${html || (data.warning ? '' : empty(data.empty === true ? '暂无章节' : '没有相关内容'))}</div>`,
   )
-}
-function showTasks(c, ch) {
-  return studyUI.showTasks(c, ch)
 }
 async function searchDialog(name = '') {
   return searchUI.open(name)
@@ -1441,7 +1429,7 @@ const context = {
   pick,
   fileHeader,
   tool,
-  showTasks,
+  showTasks: (c, ch) => studyUI.showTasks(c, ch),
   openQuestions,
   showWork,
   beijing,

@@ -49,15 +49,28 @@ export function createExamUI({
     exam_save: '确认暂存',
     exam_submit: '确认交卷',
   }
+  // Empty selects the list, null asks the server to locate the single
+  // current window. A concrete ID is required for subsequent reloads.
   let current = '',
     dirty = false,
     owner = ''
   const subject = (p) => ({ window_id: p.window_id, revision: p.revision })
   const formatTime = (s) => s?.replace('T', ' ').slice(0, 16) || '时间未公布'
+  const markLabel = (m) =>
+    m.position ? `第 ${m.position.section} 部分第 ${m.position.ordinal} 题` : `第 ${m.number} 题`
   const markHTML = (rows) =>
-    `<div class="exam-marks">${rows.map((m) => `<span class="${m.answered ? 'answered' : ''}" aria-label="第 ${m.number} 题${m.answered ? '已答' : '未答'}">${m.number}</span>`).join('')}</div>`
+    `<div class="exam-marks">${rows.map((m) => `<span class="${m.answered ? 'answered' : ''}" aria-label="${esc(markLabel(m))}${m.answered ? '已答' : '未答'}">${m.position ? m.position.section + '.' + m.position.ordinal : m.number}</span>`).join('')}</div>`
   const markSummary = (p) =>
-    p.missing?.length ? `未答题号 · ${p.missing.join('、')}` : '答题卡显示所有题目均已作答'
+    p.complete_sheet === false
+      ? '答题卡不完整，尚不能确认是否答完'
+      : p.missing?.length
+        ? p.sheet?.some((m) => m.position)
+          ? `未答 · ${p.sheet
+              .filter((m) => !m.answered)
+              .map((m) => m.position.section + '.' + m.position.ordinal)
+              .join('、')}`
+          : `未答题号 · ${p.missing.join('、')}`
+        : '答题卡显示所有题目均已作答'
   function receipt(data) {
     const success = data.state === 'verified'
     modal(
@@ -143,13 +156,14 @@ export function createExamUI({
   async function resultDetails(r) {
     const id = currentId()
     const n = modal('考试记录', busy('正在核对本人交卷状态…'))
-    const record = await call('exam_result', { exam_key: r.exam_key })
+    const record = await call('exam_result', { exam_key: r.exam_key, query: r.name })
     if (n !== state.dialog || id !== currentId()) return
     const states = { pending: '等待教师批阅', unreleased: '暂未公布成绩', unconfirmed: '暂未确认交卷' }
     modal(
       record.name,
       `<div class="stack"><div class="row wrap">${pill(record.answer || record.status, record.submitted ? 'good' : 'neutral')}${pill(record.status, 'neutral')}</div>
         <h2 class="details">${esc(record.score ?? states[record.state] ?? '暂未公布成绩')}</h2>
+        ${record.grading === 'pending' && record.score != null ? hint('仍待批阅，当前分数可能仅覆盖部分题目。', 'info') : ''}
         <small>${esc(formatTime(r.start))} 至 ${esc(formatTime(r.end))}</small>
         ${record.submitted && !record.can_review ? hint('当前考试列表没有可核对的试卷回看入口。分数与试卷可分别开放。', 'info') : ''}
         ${reviewButton(record)}</div>`,
@@ -157,7 +171,12 @@ export function createExamUI({
   }
   function reviewButton(r) {
     return r.can_review && available('prepare_exam_review')
-      ? btn('预览回看试卷', () => preview('prepare_exam_review', { exam_key: r.exam_key }), 'btn', 'doc')
+      ? btn(
+          '预览回看试卷',
+          () => preview('prepare_exam_review', { exam_key: r.exam_key, query: r.name }),
+          'btn',
+          'doc',
+        )
       : ''
   }
   function pictures(p, q, slot) {
@@ -244,11 +263,15 @@ export function createExamUI({
   }
   function review(p) {
     const r = p.report || {}
+    const headline =
+      r.final_score != null
+        ? '最终成绩 · ' + r.final_score + ' 分'
+        : r.score || (r.grading === 'pending' ? '待批阅' : '本页暂未显示总成绩')
     const detail =
       r.can_review && available('prepare_exam_review')
         ? btn(
             '预览试卷详情',
-            () => preview('prepare_exam_review', { exam_key: p.exam_key, ...subject(p) }),
+            () => preview('prepare_exam_review', { exam_key: p.exam_key, query: p.name, ...subject(p) }),
             'btn',
             'doc',
           )
@@ -259,7 +282,13 @@ export function createExamUI({
     return panel(
       '批阅记录',
       `<div class="stack">
-      <h3 class="details">${esc(r.score || '本页暂未显示成绩')}</h3>${r.comment ? `<p class="details">${esc(r.comment)}</p>` : ''}
+      <h3 class="details">${esc(headline)}</h3>
+      ${r.attempt_score != null ? '<p>本次成绩 · ' + esc(r.attempt_score) + ' 分</p>' : ''}
+      ${r.retakes_used != null && r.retakes_allowed != null ? '<p>已重考 ' + esc(r.retakes_used) + ' 次 · 允许重考 ' + esc(r.retakes_allowed) + ' 次</p>' : ''}
+      ${r.objective_score ? `<p>本次客观题成绩 · ${esc(r.objective_score)} 分</p>` : ''}
+      ${r.submitted_at ? `<p>提交时间 · ${esc(r.submitted_at)}</p>` : ''}
+      ${r.duration_minutes != null ? `<p>考试用时 · ${esc(r.duration_minutes)} 分钟</p>` : ''}
+      ${r.submission_method ? `<p>提交方式 · ${esc(r.submission_method)}</p>` : ''}${r.comment ? `<p class="details">${esc(r.comment)}</p>` : ''}
       <div class="row wrap">${detail}${result}</div>
       ${
         p.questions.length
@@ -272,15 +301,17 @@ export function createExamUI({
   }
   function details(r) {
     const openAllowed =
+      r.can_open !== false &&
       available('prepare_exam_open') &&
       !/未开始|已结束|已交卷|已提交|已完成|已批阅|待批阅|已截止/.test(r.status + ' ' + r.answer)
     modal(
       r.name,
       `<div class="row wrap">${pill(r.status)}${pill(r.answer || '未公布', 'neutral')}</div>
       <p>${esc(formatTime(r.start))} 至 ${esc(formatTime(r.end))}</p>
+      ${r.course_key ? `<p>课程与班级 · ${esc(r.course_key)}</p>` : ''}
       <p>时长 · ${esc(r.durationMin)}　方式 · ${esc(r.mode)}　成绩 · ${esc(r.score || '未公布')}</p>
       <div class="row wrap">${available('exam_result') ? btn('核对成绩', () => resultDetails(r), 'btn-outline', 'sync') : ''}${reviewButton(r)}
-      ${openAllowed ? btn('预览进入考试', () => preview('prepare_exam_open', { exam_key: r.exam_key }), 'btn', 'doc') : ''}</div>`,
+      ${openAllowed ? btn('预览进入考试', () => preview('prepare_exam_open', { exam_key: r.exam_key, query: r.name }), 'btn', 'doc') : ''}</div>`,
     )
   }
   async function exams() {
@@ -298,14 +329,14 @@ export function createExamUI({
       .join('')
     return panel(
       '我的考试',
-      `<div class="list">${content || empty(result.unparsed ? '未能完整解析列表' : '暂无考试安排')}</div>` +
-        (result.unparsed ? hint('有 ' + result.unparsed + ' 条记录未能识别。') : ''),
+      `<div class="list">${content || empty(result.complete === false || result.unparsed ? '未能完整解析列表' : '暂无考试安排')}</div>` +
+        (result.unparsed ? hint('有 ' + result.unparsed + ' 条记录未能识别。') : '') +
+        (result.more_pages ? hint('官方列表还有分页，当前仅显示已读取的考试。') : ''),
       available('exam_paper')
         ? btn(
             '继续当前考试',
-            async () => {
-              const p = await call('exam_paper')
-              current = p.window_id
+            () => {
+              current = null
               return go('exam')
             },
             'text',
@@ -322,7 +353,12 @@ export function createExamUI({
     let control = ''
     if (q.answer_media)
       control = hint('本题已有图片或其他附件，请在官方窗口核对。为保护原内容，已停用覆盖编辑。', 'info')
-    else if (['single', 'multiple', 'judge'].includes(q.kind)) {
+    else if (q.single_view_required) {
+      const answer = picked.filter(Boolean).map(esc).join(' / ')
+      control =
+        (answer ? `<p class="details">${answer}</p>` : '') +
+        hint('请返回单题模式编辑本题。填写后切换题目，再读回核对。', 'info')
+    } else if (['single', 'multiple', 'judge'].includes(q.kind)) {
       control = q.options
         .map(
           (o) => `<label class="exam-option">
@@ -339,7 +375,9 @@ export function createExamUI({
     } else if (q.kind === 'text') {
       control = `<textarea aria-label="题号 ${esc(q.id)} 的答案" placeholder="在这里作答" maxlength="16000">${esc(q.answer || '')}</textarea>`
     } else control = hint('本题控件需要在官方窗口中操作。')
-    return `<fieldset class="exam-question stack" data-question="${i}"><legend>${esc(title[q.kind])} · 题号 ${esc(q.id)}</legend><h3 class="details">${esc(q.stem)}</h3>
+    const mark = p.sheet?.find((m) => m.position?.question_id === q.id)
+    const prefix = mark ? esc(markLabel(mark)) + ' · ' : ''
+    return `<fieldset class="exam-question stack" data-question="${i}"><legend>${prefix}${esc(title[q.kind])} · 题号 ${esc(q.id)}</legend><h3 class="details">${esc(q.stem)}</h3>
       ${pictures(p, q, 'stem')}${q.has_media && !q.images?.length ? hint('本题含图片或音视频，请核对官方窗口中的完整题目。') : ''}${control}
       ${!q.answer_media && q.upload?.length && available('prepare_exam_image') ? btn('添加作答图片', () => photo(p, q), 'btn-outline', 'upload') : ''}</fieldset>`
   }
@@ -347,7 +385,7 @@ export function createExamUI({
     const answers = {}
     function visit(q, i) {
       if (q.kind === 'compound') return q.children.forEach((child, j) => visit(child, i + '.' + j))
-      if (q.answer_media) return
+      if (q.answer_media || q.single_view_required) return
       const box = document.querySelector('[data-question="' + i + '"]')
       if (!box || q.kind === 'unsupported') return
       const selected = [...box.querySelectorAll('input:checked')].map((x) => x.value)
@@ -439,8 +477,15 @@ export function createExamUI({
       owner = currentId()
       dirty = false
     }
-    if (!current) return exams()
-    const paper = await call('exam_paper', { window_id: current })
+    if (current === '') return exams()
+    const seq = state.seq
+    const requested = current
+    const account = owner
+    const paper = await call('exam_paper', requested ? { window_id: requested } : {}, account)
+    if (seq !== state.seq || currentId() !== account || current !== requested) return ''
+    if (!paper.window_id || (requested && requested !== paper.window_id))
+      throw new Error('考试窗口已经变化，请核对当前窗口。')
+    current = paper.window_id
     return render(paper)
   }
   return {

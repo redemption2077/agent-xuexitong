@@ -254,6 +254,29 @@ impl Client<'_> {
         data["ends"] = json!(evidence.ends);
         let participated = records.participated(questions.len(), evidence.attendance);
         data["participated"] = json!(participated);
+        // An owned vote may be submitted but have no released choice, even
+        // when the question and all its options are visible.
+        if participated == Some(true) {
+            data["participation_source"] =
+                json!(if evidence.attendance == mine::Attendance::Submitted {
+                    "student_record"
+                } else {
+                    "student_answers"
+                });
+            let shown = questions
+                .iter()
+                .filter(|q| q["my_answer"].is_array())
+                .count();
+            data["answer_visibility"] = json!(if records.unknown {
+                "unknown"
+            } else if shown == 0 {
+                "not_returned"
+            } else if shown == questions.len() {
+                "all_shown"
+            } else {
+                "partial"
+            });
+        }
         data["kind"] = json!(kind);
         data["anonymous"] = json!(evidence.anonymous);
         data["anonymity"] = json!(match evidence.anonymous {

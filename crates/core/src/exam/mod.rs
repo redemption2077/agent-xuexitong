@@ -13,12 +13,16 @@ mod controller;
 mod demo;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod desktop;
+mod list;
 mod media;
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 pub(crate) mod native;
 mod paper;
 mod result;
-pub(crate) use result::list_details;
+#[cfg(test)]
+use list::list_details;
+#[cfg(test)]
+pub(crate) mod list_tests;
 
 use paper::{Phase, Screen};
 
@@ -47,7 +51,16 @@ impl Operation {
     }
 }
 pub(crate) fn exam_key(owner: &str, row: &Value) -> Result<String> {
-    // The row number, score and participation status can change after a refresh.
+    if row["_exam_id"].is_string() && row["course_key"].is_string() {
+        return fingerprint(&(
+            owner,
+            &row["course_key"],
+            &row["_exam_id"],
+            &row["name"],
+            &row["start"],
+        ));
+    }
+    // Legacy read-only lists may have no target link. Never identify by row number.
     fingerprint(&(
         owner,
         &row["name"],
@@ -77,42 +90,61 @@ fn recorded(row: &Value) -> bool {
             Some("已交卷" | "已提交" | "已批阅" | "待批阅")
         ))
 }
+fn unsubmitted(row: &Value) -> bool {
+    matches!(
+        row["answer"].as_str(),
+        Some(
+            "未交"
+                | "未交卷"
+                | "未提交"
+                | "未答"
+                | "未作答"
+                | "答题中"
+                | "作答中"
+                | "未参加"
+                | "未开始"
+        )
+    )
+}
 fn eligible(row: &Value) -> Result<()> {
-    let state = string(&row["status"]);
-    require(
-        !completed(row)
-            && ![
-                "已结束",
-                "未开始",
-                "已截止",
-                "未开放",
-                "已关闭",
-                "不可参加",
-                "已过期",
-                "禁止进入",
-            ]
-            .iter()
-            .any(|t| state.contains(t)),
-        "EXAM_UNAVAILABLE",
-        "当前考试尚未开放、已交卷或已结束。",
-    )?;
+    recheck_attempt(row, true)
+}
+
+// Recheck both the exam window and the personal state before dispatch.
+// A running paper can legitimately lose its entry link. That does not
+// waive a new proctoring or client requirement at submission time.
+fn recheck_attempt(row: &Value, starting: bool) -> Result<()> {
+    let mode = string(&row["mode"]);
     require(
         !["监考", "人脸", "专用客户端", "锁屏", "仅限手机"]
             .iter()
-            .any(|s| string(&row["mode"]).contains(s)),
+            .any(|s| mode.contains(s)),
         "OFFICIAL_REQUIRED",
         "这场考试需要本人使用指定的客户端或完成现场核验。",
+    )?;
+    require(
+        !completed(row)
+            && unsubmitted(row)
+            && matches!(row["status"].as_str(), Some("进行中" | "考试中" | "已开始"))
+            && (!starting || row["can_open"] != false),
+        "EXAM_UNAVAILABLE",
+        "未确认考试开放、作答状态或唯一入口。",
     )
 }
 
 impl Client<'_> {
-    fn exam_entry(&self, key: &str) -> Result {
+    fn exam_entry(&self, key: &str, query: &str) -> Result {
         require(
             key.len() == 64 && key.bytes().all(|x| x.is_ascii_hexdigit()),
             "INVALID_INPUT",
             "请使用 exams 返回的 exam_key。",
         )?;
-        let r = self.exams("")?;
+        let r = self.exams(query)?;
+        require(
+            r["complete"] == true,
+            "INCOMPLETE_LIST",
+            "考试列表未完整读取，不能确认唯一记录。",
+        )?;
         let mut hits = r["items"]
             .as_array()
             .ok_or_else(unknown)?
@@ -128,11 +160,28 @@ impl Client<'_> {
         )?;
         Ok(row.clone())
     }
-    pub fn prepare_exam_open(&self, key: &str) -> Result {
-        self.prepare_exam_entry(self.exam_entry(key)?, false)
+    pub fn prepare_exam_open(&self, key: &str, query: &str) -> Result {
+        self.prepare_exam_entry(self.exam_entry(key, query)?, false)
+    }
+    fn check_exam_course(&self, row: &Value) -> Result<()> {
+        if !self.app.is_demo() {
+            require(
+                row["course_key"].is_string() && row["_exam_id"].is_string(),
+                "EXAM_AMBIGUOUS",
+                "无法从官方入口同时核对课程、班级和考试编号。",
+            )?;
+            let course = string(&row["course_key"]);
+            require(
+                self.course(&course)?.key == course,
+                "TARGET_CHANGED",
+                "考试课程或班级与当前选课记录不符。",
+            )?;
+        }
+        Ok(())
     }
     fn prepare_exam_entry(&self, row: Value, review: bool) -> Result {
         let key = string(&row["exam_key"]);
+        self.check_exam_course(&row)?;
         if review {
             require(
                 recorded(&row) && row["can_review"] == true,
@@ -161,7 +210,12 @@ impl Client<'_> {
                 "本机没有独立考试浏览器，请使用桌面主机或官方入口。",
             ));
         }
-        let display = json!({"exam":row,"notice":if review{"仅打开已交的本人考试记录。试卷、分数和解析分别按教师实际开放范围显示。"}else{"确认将打开官方考试入口，可能立即计时或消耗一次作答机会。请勿同时在多个设备作答。"}});
+        let mut shown = row.clone();
+        shown
+            .as_object_mut()
+            .ok_or_else(unknown)?
+            .remove("_exam_id");
+        let display = json!({"exam":shown,"notice":if review{"仅打开已交的本人考试记录。试卷、分数和解析分别按教师实际开放范围显示。"}else{"确认将打开官方考试入口，可能立即计时或消耗一次作答机会。请勿同时在多个设备作答。"}});
         Preview {
             client: self,
             kind: if review {
@@ -180,14 +234,15 @@ impl Client<'_> {
                 string(&row["name"]),
                 string(&row["start"])
             ),
-            payload: json!({"key":key,"snapshot":fingerprint(&row)?}),
+            payload: json!({"key":key,"query":row["name"],"snapshot":fingerprint(&row)?}),
             display,
             ttl: 90,
         }
         .save()
     }
     pub fn commit_exam_open(&self, b: &Value, review: bool) -> Result {
-        let mut row = self.exam_entry(&string(&b["key"]))?;
+        let mut row = self.exam_entry(&string(&b["key"]), &string(&b["query"]))?;
+        self.check_exam_course(&row)?;
         if review {
             require(
                 recorded(&row) && row["can_review"] == true,
@@ -268,9 +323,14 @@ impl Client<'_> {
         )?;
         let mut op = state.validate(&self.scope, &revision, requested)?;
         match &mut op {
+            Operation::Start | Operation::Submit { .. } if !self.app.is_demo() => {
+                let latest = self.exam_entry(&state.key, &state.name)?;
+                self.check_exam_course(&latest)?;
+                recheck_attempt(&latest, matches!(op, Operation::Start))?;
+            }
             Operation::Image(photo) => photo.attach(self)?,
             Operation::Review => require(
-                recorded(&self.exam_entry(&state.key)?),
+                recorded(&self.exam_entry(&state.key, &state.name)?),
                 "NOT_SUBMITTED",
                 "请先核对本人已交卷记录。",
             )?,
@@ -310,18 +370,18 @@ impl Client<'_> {
             && result["state"] != "stale"
             && result["state"] != "rejected"
         {
-            let mut fresh = self.exam_entry(&state.key);
+            let mut fresh = self.exam_entry(&state.key, &state.name);
             // Retry a list read once on a delayed status, never a form submission.
             if !self.app.is_demo() && fresh.as_ref().is_ok_and(|row| !recorded(row)) {
                 self.pause(1300);
-                fresh = self.exam_entry(&state.key);
+                fresh = self.exam_entry(&state.key, &state.name);
             }
             if let Ok(row) = fresh
                 && recorded(&row)
             {
-                result = json!({"state":"verified","verified":true,"phase":"submitted","message":"已从同一考试的列表记录核实交卷。","record":row});
+                result = json!({"state":"verified","verified":true,"phase":"submitted","submission_recorded":true,"answers_matched":null,"message":"已从同一考试的列表记录核实交卷，未逐题核对服务端答案。","record":row});
             } else {
-                result = json!({"state":"uncertain","verified":false,"message":"尚未从考试列表核实交卷。先查看官方记录，不要重交。"});
+                result = json!({"state":"uncertain","verified":false,"submission_recorded":null,"answers_matched":null,"message":"尚未从考试列表核实交卷。先查看官方记录，不要重交。"});
             }
         }
         result["window_id"] = json!(state.window_id);

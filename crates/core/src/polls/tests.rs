@@ -688,3 +688,68 @@ fn page_denies_permission_and_rejects_other_account_or_template_markup() {
         assert!(!result.to_string().contains("私有内容"));
     }
 }
+
+// REAL_REDACTED. All activity rows (including open work) used the same
+// userStatus. An ended poll had an owned receipt with no released choice.
+#[test]
+fn real_redacted_vote_receipt_without_disclosed_answers() {
+    let c = app(|req| match req.url().path() {
+        FEED => body(
+            json!({"result":1,"data":{"readingDuration":0,"ext":{},"activeList":[
+                {"id":72,"activeType":43,"status":2,"userStatus":1,"nameOne":"样例投票"},
+                {"id":73,"activeType":42,"status":1,"userStatus":1,"nameOne":"未结束"}
+            ]}}),
+        ),
+        DETAIL => detail(json!({"pptActive":{"id":72,"classId":21,"status":2},
+          "pptUserAttend":{"uid":101,"activeId":72,"status":3,"submittime":null,"result":null},
+          "questioncount":1,"questionlist":[{"id":3,"type":0,"content":"请选择",
+          "options":"[{\"name\":\"A\",\"content\":\"甲\"},{\"name\":\"B\",\"content\":\"乙\"}]",
+          "haveAnswer":false,"studentAnswer":null,"personAnswer":null,"statistic":null,
+          "statistics":null,"memberList":[{"name":"不返回人员"}],"userArray":[{"uid":"外部编号"}]}]})),
+        _ => panic!("read-only history must not try another route"),
+    });
+    let list = c.call("activities", json!({"course":"11:21","ongoing":false}));
+    assert_eq!(list["data"].as_array().unwrap().len(), 2);
+    for i in list["data"].as_array().unwrap() {
+        assert!(i["participated"].is_null());
+    }
+    let poll = c.call("poll", args(json!({})));
+    assert_eq!(poll["ok"], true, "{poll}");
+    let data = &poll["data"];
+    assert_eq!(data["participated"], true);
+    assert_eq!(data["writable"], false);
+    assert_eq!(data["questions"][0]["options"].as_array().unwrap().len(), 2);
+    assert!(data["questions"][0]["my_answer"].is_null());
+    assert!(!poll.to_string().contains("不返回人员"));
+    assert!(!poll.to_string().contains("外部编号"));
+    assert_eq!(data["answer_visibility"], "not_returned");
+    assert_eq!(data["participation_source"], "student_record");
+    assert_eq!(
+        c.call("prepare_poll", args(json!({"answers":{"3":"A"}})))["error"]["code"],
+        "CLOSED"
+    );
+}
+
+#[test]
+fn synthetic_truncated_activity_feed_cannot_be_used_to_prepare_an_action() {
+    for tag in [
+        json!({"hasMore":true}),
+        json!({"total":3}),
+        json!({"totalCount":2}),
+    ] {
+        let c = app(move |req| {
+            assert_eq!(req.url().path(), FEED);
+            let mut data = tag.clone();
+            data["activeList"] = json!([{"id":72,"activeType":43,"status":1}]);
+            body(json!({"result":1,"data":data}))
+        });
+        assert_eq!(
+            c.call("activities", json!({"course":"11:21"}))["error"]["code"],
+            "INCOMPLETE"
+        );
+        assert_eq!(
+            c.call("prepare_poll", args(json!({"answers":{"3":"A"}})))["error"]["code"],
+            "INCOMPLETE"
+        );
+    }
+}

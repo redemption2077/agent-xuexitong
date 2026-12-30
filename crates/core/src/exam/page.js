@@ -10,14 +10,18 @@ async (request) => {
       .replace(/\s+/g, ' ')
       .trim()
   const txt = (el) => norm(el?.innerText ?? el?.textContent)
-  const visible = (el) =>
+  const rendered = (el) =>
     !!(
       el &&
       el.getClientRects().length &&
-      !el.closest('[hidden],[aria-hidden=true],template') &&
+      !el.closest('[hidden],template') &&
       getComputedStyle(el).visibility === 'visible' &&
       (!el.checkVisibility || el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
     )
+  const visible = (el) => rendered(el) && !el.closest('[aria-hidden=true]')
+  const singleRoute = location.pathname === '/exam-ans/exam/test/reVersionTestStartNew'
+  const overviewRoute = location.pathname === '/exam-ans/mooc2/exam/preview'
+  const detailRoute = location.pathname === '/exam-ans/exam/test/reVersionPaperMarkContentNew'
   const enabled = (el) =>
     visible(el) &&
     !el.disabled &&
@@ -32,13 +36,26 @@ async (request) => {
     )
   const get = (name) =>
     all(document, 'input[type=hidden]')
-      .filter((n) => outside(n) && (n.name === name || n.id === name))
+      .filter(
+        (n) =>
+          (n.name === name || n.id === name) &&
+          (outside(n) ||
+            (singleRoute &&
+              n.matches('.singleQuesId > .noSplitBx > .splitS-right > form#submitTest > input'))),
+      )
       .map((n) => n.value.trim())
       .filter(Boolean)
   const unique = (values) => {
     const set = new Set(values.filter(Boolean))
     return set.size > 1 ? '!' : Array.from(set)[0] || ''
   }
+  const cover = location.pathname === '/exam-ans/exam/test/examcode/examnotes'
+  const coverRows = () =>
+    cover ? all(document, 'tr').filter((row) => outside(row) && visible(row) && row.cells.length === 2) : []
+  const coverNames = () =>
+    coverRows()
+      .filter((row) => /^考试名称[：:]?$/.test(txt(row.cells[0])))
+      .map((row) => txt(row.cells[1]))
   function identity() {
     const url = new URL(location.href)
     const user = unique([
@@ -48,18 +65,39 @@ async (request) => {
       ...url.searchParams.getAll('userId'),
       ...url.searchParams.getAll('uid'),
     ])
+    const expected = request.target
+    if (expected?.course && expected?.exam) {
+      const [course, group] = expected.course.split(':')
+      const values = (keys) =>
+        keys.flatMap((key) => [...get(key), ...url.searchParams.getAll(key)]).filter(Boolean)
+      if (
+        values(['courseId', 'courseid']).some((v) => v !== course) ||
+        values(['classId', 'clazzId', 'clazzid']).some((v) => v !== group) ||
+        values(['examId', 'testPaperId', 'tId', 'examRelationId']).some((v) => v !== expected.exam)
+      )
+        return null
+    }
     const paper = unique([
       ...get('testPaperId'),
+      ...get('examRelationId'),
       ...get('examId'),
       ...url.searchParams.getAll('tId'),
       ...url.searchParams.getAll('examId'),
+      ...url.searchParams.getAll('examRelationId'),
     ])
     const attempt = unique([
       ...get('testUserRelationId'),
       ...get('examAnswerId'),
       ...url.searchParams.getAll('examAnswerId'),
+      ...url.searchParams.getAll('examRelationAnswerId'),
+      ...(singleRoute || detailRoute ? url.searchParams.getAll('id') : []),
     ])
-    const label = txt(pick(document, '.examTitle,.exam-title,.paperTitle,.testPaperName,[data-exam-name]'))
+    const label = unique([
+      txt(pick(document, '.examTitle,.exam-title,.paperTitle,.testPaperName,[data-exam-name]')),
+      txt(pick(document, '#fanyaMarking .padlr24 > .h2_subject')),
+      detailRoute && txt(pick(document, '.detailsHead .mark_title')),
+      ...coverNames(),
+    ])
     if (
       (user && user !== request.uid) ||
       [paper, attempt].includes('!') ||
@@ -72,7 +110,37 @@ async (request) => {
   }
   const binding = identity()
   if (binding === null) return { code: 'TARGET_CHANGED' }
+  // A visible Start link does not mean that the learner accepted the notice.
+  // Read the state; only the person using the official window can change it.
+  const needsAcknowledgement = () => {
+    const words = /同意|承诺|已阅读|已知晓/
+    let confirmed = false
+    for (const e of all(document, 'input[type=checkbox],input[type=radio],[role=radio],[role=checkbox]')) {
+      if (!outside(e)) continue
+      const labels = Array.from(e.labels || [])
+      const label = [e.getAttribute('aria-label'), txt(e), ...labels.map(txt), txt(e.closest('label'))]
+      if (e.parentElement && txt(e.parentElement).length <= 180) label.push(txt(e.parentElement))
+      if (!e.required && e.getAttribute('aria-required') !== 'true' && !words.test(label.join(''))) continue
+      const indicator =
+        cover &&
+        e.matches('.face_agreement[role=radio]') &&
+        !e.hasAttribute('aria-checked') &&
+        pick(e, ':scope > i.agree_check.agree_checked')
+      if (e.matches('input') ? !e.checked : e.getAttribute('aria-checked') !== 'true' && !indicator)
+        return true
+      if (visible(e) || labels.some(visible)) confirmed = true
+    }
+    return cover && !confirmed && /我已阅读|我承诺|阅读并同意/.test(txt(document.body).replace(/\s/g, ''))
+  }
+  const coverPrompt = () => {
+    if (!cover) return ''
+    const content = txt(document.body)
+    if (/请完成安全验证|拖动滑块|请完成验证/.test(content)) return '请在官方窗口完成安全验证。'
+    if (/确认进入考试[？?]/.test(content)) return '请在官方窗口核对并确认进入考试。'
+    return ''
+  }
   const verification = () =>
+    !!coverPrompt() ||
     !!pick(
       document,
       '.verify-mask,iframe[src*="captcha"],.captcha:not([hidden]),.faceVerify,.face-verify,.verifyFace,.monitorTip,.verify-code,[data-requires-verification],input[name=verifyCode],input[name=examCode],input[name=captcha]',
@@ -85,11 +153,19 @@ async (request) => {
       'monitorStatus',
       'needVerify',
     ].some((k) => get(k).some((v) => !['0', 'false', '-1'].includes(v))) ||
-    all(document, 'input[type=checkbox]').some(
-      (e) => outside(e) && !e.checked && (e.required || /同意|承诺|已阅读/.test(txt(e.parentElement))),
-    )
-  const trustedButton = (node) => {
-    if (!enabled(node) || !outside(node)) return false
+    needsAcknowledgement()
+  const trustedButton = (node, action) => {
+    // A desktop question owns its navigation strip, outside its title,
+    // answer form, annotations and rich content. Never promote inline links.
+    const nav =
+      singleRoute &&
+      ['next', 'previous'].includes(action) &&
+      node.matches(
+        '#fanyaMarking .marking_content .mark_table > .questionLi.singleQuesId > .nextDiv > a.examQuestionNav',
+      ) &&
+      !node.closest('.mark_name,.stemText,.stem_answer,form,.notice-content,[contenteditable=true]') &&
+      !node.parentElement.parentElement.parentElement.closest(nodes)
+    if (!enabled(node) || (!outside(node) && !nav)) return false
     const href = node.getAttribute('href')
     if (!href || href === '#' || /^javascript:\s*(?:void\s*\(\s*0\s*\))?\s*;?$/i.test(href)) return true
     try {
@@ -99,7 +175,8 @@ async (request) => {
       return false
     }
   }
-  const dialogSel = '[role=dialog],.modal,.popDiv,.popDivBox,.layui-layer,.alertDiv,.popConfirm,.dialog'
+  const dialogSel =
+    '[role=dialog],[role=alertdialog],.maskDiv,.modal,.popDiv,.popDivBox,.layui-layer,.alertDiv,.popConfirm,.dialog'
   const clickables = 'button,a,input[type=button],input[type=submit],[role=button],span[onclick],div[onclick]'
   const names = {
     start: ['开始考试', '进入考试', '继续考试', '开始答题', '继续答题'],
@@ -114,8 +191,12 @@ async (request) => {
   const findControl = (action, root = document) => {
     const a = all(root, clickables).filter(
       (el) =>
-        trustedButton(el) &&
-        names[action].includes(buttonLabel(el)) &&
+        trustedButton(el, action) &&
+        (names[action].includes(buttonLabel(el)) ||
+          (overviewRoute &&
+            action === 'back' &&
+            el.matches('.subNav.top-subNav > a.subBack') &&
+            buttonLabel(el) === '返回')) &&
         (root !== document || !el.closest(dialogSel)),
     )
     return a.length === 1 ? a[0] : null
@@ -127,13 +208,16 @@ async (request) => {
     txt(
       pick(
         document,
-        '#remainTime,.remainTime,#timeRemain,.countDown,.countdown,.timeCount,[data-countdown],#countDown',
+        '#fanyaMarking .padlr24 > .mark_timeDiv,#remainTime,.remainTime,#timeRemain,.countDown,.countdown,.timeCount,[data-countdown],#countDown',
       ),
     )
   const expired = () =>
     /^(?:剩余时间[：: ]*)?0{1,2}:00(?::00)?$/.test(readTimer()) ||
+    /^0+['′]\s*0{1,2}(?:''|[″"])/.test(readTimer()) ||
     get('timeOver').includes('true') ||
-    get('remainTime').some((v) => v === '0')
+    (!readTimer() &&
+      !document.querySelector('#fanyaMarking .mark_timeDiv') &&
+      get('remainTime').some((v) => v === '0'))
   const blocked = () => !valid() || verification() || (!reviewRoute && expired()) || identity() !== binding
   const delay = (ms) => new Promise((done) => setTimeout(done, ms))
   const cleanAnswer = (t) =>
@@ -184,20 +268,47 @@ async (request) => {
         return false
       const href = el.getAttribute('href')
       if (!href || href === '#' || /^javascript:\s*(?:void\s*\(\s*0\s*\))?\s*;?$/i.test(href)) return true
-      const dest = new URL(href, location.href)
-      if (
-        dest.username ||
-        dest.password ||
-        dest.pathname !== '/exam-ans/exam/test/reVersionPaperMarkContentNew'
-      )
-        return false
       const source = new URL(location.href)
-      return ['examId', 'examAnswerId', 'courseId', 'classId', 'cpi'].every((k) => {
-        const values = dest.searchParams.getAll(k)
-        return (
-          values.length <= 1 &&
-          (!values.length || !source.searchParams.has(k) || values[0] === source.searchParams.get(k))
+      const one = (u, name) => {
+        const matches = Array.from(u.searchParams).filter(([k]) => k.toLowerCase() === name.toLowerCase())
+        return matches.length === 1 ? matches[0][1] : null
+      }
+      const safe = (u) => u.origin === location.origin && !u.username && !u.password && !u.hash
+      const has = (u, name) =>
+        Array.from(u.searchParams.keys()).some((k) => k.toLowerCase() === name.toLowerCase())
+      let dest
+      try {
+        dest = new URL(href, location.href)
+      } catch {
+        return false
+      }
+      if (!safe(dest)) return false
+      const course = one(source, 'courseId'),
+        group = one(source, 'classId'),
+        attempt = one(source, 'examAnswerId')
+      if (dest.pathname === '/exam-ans/mycourse/transfer') {
+        if (!course || !group || !attempt || one(dest, 'moocId') !== course || one(dest, 'clazzid') !== group)
+          return false
+        const refer = one(dest, 'refer')
+        if (!refer) return false
+        try {
+          dest = new URL(refer, location.href)
+        } catch {
+          return false
+        }
+        if (
+          !safe(dest) ||
+          one(dest, 'courseId') !== course ||
+          one(dest, 'classId') !== group ||
+          one(dest, 'id') !== attempt
         )
+          return false
+      }
+      if (dest.pathname !== '/exam-ans/exam/test/reVersionPaperMarkContentNew') return false
+      if (has(dest, 'id') && (!attempt || one(dest, 'id') !== attempt)) return false
+      return ['examId', 'examAnswerId', 'courseId', 'classId', 'cpi'].every((k) => {
+        if (!has(dest, k)) return true
+        return !!one(dest, k) && (!has(source, k) || one(dest, k) === one(source, k))
       })
     })
     return controls.length === 1 ? controls[0] : null
@@ -235,9 +346,73 @@ async (request) => {
     }
     return list
   }
+  // innerText alone includes opacity:0 and aria-hidden descendants. Never
+  // return those fragments as marks, comments or released answers.
+  const publishedText = (root) => {
+    if (!visible(root)) return ''
+    if (all(root, '*').every(visible)) return txt(root)
+    const visit = (el) =>
+      Array.from(el.childNodes, (child) => {
+        if (child.nodeType === 3) return child.nodeValue
+        if (child.nodeType !== 1 || !visible(child)) return ''
+        if (child.tagName === 'BR') return ' '
+        return visit(child) + (getComputedStyle(child).display === 'block' ? ' ' : '')
+      }).join('')
+    return norm(visit(root))
+  }
+  const readReport = () => {
+    const headerText = (selectors) => {
+      const values = all(document, selectors).filter((n) => visible(n) && outside(n))
+      return values.length === 1 ? publishedText(values[0]) : ''
+    }
+    const report = {
+      score: headerText(
+        '.examScore,.exam-score,.totalScore,.total-score,.examGrade,.mark_score,.markingScore',
+      ),
+      comment: headerText('.examComment,.exam-comment,.totalComment,.teacherRemark,.teacherComment'),
+      can_review: !!controlForReview(),
+    }
+    // A previous best may differ from the current paper. Never infer a
+    // final result from a partial score, individual marks or a retake link.
+    const current = headerText('.result_Main .result_number,.detailsHead .AnswerCard .achievement')
+    const objective = current.match(/^本次客观题成绩\s*[：:]?\s*(\d+(?:\.\d+)?)\s*分$/)
+    const attempt = current.match(/^本次成绩\s*[：:]?\s*(\d+(?:\.\d+)?)\s*分$/)
+    const final = headerText('.result_Main .last_number,.detailsHead .Finalresult').match(
+      /^最终成绩\s*[：:]?\s*(\d+(?:\.\d+)?)\s*分$/,
+    )
+    if (objective) report.objective_score = objective[1]
+    if (attempt) report.attempt_score = attempt[1]
+    if (final) {
+      report.final_score = final[1]
+      if (!report.score) report.score = final[1] + ' 分'
+    }
+    const retakes = headerText('.result_Main .Retake')
+      .replace(/\s+/g, '')
+      .match(/^本次考试允许重考(\d{1,4})次[，,]已重考(\d{1,4})次(?:重考)?$/)
+    if (retakes && Number(retakes[2]) <= Number(retakes[1])) {
+      report.retakes_allowed = Number(retakes[1])
+      report.retakes_used = Number(retakes[2])
+    }
+    const recordLines = all(document, '.result_Main .result_gray_div > p')
+      .filter((n) => visible(n) && outside(n))
+      .map(publishedText)
+    const record = (pattern) => {
+      const matches = recordLines.map((line) => line.match(pattern)?.[1]).filter(Boolean)
+      return matches.length === 1 ? matches[0] : null
+    }
+    const submitted = record(/^提交时间\s*[:：]\s*(\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}(?::\d{2})?)$/)
+    const duration = record(/^考试用时\s*[:：]\s*(\d{1,7})\s*分钟$/)
+    const method = record(/^提交方式\s*[:：]\s*(学生交卷|自动交卷|系统交卷|系统自动交卷|强制交卷)$/)
+    if (submitted) report.submitted_at = submitted
+    if (duration) report.duration_minutes = Number(duration)
+    if (method) report.submission_method = method
+    const grade = headerText('.detailsHead .resultNum')
+    if (['待批阅', '未批阅', '待批改'].includes(grade)) report.grading = 'pending'
+    return report
+  }
   const fieldText = (root, sel) => {
     const nodes = all(root, sel).filter(visible)
-    return nodes.length === 1 ? txt(nodes[0]) : ''
+    return nodes.length === 1 ? publishedText(nodes[0]) : ''
   }
   function feedback(node, images) {
     // Only selectors within a rendered marking panel. Never read data attributes or scripts for a solution.
@@ -245,13 +420,25 @@ async (request) => {
       const hits = all(node, sel).filter(visible)
       if (hits.length !== 1) return ''
       images.push(...pictureList(hits[0], slot))
-      return txt(hits[0])
+      return publishedText(hits[0])
     }
-    const mine = value('.mark_answer .stuAnswerContent,.newAnswerBx .myAnswer .answerCon', 'mine')
-    const reference = value(
-      '.mark_answer .rightAnswerContent,.newAnswerBx .correctAnswer .answerCon',
-      'reference',
-    )
+    const mineSelector = '.mark_answer .stuAnswerContent,.newAnswerBx .myAnswer .answerCon'
+    const refSelector = '.mark_answer .rightAnswerContent,.newAnswerBx .correctAnswer .answerCon'
+    const parts = (selector, slot) => {
+      const list = all(node, selector).filter(visible)
+      if (
+        list.length < 2 ||
+        list.length > 128 ||
+        !list.every((el) => el.closest('.mark_answer dl.mark_fill'))
+      )
+        return []
+      for (const el of list) images.push(...pictureList(el, slot))
+      return list.map(publishedText)
+    }
+    const mineParts = parts(mineSelector, 'mine')
+    const referenceParts = parts(refSelector, 'reference')
+    const mine = mineParts.length ? mineParts.join(' / ') : value(mineSelector, 'mine')
+    const reference = referenceParts.length ? referenceParts.join(' / ') : value(refSelector, 'reference')
     const score = fieldText(
       node,
       '.mark_answer .mark_score,.mark_answer .stuScore,.newAnswerBx .answerScore,.mark_answer .score',
@@ -261,7 +448,7 @@ async (request) => {
       'comment',
     )
     let analysis = value(
-      '.mark_answer .analysisContent,.mark_answer .answerAnalysis,.newAnswerBx .answerAnalysis .answerCon',
+      '.mark_answer .analysisContent,.mark_answer .answerAnalysis,.newAnswerBx .answerAnalysis .answerCon,.analysisDiv .qtAnalysis',
       'analysis',
     )
     if (!analysis) {
@@ -271,12 +458,20 @@ async (request) => {
       if (rows.length === 1) {
         const el = pick(rows[0], '.status3')
         if (el) {
-          analysis = txt(el)
+          analysis = publishedText(el)
           images.push(...pictureList(el, 'analysis'))
         }
       }
     }
-    return { mine, reference, score, comment, analysis }
+    return {
+      mine,
+      reference,
+      score,
+      comment,
+      analysis,
+      ...(mineParts.length ? { mine_parts: mineParts } : {}),
+      ...(referenceParts.length ? { reference_parts: referenceParts } : {}),
+    }
   }
   function photoControl(node, kind) {
     if (kind !== 'text' && kind !== 'blanks') return { upload: [], answer_media: false, file: null }
@@ -337,10 +532,35 @@ async (request) => {
         node.getAttribute('data') ||
           node.dataset.questionId ||
           node.id.match(/(?:sigleQuestionDiv_|question)([0-9]+)$/)?.[1] ||
+          (review && node.className.match(/(?:^|\s)scroll_(\d+)(?:\s|$)/)?.[1]) ||
           '',
       )
     if (!/^[0-9]{1,24}(?:\.\d{1,3})?$/.test(id)) return null
-    const title = pick(node, titleSelector)
+    const desktop =
+      !review && !childId && node.matches('.questionLi.singleQuesId') && (singleRoute || overviewRoute)
+    const heading =
+      desktop &&
+      node.querySelector(
+        singleRoute ? ':scope > .noSplitBx > .splitS-left > h3.mark_name' : ':scope > h3.mark_name',
+      )
+    // In the single-question layout the *rendered* heading is aria-hidden.
+    // Limit this exception to the visible stem and type in that exact heading.
+    const headingPart = (selector) => {
+      if (!heading || !rendered(heading) || heading.parentElement.closest('[aria-hidden=true]')) return null
+      const parts = all(heading, ':scope > ' + selector).filter(
+        (n) => rendered(n) && !n.matches('[aria-hidden=true]'),
+      )
+      return parts.length === 1 ? parts[0] : null
+    }
+    if (
+      desktop &&
+      singleRoute &&
+      all(node, 'form#submitTest > input[name=questionId]').some((n) => n.value !== id)
+    )
+      return null
+    const title = heading
+      ? headingPart('.stemText')
+      : (review && pick(node, '.mark_name .qtContent')) || pick(node, titleSelector)
     const stem =
       txt(title) ||
       (childId && node.matches('.clozeTextNewQuesItem,.clozeText')
@@ -350,6 +570,7 @@ async (request) => {
     const hidden = (prefix) => fields.find((n) => n.id === prefix + id || n.name === prefix + id)?.value
     const info = norm(
       node.getAttribute('typename') ||
+        txt(headingPart('.colorShallow')) ||
         txt(pick(node, '.colorShallow,.questionType')) ||
         (!review && (hidden('typeName') || hidden('type'))) ||
         '',
@@ -365,7 +586,9 @@ async (request) => {
         ['blanks', /填空|^2$/],
         ['text', /简答|论述|计算|作文|名词解释|^([4-8]|26)$/],
       ].find(([, re]) => re.test(info))?.[0] || 'unsupported'
-    const media = all(node, 'img,audio,video,math,svg').some(visible)
+    const media = all(node, 'img,audio,video,math,svg').some(
+      (el) => !el.closest('.asFlagBtn,.nextDiv,.edui-toolbar,.edui-toolbarbox') && visible(el),
+    )
     const parts = all(node, childSelector)
     const sub = parts.filter((n) => !parts.some((p) => p !== n && p.contains(n)))
     const secret = !!node.querySelector('.font-cxsecret') || /[\uE000-\uF8FF]/.test(stem)
@@ -422,6 +645,7 @@ async (request) => {
     ).filter(visible)
     rows = rows.filter((n) => !rows.some((p) => p !== n && p.contains(n)))
     const picked = [],
+      renderedPicks = [],
       mapping = []
     const options = rows.map((row, i) => {
       const labelEl = pick(row, '[class*="num_option"],[data-option-label],.optionLabel')
@@ -441,11 +665,31 @@ async (request) => {
               ? 'false'
               : ''
           : printed.replace(/[.、．]$/, '').toUpperCase()
-      const text = txt(pick(row, '.answer_p,.option-content,.optionContent,cc')) || txt(row)
+      const body = pick(row, '.answer_p,.option-content,.optionContent,cc')
+      let text = review ? publishedText(body || row) : txt(body) || txt(row)
+      // Marking lists print the label inline. Do not strip a second
+      // label-looking prefix inside the option's own content.
+      if (
+        review &&
+        !body &&
+        row.matches('.qtDetail li') &&
+        /^[A-Z]$/.test(label) &&
+        text[0]?.toUpperCase() === label
+      )
+        text = text.replace(/^[a-z][.、．]\s*/i, '')
       const display = review && !label ? String(i + 1) : label
       images.push(...pictureList(row, 'option:' + display))
       if (!review) {
         const saved = norm(hidden(kind === 'multiple' ? 'answers' : 'answer') || hidden('answer'))
+        // Desktop marks are updated on click; aria and the saved answer
+        // can still describe the previous selection until the next page.
+        if (
+          desktop &&
+          row.matches('.stem_answer .answerBg') &&
+          labelEl?.matches('.check_answer,.check_answer_dx')
+        ) {
+          renderedPicks.push(label)
+        }
         const checked =
           input?.checked ||
           labelEl?.classList.contains('check_answer') ||
@@ -461,6 +705,7 @@ async (request) => {
       }
       return { label: display, text }
     })
+    if (renderedPicks.length) picked.splice(0, picked.length, ...renderedPicks)
     let answer = null
     if (!review) {
       if (['single', 'multiple', 'judge'].includes(kind)) {
@@ -499,7 +744,7 @@ async (request) => {
         kind,
         stem,
         options,
-        blanks: kind === 'blanks' ? rich.length : 0,
+        blanks: kind === 'blanks' ? releasedFeedback?.mine_parts?.length || rich.length : 0,
         answer,
         has_media: media,
         images,
@@ -514,16 +759,55 @@ async (request) => {
       children,
     }
   }
+  // The official preview has visually rendered lists underneath two
+  // aria-hidden layout wrappers. This does not apply to hidden list items,
+  // marks, instructions, solutions or user controls.
+  const sheetVisible = (li) => {
+    if (visible(li)) return true
+    if (
+      !overviewRoute ||
+      !rendered(li) ||
+      !li.matches('#fanyaMarking #rightHeight #topicNumberScroll ul.topicNumber_list > li')
+    )
+      return false
+    for (let n = li; n; n = n.parentElement) {
+      if (n.getAttribute('aria-hidden') === 'true' && !n.matches('#rightHeight,#topicNumberScroll'))
+        return false
+    }
+    return true
+  }
+  const currentAnswer = (li, q) => {
+    if (
+      !singleRoute ||
+      !li.classList.contains('current') ||
+      !q ||
+      ['unsupported', 'compound'].includes(q.kind)
+    )
+      return false
+    return Array.isArray(q.answer)
+      ? q.answer.length > 0 && q.answer.every((v) => !!norm(v))
+      : !!norm(q.answer)
+  }
+  let reason = 'question'
+  const malformed = (value) => {
+    reason = value
+    return null
+  }
   function snapshot() {
     const totalText = txt(pick(document, '.questionCount,.question-count,.totalCount,[data-question-total]'))
-    const count = Number(
-      get('questionCount')[0] ||
-        get('totalNum')[0] ||
-        document.querySelector('[data-question-total]')?.dataset.questionTotal ||
-        totalText.match(/\d+/)?.[0] ||
-        0,
-    )
-    const total = Number.isInteger(count) && count > 0 && count <= 500 ? count : null
+    const info = txt(pick(document, '#fanyaMarking .padlr24 > .mark_info'))
+    const counts = [
+      ...get('questionCount'),
+      ...get('totalNum'),
+      document.querySelector('[data-question-total]')?.dataset.questionTotal,
+      totalText.match(/\d+/)?.[0],
+      info.match(/题量\s*[:：]\s*(\d+)/)?.[1],
+    ]
+      .filter(Boolean)
+      .map(Number)
+      .filter((n) => Number.isInteger(n) && n > 0 && n <= 500)
+    if (new Set(counts).size > 1) return malformed('total')
+    const total = counts[0] ?? null
     const page = {
       phase: 'needs_user',
       notice: '请在官方窗口完成需要本人的操作。',
@@ -538,31 +822,24 @@ async (request) => {
       report: null,
     }
     const fields = new Map()
-    if (verification()) page.notice = '当前需要本人阅读、确认或完成平台验证。'
-    else if (reviewRoute) {
+    if (coverPrompt()) page.notice = coverPrompt()
+    else if (needsAcknowledgement())
+      page.notice = '请本人在官方页面阅读说明并确认。客户端不会代为同意或开考。'
+    else if (verification()) page.notice = '当前需要本人阅读、确认或完成平台验证。'
+    else if (reviewRoute && !released()) {
+      page.notice = '无法从当前页面核实本人的交卷记录，请核对考试列表。'
+    } else if (reviewRoute) {
       page.phase = 'submitted'
       page.remaining = ''
       page.notice = '当前显示交卷结果。分数、试卷和解析以平台分别公布的内容为准。'
-      if (released()) {
-        const headerText = (selectors) => {
-          const values = all(document, selectors).filter((n) => visible(n) && outside(n))
-          return values.length === 1 ? txt(values[0]) : ''
-        }
-        page.report = {
-          score: headerText(
-            '.examScore,.exam-score,.totalScore,.total-score,.examGrade,.mark_score,.markingScore',
-          ),
-          comment: headerText('.examComment,.exam-comment,.totalComment,.teacherRemark,.teacherComment'),
-          can_review: !!controlForReview(),
-        }
-        const items = all(document, nodes).filter(visible)
-        if (items.length > 1000) return null
-        for (const el of items.filter((n) => !items.some((parent) => parent !== n && parent.contains(n)))) {
-          const entry = inspectQuestion(el, '', true)
-          if (!entry || fields.has(entry.question.id)) return null
-          fields.set(entry.question.id, entry)
-          page.questions.push(entry.question)
-        }
+      page.report = readReport()
+      const items = all(document, nodes).filter(visible)
+      if (items.length > 1000) return null
+      for (const el of items.filter((n) => !items.some((parent) => parent !== n && parent.contains(n)))) {
+        const entry = inspectQuestion(el, '', true)
+        if (!entry || fields.has(entry.question.id)) return null
+        fields.set(entry.question.id, entry)
+        page.questions.push(entry.question)
       }
     } else if (request.review_only) {
       page.notice = '当前窗口仅支持回看。未找到可核实的官方结果页。'
@@ -593,7 +870,36 @@ async (request) => {
           document,
           '.answerCard li[data],.answerSheet li[data],.answer-card [data],.answerCard li[data-index],.answerCard [data-question-number],.answerList li[data],#answerCard li[data],.cardList li[data]',
         ).filter((n) => outside(n))
-        if (sheetEls.length && sheetEls.length <= 500) {
+        const sections = all(document, '#rightHeight ul.topicNumber_list').filter(outside)
+        if (sections.length) {
+          if (sections.length > 500) return null
+          const ids = new Set()
+          for (const [index, group] of sections.entries()) {
+            const entries = all(group, ':scope > li')
+            if (!entries.length || entries.length + page.sheet.length > 500) return malformed('section')
+            for (const [local, li] of entries.entries()) {
+              const key = li.getAttribute('data-asq') || li.id.match(/^answerSheet(\d+)$/)?.[1]
+              const ordinal = Number(txt(li).trim().match(/^\d+$/)?.[0])
+              if (!sheetVisible(li)) return malformed('sheet_visibility')
+              if (!/^\d{1,24}$/.test(key) || ids.has(key)) return malformed('sheet_key')
+              if (ordinal !== local + 1) return malformed('sheet_number')
+              ids.add(key)
+              page.sheet.push({
+                number: page.sheet.length + 1,
+                answered: li.classList.contains('active') || currentAnswer(li, fields.get(key)?.question),
+                position: { question_id: key, section: index + 1, ordinal },
+              })
+            }
+          }
+          if (total && total !== ids.size) return malformed('sheet_count')
+          if (page.questions.some((q) => !ids.has(q.id))) return malformed('sheet_question')
+          if (
+            page.questions.length === ids.size &&
+            page.questions.some((q, i) => q.id !== page.sheet[i].position.question_id)
+          )
+            return malformed('sheet_order')
+          // With no independent total we can show the observed rows, not certify a whole paper.
+        } else if (sheetEls.length && sheetEls.length <= 500) {
           const marks = sheetEls.map((n, i) => {
             const number = Number(n.dataset.questionNumber || txt(n).match(/^\d+$/)?.[0] || '')
             const state = (n.getAttribute('class') || '').split(/\s+/)
@@ -627,8 +933,24 @@ async (request) => {
     }
     return { page, fields }
   }
+  if (document.readyState === 'loading') return { code: 'EXAM_BUSY' }
   const before = snapshot()
-  if (!before) return { code: 'EXAM_STRUCTURE' }
+  if (!before)
+    return {
+      code: 'EXAM_STRUCTURE',
+      reason,
+      questions: all(document, nodes).length,
+      marks: all(document, '#rightHeight ul.topicNumber_list > li').length,
+      sections: all(document, '#rightHeight ul.topicNumber_list').length,
+    }
+  if (
+    (overviewRoute || singleRoute) &&
+    before.page.phase !== 'submitted' &&
+    !verification() &&
+    document.querySelector('#fanyaMarking .mark_timeDiv') &&
+    !readTimer()
+  )
+    return { code: 'EXAM_BUSY' }
   if (request.op === 'inspect') return { page: before.page, identity: binding || 'unbound' }
   const same = (x, y) => unchanged({ ...x, remaining: '' }, { ...y, remaining: '' })
   const partSize = 256 * 1024

@@ -180,18 +180,11 @@ final class ExamView {
                     reveal();
                     try{reply(source,new JSONObject().put("opened",true));}
                     catch(JSONException e){reply(source,error());}
-                }else if(stage.equals("list")&&paper&&matchesPage(url)&&java.net.URI.create(LIST).getPath().equals(java.net.URI.create(url).getPath())){
-                    stage="exam";JSONObject source=pending;pending=null;
-                    reveal();
-                    view.evaluateJavascript(source.optString("script"),result->{
-                        if(!window.equals(opened))return;
-                        try{
-                            if(result!=null&&!"null".equals(result)&&!new JSONObject(result).optBoolean("clicked")){
-                                close(source,rejected());return;
-                            }
-                            reply(source,new JSONObject().put("clicked",true));
-                        }catch(JSONException e){reply(source,error());}
-                    });
+                }else if(paper && matchesPage(url) &&
+                         java.net.URI.create(LIST).getPath().equals(java.net.URI.create(url).getPath())){
+                    if(stage.equals("locating"))stage="filterLoaded";
+                    else if(stage.equals("list") || stage.equals("filtered"))
+                        selectExam(view,pending,stage.equals("filtered"));
                 }
             }
         });
@@ -231,6 +224,34 @@ final class ExamView {
             setCookies(opened,rows,0);
         });
         main.postDelayed(()->{if(window.equals(opened)&&pending==job)abort();},50000);
+    }
+    // A search may cause one more main-frame load. Its script can only
+    // check the filter and select the exact row, never submit another search.
+    private void selectExam(WebView view,JSONObject source,boolean filtered){
+        String script=source.optString(filtered ? "filtered_script" : "script");
+        String url=view.getUrl();
+        if(script.isEmpty() || url==null || !matchesPage(url) ||
+           !java.net.URI.create(LIST).getPath().equals(java.net.URI.create(url).getPath())){
+            abort();return;
+        }
+        stage=filtered ? "entering" : "locating";
+        reveal();
+        view.evaluateJavascript(script,result->{
+            if(view!=exam || pending!=source)return;
+            try{
+                JSONObject value=result==null || "null".equals(result) ? new JSONObject() : new JSONObject(result);
+                if(!filtered && Boolean.TRUE.equals(value.opt("searching"))){
+                    if(stage.equals("filterLoaded"))selectExam(view,source,true);
+                    else stage="filtered";
+                    return;
+                }
+                if(Boolean.FALSE.equals(value.opt("clicked"))){abort();return;}
+                stage="exam";pending=null;
+                reply(source,new JSONObject().put("clicked",Boolean.TRUE.equals(value.opt("clicked"))));
+            }catch(JSONException e){
+                stage="exam";pending=null;reply(source,error());
+            }
+        });
     }
     private void setCookies(String opened,JSONArray list,int i){
         if(!window.equals(opened)||pending==null)return;

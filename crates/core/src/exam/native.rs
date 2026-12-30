@@ -10,8 +10,26 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone)]
 pub(crate) struct Tab(Arc<Mutex<ExamTab<Window>>>);
 
+// Mobile only gets one evaluation per document. The first may request
+// a search, but the second may only check the filter and select the row.
+fn locate(row: &Value, mode: &str) -> String {
+    format!(
+        r#"((run,row)=>{{
+        const state=run({{name:row.name,_search:'{mode}'}})
+        if(state.searching===true) return state
+        return state.ready===true ? run(row) : {{clicked:false}}
+    }})(({ENTRY}),{row})"#
+    )
+}
 pub(crate) fn entry(row: &Value) -> String {
-    format!("({ENTRY})({row})")
+    if row["review_only"] == true || row["can_open"] == true {
+        locate(row, "apply")
+    } else {
+        format!("({ENTRY})({row})")
+    }
+}
+pub(crate) fn filtered_entry(row: &Value) -> String {
+    locate(row, "check")
 }
 pub(crate) fn script(input: &Value) -> String {
     format!("({DRIVER})({input})")
@@ -32,6 +50,7 @@ pub(super) fn open(c: &Client<'_>, row: &Value) -> Result {
         id: id.clone(),
         owner: c.who.uid.clone(),
         review_only: row["review_only"] == true,
+        target: json!({"course":row["course_key"],"exam":row["_exam_id"]}),
         bound: None,
     })));
     let _guard = tab.0.lock().map_err(|_| busy())?;

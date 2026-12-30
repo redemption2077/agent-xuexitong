@@ -16,7 +16,7 @@ trap 'rm -rf "$scratch"' EXIT
 app="$scratch/Payload/AgentXuexitong.app"
 target_dir=${CARGO_TARGET_DIR:-"$PWD/target"}
 mkdir -p "$app"
-cargo build --locked --release -p axxt-mobile --target "$rust"
+scripts/build-release-rust.sh -p axxt-mobile --target "$rust"
 cp apps/ios/Info.plist LICENSE THIRD_PARTY.md "$app/"
 if [ "$mode" = device ]; then platform=iPhoneOS; else platform=iPhoneSimulator; fi
 plutil -insert CFBundleSupportedPlatforms -json "[\"$platform\"]" "$app/Info.plist"

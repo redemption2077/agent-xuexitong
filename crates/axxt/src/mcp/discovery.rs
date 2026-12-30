@@ -4,7 +4,7 @@
 use super::*;
 use serde_json::json;
 
-pub(super) const COMPACT: &str = "精简工具目录。先用 ax_guide 按任务关键词查操作，再传 tool 查具体 input_schema。call 是实际 MCP 入口名。有 wrapper 时外层只传 tool 与 args，account_id 等业务参数放在 args 内。确认只允许 ax_confirm 或 ax_batch_confirm，不能包在其他工具里。";
+pub(super) const COMPACT: &str = "精简工具目录。先用 ax_guide 按任务关键词查操作，再传 tool 查具体 input_schema。call 是实际 MCP 入口名。有 wrapper 时外层只传 tool 与 args，account_id 等业务参数放在 args 内。列表里的 detail_tool 如果带 ax_，查询详情时取掉前缀，例如 ax_poll 用 ax_read 调用 poll。确认只允许 ax_confirm 或 ax_batch_confirm，不能包在其他工具里。";
 
 const GROUPS: &[(Access, &str, &str)] = &[
     (
