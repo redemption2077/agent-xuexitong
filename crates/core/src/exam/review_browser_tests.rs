@@ -212,3 +212,51 @@ fn wrong_first_page_cannot_be_bound_to_the_list_target() {
         assert_eq!(run(&mut b, path, args.clone())["code"], "TARGET_CHANGED");
     }
 }
+
+#[test]
+#[ignore = "Private Chromium with redacted accessibility labels and synthetic markup"]
+fn cover_consent_is_a_personal_step_even_when_start_is_visible() {
+    // REAL_REDACTED: the visible student cover had a radio labelled 我已阅读并同意,
+    // an exam name table and an enabled 进入考试 link. HTML variants are SYNTHETIC.
+    let mut b = Browser::launch(false).unwrap();
+    let url = "exam/test/examcode/examnotes?examId=33";
+    let cover = |control: &str| {
+        format!(
+            r#"<table><tr><td>考试名称</td><td>离线试卷</td></tr></table>
+        <p>示例说明</p>{control}<button onclick="window.started=true">进入考试</button>"#
+        )
+    };
+    for control in [
+        r#"<label><input type=radio>我已阅读并同意</label>"#,
+        r#"<input type=radio id=ack><label for=ack>我已阅读并同意</label>"#,
+        r#"<span role=radio aria-label="我已阅读并同意" aria-checked=false>确认</span>"#,
+        r#"<a role=checkbox aria-checked=false>我已阅读并同意</a>"#,
+        r#"<span>我已阅读并同意</span>"#,
+    ] {
+        set(&mut b, &cover(control));
+        let state = inspect(&mut b, url);
+        assert_eq!(state["page"]["phase"], "needs_user", "{control}");
+        assert_eq!(state["page"]["can_start"], false);
+        assert_eq!(
+            b.eval(
+                "()=>!!window.started||!!document.querySelector('input:checked')",
+                Value::Null
+            )
+            .unwrap(),
+            false
+        );
+    }
+    for control in [
+        r#"<label><input type=radio checked>我已阅读并同意</label>"#,
+        r#"<span role=radio aria-label="我已阅读并同意" aria-checked=true>确认</span>"#,
+    ] {
+        set(&mut b, &cover(control));
+        let state = inspect(&mut b, url);
+        assert_eq!(state["page"]["phase"], "instructions");
+        assert_eq!(state["page"]["can_start"], true);
+        assert_eq!(b.eval("()=>!!window.started", Value::Null).unwrap(), false);
+    }
+    let wrong = cover("").replace("离线试卷", "其他考试");
+    set(&mut b, &wrong);
+    assert_eq!(inspect(&mut b, url)["code"], "TARGET_CHANGED");
+}

@@ -39,6 +39,12 @@ async (request) => {
     const set = new Set(values.filter(Boolean))
     return set.size > 1 ? '!' : Array.from(set)[0] || ''
   }
+  const cover = location.pathname === '/exam-ans/exam/test/examcode/examnotes'
+  const coverRows = () =>
+    cover ? all(document, 'tr').filter((row) => outside(row) && visible(row) && row.cells.length === 2) : []
+  const coverNames = () => coverRows()
+    .filter((row) => /^考试名称[：:]?$/.test(txt(row.cells[0])))
+    .map((row) => txt(row.cells[1]))
   function identity() {
     const url = new URL(location.href)
     const user = unique([
@@ -69,7 +75,10 @@ async (request) => {
       ...get('examAnswerId'),
       ...url.searchParams.getAll('examAnswerId'),
     ])
-    const label = txt(pick(document, '.examTitle,.exam-title,.paperTitle,.testPaperName,[data-exam-name]'))
+    const label = unique([
+      txt(pick(document, '.examTitle,.exam-title,.paperTitle,.testPaperName,[data-exam-name]')),
+      ...coverNames(),
+    ])
     if (
       (user && user !== request.uid) ||
       [paper, attempt].includes('!') ||
@@ -82,6 +91,22 @@ async (request) => {
   }
   const binding = identity()
   if (binding === null) return { code: 'TARGET_CHANGED' }
+  // A visible Start link does not mean that the learner accepted the notice.
+  // Read the state; only the person using the official window can change it.
+  const needsAcknowledgement = () => {
+    const words = /同意|承诺|已阅读|已知晓/
+    let confirmed = false
+    for (const e of all(document, 'input[type=checkbox],input[type=radio],[role=radio],[role=checkbox]')) {
+      if (!outside(e)) continue
+      const labels = Array.from(e.labels || [])
+      const label = [e.getAttribute('aria-label'), txt(e), ...labels.map(txt), txt(e.closest('label'))]
+      if (e.parentElement && txt(e.parentElement).length <= 180) label.push(txt(e.parentElement))
+      if (!e.required && e.getAttribute('aria-required') !== 'true' && !words.test(label.join(''))) continue
+      if (e.matches('input') ? !e.checked : e.getAttribute('aria-checked') !== 'true') return true
+      if (visible(e) || labels.some(visible)) confirmed = true
+    }
+    return cover && !confirmed && /我已阅读|我承诺|阅读并同意/.test(txt(document.body).replace(/\s/g, ''))
+  }
   const verification = () =>
     !!pick(
       document,
@@ -95,9 +120,7 @@ async (request) => {
       'monitorStatus',
       'needVerify',
     ].some((k) => get(k).some((v) => !['0', 'false', '-1'].includes(v))) ||
-    all(document, 'input[type=checkbox]').some(
-      (e) => outside(e) && !e.checked && (e.required || /同意|承诺|已阅读/.test(txt(e.parentElement))),
-    )
+    needsAcknowledgement()
   const trustedButton = (node) => {
     if (!enabled(node) || !outside(node)) return false
     const href = node.getAttribute('href')
@@ -548,7 +571,8 @@ async (request) => {
       report: null,
     }
     const fields = new Map()
-    if (verification()) page.notice = '当前需要本人阅读、确认或完成平台验证。'
+    if (needsAcknowledgement()) page.notice = '请本人在官方页面阅读说明并确认。客户端不会代为同意或开考。'
+    else if (verification()) page.notice = '当前需要本人阅读、确认或完成平台验证。'
     else if (reviewRoute) {
       page.phase = 'submitted'
       page.remaining = ''
