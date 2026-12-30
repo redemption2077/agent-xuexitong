@@ -43,7 +43,12 @@ jobs:
           for suite in scripts/test-*-mcp.cjs; do node "$suite"; done
       - name: Check the bundled adapters and student workflows in offline Chrome
         if: runner.os == 'Linux'
+        env:
+          # The image also ships a Chromium snapshot at /usr/bin/chromium.
+          # Use the installed Chrome package for both Rust and Playwright.
+          AXXT_CHROME: /usr/bin/google-chrome
         run: |
+          "$AXXT_CHROME" --version
           npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
           export NODE_PATH="$RUNNER_TEMP/ui/node_modules"
           cargo test --locked -p axxt-core -- --ignored --test-threads=1
