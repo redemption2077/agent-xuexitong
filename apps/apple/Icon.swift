@@ -1,42 +1,47 @@
-// Render the same original vector mark used by the web UI at native icon sizes.
+// The build scripts run from the repository root. Use the original at every size.
 import AppKit
+import ImageIO
 
-func render(_ size: Int, round: Bool, to output: URL) throws {
-    let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
-                        space: CGColorSpaceCreateDeviceRGB(),
-                        bitmapInfo: round ? CGImageAlphaInfo.premultipliedLast.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue)!
-    let scale = CGFloat(size) / 64
-    ctx.scaleBy(x: scale, y: scale)
-    ctx.translateBy(x: 0, y: 64)
-    ctx.scaleBy(x: 1, y: -1)
-    if round {
-        ctx.translateBy(x: 5, y: 5)
-        ctx.scaleBy(x: 54/64, y: 54/64)
-    }
-    ctx.setFillColor(CGColor(red: 0.125, green: 0.333, blue: 0.87, alpha: 1))
-    let r: CGFloat = round ? 14 : 0
-    ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 64, height: 64),
-                       cornerWidth: r, cornerHeight: r, transform: nil))
-    ctx.fillPath()
-    func shape(_ points: [(CGFloat, CGFloat)], color: CGColor) {
-        ctx.setFillColor(color)
-        ctx.addLines(between: points.map { CGPoint(x: $0.0, y: $0.1) })
-        ctx.closePath()
-        ctx.fillPath()
-    }
-    shape([(13,42),(28,16),(36,16),(51,42),(43,47),(32,27),(21,47)],color: CGColor(gray: 1,alpha: 1))
-    shape([(27,46),(32,37),(37,46),(32,50)],color: CGColor(red: 0.63,green: 0.97,blue: 0.8,alpha: 1))
-    let png = NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!
-    try png.write(to: output)
+let file = URL(fileURLWithPath: "icon.png")
+guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+      let icon = CGImageSourceCreateImageAtIndex(source, 0, nil),
+      icon.width == icon.height else {
+    fatalError("Expected a square icon.png at the repository root")
 }
+
 let dir = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+func render(_ size: Int, mac: Bool, name: String) throws {
+    let alpha: CGImageAlphaInfo = mac ? .premultipliedLast : .noneSkipLast
+    let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: alpha.rawValue)!
+    let edge = CGFloat(size)
+    let canvas = CGRect(x: 0, y: 0, width: edge, height: edge)
+    // macOS uses a transparent margin. iOS applies its own mask and requires an opaque PNG.
+    let margin = mac ? edge * 5 / 64 : 0
+    let tile = canvas.insetBy(dx: margin, dy: margin)
+    if mac {
+        let radius = tile.width * 0.22
+        ctx.addPath(CGPath(roundedRect: tile, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.clip()
+    }
+    ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+    ctx.fill(tile)
+    ctx.interpolationQuality = .high
+    ctx.draw(icon, in: tile)
+    let png = NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!
+    try png.write(to: dir.appendingPathComponent(name))
+}
+
 if CommandLine.arguments[1] == "ios" {
-    try render(120, round: false, to: dir.appendingPathComponent("AppIcon60x60@2x.png"))
-    try render(180, round: false, to: dir.appendingPathComponent("AppIcon60x60@3x.png"))
+    for (points, scale) in [(60.0, 2), (60, 3), (76, 1), (76, 2), (83.5, 2)] {
+        let side = String(format: "%g", points)
+        let suffix = scale == 1 ? "" : "@\(scale)x"
+        try render(Int(points * Double(scale)), mac: false, name: "AppIcon\(side)x\(side)\(suffix).png")
+    }
 } else {
-    for n in [16,32,128,256,512] {
-        for s in [1,2] {
-            try render(n*s, round: true, to: dir.appendingPathComponent("icon_\(n)x\(n)\(s == 1 ? "" : "@2x").png"))
+    for n in [16, 32, 128, 256, 512] {
+        for s in [1, 2] {
+            try render(n * s, mac: true, name: "icon_\(n)x\(n)\(s == 1 ? "" : "@2x").png")
         }
     }
 }

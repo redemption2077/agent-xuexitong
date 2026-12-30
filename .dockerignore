@@ -2,6 +2,8 @@
 **
 !Cargo.toml
 !Cargo.lock
+!icon.png
+!crates/axxt/build.rs
 !crates/*/Cargo.toml
 !crates/*/src/**/*.rs
 !crates/core/src/**/*.js
@@ -11,7 +13,6 @@
 !ui/*.js
 !ui/*.css
 !ui/index.html
-!ui/brand.svg
 !ui/vendor/pdfjs/*.mjs
 !ui/vendor/pdfjs/LICENSE
 !LICENSE

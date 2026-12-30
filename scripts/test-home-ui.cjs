@@ -62,6 +62,12 @@ async function verify(browser, url, first, pages, check, width = 1060) {
   try {
     await page.goto(url)
     await page.getByText('今日课表', { exact: true }).first().waitFor()
+    const logo = page.locator('.logo img').first()
+    await logo.evaluate((img) => img.decode())
+    assert.deepEqual(await logo.evaluate((img) => [img.naturalWidth, img.naturalHeight]), [180, 180])
+    for (const rel of ['icon', 'apple-touch-icon']) {
+      assert.equal(await page.locator(`link[rel="${rel}"]`).getAttribute('href'), await logo.getAttribute('src'))
+    }
     const hero = () => page.locator('.hero').innerText()
     if (!first.complete) assert.doesNotMatch(await hero(), /0 份作业待处理|暂无待交作业/)
     await check(page, hero, offsets)

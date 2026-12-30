@@ -86,7 +86,7 @@ const path = {
 }
 const icon = (k) =>
   `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path[k] || path.doc}"/></svg>`
-const brand = `<div class="logo"><img src="/brand.svg" alt=""><div><strong>Agent 学习通</strong><small>Xuexitong</small></div></div>`
+const brand = `<div class="logo"><img src="/icon.png" alt=""><div><strong>Agent 学习通</strong><small>Xuexitong</small></div></div>`
 const heroArt = `<svg class="art" viewBox="0 0 460 172" fill="none" preserveAspectRatio="xMaxYMid meet" aria-hidden="true">
  <defs><linearGradient id="edge" x2="1" y2="1"><stop stop-color="#f7fdff"/><stop offset="1" stop-color="#c6ebff"/></linearGradient>
  <linearGradient id="shade" x2="1" y2="1"><stop stop-color="#9ad2ff"/><stop offset="1" stop-color="#567ad5"/></linearGradient></defs>

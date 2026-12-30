@@ -28,7 +28,10 @@ cp "${CARGO_TARGET_DIR:-$PWD/target}/aarch64-linux-android/release/libaxxt_mobil
 mkdir -p "$scratch/apk/assets/licenses"
 cp LICENSE THIRD_PARTY.md "$scratch/apk/assets/"
 cp licenses/*.txt "$scratch/apk/assets/licenses/"
-aapt2 compile --dir apps/android/res -o "$scratch/res.zip"
+cp -R apps/android/res "$scratch/res"
+mkdir -p "$scratch/res/drawable-nodpi"
+java -Djava.awt.headless=true apps/android/LauncherIcon.java icon.png "$scratch/res/drawable-nodpi/portrait.png"
+aapt2 compile --dir "$scratch/res" -o "$scratch/res.zip"
 aapt2 link -I "$jar" --manifest apps/android/AndroidManifest.xml -o "$scratch/base.apk" "$scratch/res.zip"
 javac -encoding UTF-8 --release 11 -classpath "$jar" -d "$scratch/classes" apps/android/src/org/axxt/client/*.java
 d8 --lib "$jar" --min-api 26 --output "$scratch/apk" "$scratch/classes/org/axxt/client/"*.class

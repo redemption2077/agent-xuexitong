@@ -75,5 +75,13 @@ pub(super) fn routes() -> Router {
         "appearance.css",
         "community.css",
     );
-    assets!(router, "image/svg+xml", "brand.svg")
+    router.route(
+        "/icon.png",
+        get(|| async {
+            (
+                [(header::CONTENT_TYPE, "image/png")],
+                include_bytes!(concat!(env!("OUT_DIR"), "/icon.png")).as_slice(),
+            )
+        }),
+    )
 }

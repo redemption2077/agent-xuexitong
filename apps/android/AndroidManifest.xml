@@ -8,7 +8,7 @@
     <uses-feature android:name="android.hardware.location" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
     <queries><intent><action android:name="android.media.action.IMAGE_CAPTURE"/></intent></queries>
-    <application android:label="Agent 学习通" android:icon="@drawable/mark"
+    <application android:label="Agent 学习通" android:icon="@mipmap/launcher"
         android:allowBackup="false" android:extractNativeLibs="true"
         android:networkSecurityConfig="@xml/network" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <provider android:name=".CaptureProvider" android:authorities="org.axxt.client.capture"
