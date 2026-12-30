@@ -481,7 +481,9 @@ async function go(page) {
     }
     const view = await f[page]()
     if (request !== state.seq) return
-    $('#content').innerHTML = page === 'home' ? view.html : view
+    $('#content').innerHTML = typeof view === 'string' ? view : view.html
+    // Attach handlers before the newly inserted controls can receive input.
+    view.mount?.()
     if (page === 'home') await view.readMore()
   } catch (e) {
     if (request !== state.seq) return

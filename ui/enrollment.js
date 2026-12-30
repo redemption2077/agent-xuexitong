@@ -411,12 +411,12 @@ export function createEnrollmentUI(ctx) {
       $('#en-none').hidden = count > 0
       $('#en-note').hidden = tab !== 'archive'
     }
-    requestAnimationFrame(() => {
+    function mount() {
       if (request !== state.seq || !$('#en-library')) return
       $('#en-search').addEventListener('input', filter)
       $('#en-folder')?.addEventListener('change', filter)
       filter()
-    })
+    }
     const toolbar =
       '<div class="en-toolbar"><label class="en-search">' +
       icon('search') +
@@ -449,7 +449,7 @@ export function createEnrollmentUI(ctx) {
         )
         .join('') +
       '</div>'
-    return (
+    const html =
       '<div id="en-library" class="deck">' +
       toolbar +
       (data.warning ? hint(data.warning) : '') +
@@ -460,7 +460,7 @@ export function createEnrollmentUI(ctx) {
       '<div class="en-rows">' +
       items.map(row).join('') +
       '</div><p id="en-none" class="empty" hidden>此范围内暂无匹配课程</p></section></div>'
-    )
+    return { html, mount }
   }
   function reviewScan(plan) {
     if (plan?.action !== 'course_join' || plan.state !== 'preview' || plan.account_id !== currentId()) {

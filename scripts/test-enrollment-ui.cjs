@@ -95,8 +95,24 @@ async function run(browser, width, readonly = false) {
     await page.goto(url)
     await wait('今日课表')
     await click('我的课程')
+    // SYNTHETIC timing against the DEMO campus. Input may arrive as soon
+    // as the rows are inserted, before the next animation frame.
+    await page.evaluate(() => {
+      const mounted = new MutationObserver(() => {
+        const field = document.querySelector('#en-search')
+        if (!field) return
+        mounted.disconnect()
+        field.value = '张老师'
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+        window.initialMatches = document.querySelectorAll('#en-library .en-row:not([hidden])').length
+        field.value = ''
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      mounted.observe(document.body, { childList: true, subtree: true })
+    })
     await click('课程管理', page.locator('main'))
     await wait('我的课程 6')
+    assert.equal(await page.evaluate(() => window.initialMatches), 1)
     await snap('directory')
     await page.locator('#en-search').fill('张老师')
     assert.equal(await page.locator('.en-row:visible').count(), 1)
