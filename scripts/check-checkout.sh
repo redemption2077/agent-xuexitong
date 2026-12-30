@@ -7,7 +7,9 @@ if [[ -n "$ignored" ]]; then
   printf 'Tracked paths would be ignored on a fresh add:\n%s\n' "$ignored" >&2
   exit 1
 fi
-git ls-files --error-unmatch -- crates/core/src/{profile,messages,inbox}/tests.rs \
+git ls-files --error-unmatch -- icon.png crates/axxt/build.rs apps/apple/Icon.swift \
+  apps/android/LauncherIcon.java apps/android/res/mipmap-anydpi-v26/launcher.xml \
+  crates/core/src/{profile,messages,inbox}/tests.rs \
   crates/core/src/messages/{native.rs,official.js} crates/core/src/exam/fixture.html \
   crates/core/src/chapters/{content,directory,receipts}.rs crates/core/src/chapters_qa.rs \
   crates/core/src/exam/{entry.js,page.js,list.rs,list_tests.rs,review_browser_tests.rs} \

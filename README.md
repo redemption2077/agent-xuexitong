@@ -1,4 +1,4 @@
-# Agent Xuexitong · Agent 学习通
+# <img src="icon.png" width="40" height="40" align="middle" alt=""> Agent Xuexitong · Agent 学习通
 
 用 AI Agent 操作超星学习通。通过 MCP 接入 Codex 等客户端，直接在对话里查课表、整理作业、找课件、看成绩。
 

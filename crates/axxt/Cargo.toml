@@ -27,5 +27,8 @@ axum-server = { version = "0.9", features = ["tls-rustls-ring"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 subtle = "2.6"
 
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [dev-dependencies]
 tempfile.workspace = true
