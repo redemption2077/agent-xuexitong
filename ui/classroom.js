@@ -583,7 +583,7 @@ export function createClassroomUI({
     const prepare = () => preview(tool, collect(false), label)
     return `<div class="row wrap between">${pill(d.questions_hidden ? '平台未回显原题' : '共 ' + d.questions.length + ' 题')}${privacy(d)}</div>
        ${d.description ? '<p class="details">' + esc(d.description) + '</p>' : ''}${d.block_message ? hint(d.block_message) : ''}${nav}
-       ${d.has_draft ? hint('已有个人草稿或附件，暂不覆盖。请先在原课堂核对。') : d.participated ? hint('已有本人参与记录。只有平台实际回显的答案会显示在这里。', 'info') : d.participated === null ? hint('暂时无法核实本人参与记录。') : ''}
+       ${d.has_draft ? hint('已有个人草稿或附件，暂不覆盖。请先在原课堂核对。') : d.participated ? hint(d.answer_visibility === 'not_returned' ? '已有本人参与记录。平台本次没有返回本人答案。' : '已有本人参与记录。只有平台实际回显的答案会显示在这里。', 'info') : d.participated === null ? hint('暂时无法核实本人参与记录。') : ''}
        ${d.questions.map(choose).join('')}${writable && available('check_class_answers') ? btn('检查填写', check, 'btn-outline', 'check') : ''}${writable ? action('核对' + label, prepare) : ''}`
   }
   function rating(a, d) {

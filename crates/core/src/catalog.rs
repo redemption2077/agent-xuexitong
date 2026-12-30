@@ -475,7 +475,7 @@ catalog! {
     ScanInvitation (scan_invitation, Read, true, true, "仅在本人确认来源确实是班级邀请后，使用原始 text 或待交图片 qr_file 核对课程。不会加入，不返回邀请码。") {#[serde(default)] text:String,#[serde(default)] qr_file:String,#[serde(default)] scan_ref:String}
     PrepareScanJoin (prepare_scan_join, Preview, true, true, "使用同一扫码来源和 scan_invitation 的 revision 预览加入一个班级。须展示并取得本人确认后才执行。") {#[serde(default)] text:String,#[serde(default)] qr_file:String,#[serde(default)] scan_ref:String,revision:String}
     PrepareScanLesson (prepare_scan_lesson, Preview, true, true, "预览本人提供的直播、同步课堂或速课原始分享入口。确认后可能产生访问记录，不会自行播放。") {#[serde(default)] text:String,#[serde(default)] qr_file:String,#[serde(default)] scan_ref:String}
-    Poll (poll, Read, true, true, "读取本人课程中投票或问卷的题干、选项和参与状态。") { course: String, activity_id: String }
+    Poll (poll, Read, true, true, "读取本人投票或问卷的题干、选项和参与状态。participated=true 仍可能不回显本人选择，见 answer_visibility。") { course: String, activity_id: String }
     PreparePoll (prepare_poll, Preview, true, true, "预览投票或问卷，以题号为键。多选用选项 value 数组。建议传入刚读到的 revision。") { course: String, activity_id: String, answers: Answers, #[serde(default)] revision:String }
     Chapters (chapters, Read, true, true, "列出课程章节和平台进度。units 按目录顺序保留一级标题及空章，items 为可定位小节，unit_index 从零起，pending_count 仅取明确待做数。请检查 complete。") { course: String }
     Tasks (tasks, Read, true, true, "读取一节的附件与正文概况。content_pages 含正文、插图及链接统计，可能与附件重叠。pending=true 也返回 unknown，不能推断完成。检查 complete、coverage 和 record_issue。本人记录确认的完成项标有 state_source。任务数不表示分值。") { course: String, chapter_id: String, #[serde(default)] pending: bool }
@@ -583,7 +583,7 @@ catalog! {
     Announcements (announcements, Read, true, true, "查询指定课程的公告。") { course: String }
     Exams (exams, Read, true, true, "按 query 查询考试安排及本人作答状态。课程班级看 course_key，唯一定位用 exam_key，完整性看 complete。未公开成绩或回看入口不能推断未交。只查列表。") { #[serde(default)] query: String }
     Mistakes (mistakes, Read, true, true, "课程错题集，可按词与题型过滤。") { course: String, #[serde(default)] query: String, #[serde(default)] question_type: String }
-    Activities (activities, Read, true, true, "查看课堂签到、随堂练习、讨论、投票等活动的编号、参与状态和时间。") { course: String, #[serde(default)] ongoing: bool }
+    Activities (activities, Read, true, true, "查单门课的课堂活动列表。ongoing=false 含历史及预告。status 只表示活动阶段，participated=null 时查本人 attendance 或对应 detail_tool，不能按已结束统计参与。") { course: String, #[serde(default)] ongoing: bool }
     Status (status, Read, false, false, "本机状态。未访问学习通，不代表会话仍有效。") {  }
     Doctor (doctor, Read, false, false, "检查依赖、私有目录和可选浏览器，绝不显示会话内容。") {  }
     LoginQr (login_qr, Session, true, false, "在本人设备上申请临时登录二维码。续登同一身份才设置 renew=true，新身份核实前保留旧会话。向用户展示本地路径，绝不转发二维码。") { #[serde(default)] renew:bool }

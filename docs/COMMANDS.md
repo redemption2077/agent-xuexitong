@@ -12,7 +12,7 @@ macOS 和 Linux 的 CLI 与 MCP 共用 274 个操作。参数后的 ∗ 表示�
 | `axxt account-switch` | `ax_account_switch` | 会话 | `--account-id`∗ | 切换默认账号，已有登录保持不变。已经发起的操作仍属于原账号。 |
 | `axxt accounts` | `ax_accounts` | 查询 | — | 列出本机账号编号、别名和已保存的登录摘要。仅检查本机，没有联网核实有效性。 |
 | `axxt actions` | `ax_actions` | 查询 | `--account-id` `--ticket` | 本机近 30 条操作记录。只读，不会重新发起操作。 |
-| `axxt activities` | `ax_activities` | 查询 | `--account-id` `--course`∗ `--ongoing` | 查看课堂签到、随堂练习、讨论、投票等活动的编号、参与状态和时间。 |
+| `axxt activities` | `ax_activities` | 查询 | `--account-id` `--course`∗ `--ongoing` | 查单门课的课堂活动列表。ongoing=false 含历史及预告。status 只表示活动阶段，participated=null 时查本人 attendance 或对应 detail_tool，不能按已结束统计参与。 |
 | `axxt agenda` | `ax_agenda` | 查询 | `--account-id` `--course` `--from` `--include-done` `--limit` `--offset` `--query` `--sources` `--to` | 按北京时间合并课程、未交作业、考试窗口、课堂活动截止和本机日程。from、to 为含首尾日期的 YYYY-MM-DD，默认从今天起 7 天，最多 92 天。course 用精确 key。查漏项看 undated、errors 和 next_offset。 |
 | `axxt ai-practice` | `ax_ai_practice` | 查询 | `--account-id` `--activity-id` `--course`∗ | 列出课程中的 AI 实践。指定 activity_id 读取本人作答次数、剩余次数、已公布的分数及达标要求。比较分数不代表平台已认定完成。 |
 | `axxt announcements` | `ax_announcements` | 查询 | `--account-id` `--course`∗ | 查询指定课程的公告。 |
@@ -151,7 +151,7 @@ macOS 和 Linux 的 CLI 与 MCP 共用 274 个操作。参数后的 ∗ 表示�
 | `axxt planner-reminders` | `ax_planner_reminders` | 查询 | `--account-id` `--hours` `--limit` | 查当前账号本机已到期及未来 hours 小时内的提醒。默认未来 24 小时，各类最多 limit 项。不启动后台推送。 |
 | `axxt planner-remove` | `ax_planner_remove` | 本机状态 | `--account-id` `--id`∗ `--revision`∗ `--title`∗ | 本人确认后凭当前 id、revision 和完整标题删除一项本机日程，不影响平台。 |
 | `axxt planner-save` | `ax_planner_save` | 本机状态 | `--account-id` `--event`∗ `--id` `--interval-weeks` `--repeat-count` `--revision` | 本机新增或完整修改一项日程，不同步学习通。修改必须原样提供 id 和 revision。新增时 repeat_count 为含首次的总次数，可每隔 interval_weeks 周生成独立事项。 |
-| `axxt poll` | `ax_poll` | 查询 | `--account-id` `--activity-id`∗ `--course`∗ | 读取本人课程中投票或问卷的题干、选项和参与状态。 |
+| `axxt poll` | `ax_poll` | 查询 | `--account-id` `--activity-id`∗ `--course`∗ | 读取本人投票或问卷的题干、选项和参与状态。participated=true 仍可能不回显本人选择，见 answer_visibility。 |
 | `axxt position` | `ax_position` | 查询 | `--account-id` `--point`∗ | 在本机转换用户给出的单个坐标。system 为 wgs84、gcj02 或 bd09，分别对应 GPS、国内常用地图、百度。不会获取当前位置或请求网络。 |
 | `axxt prepare-buzz` | `ax_prepare_buzz` | 预览或打开页面 | `--account-id` `--activity-id`∗ `--course`∗ | 预览参加指定课堂的一次抢答。只报名一次，不代表被选中或获得积分。 |
 | `axxt prepare-chat-create` | `ax_prepare_chat_create` | 预览或打开页面 | `--account-id` `--name`∗ | 预览创建本人拥有的普通群聊，不会邀请成员。 |

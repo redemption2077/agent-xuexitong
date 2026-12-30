@@ -4,6 +4,12 @@
 
 用 `axxt ui --demo` 可以体验下方的课程、账号、发言和答题流程。接入 Agent 时使用 `axxt demo mcp`，同一个进程中的模拟状态会随操作更新。普通 `axxt mcp` 和单项 CLI 命令操作本机保存的实际账号。
 
+## 如何解释历史记录
+
+`ax_classroom` 的 `complete` 只覆盖本次请求的课程批次，`coverage=returned_activity_lists` 表示取到这些课的活动列表。平台没有给出历史总量时，不能据此断言所有历史记录都在列表中。有明确缺页标记时返回不完整错误。已结束不等于本人参加过。
+
+投票详情有本人记录时，`participation_source=student_record` 表示平台返回了本人已提交的记录。`answer_visibility=not_returned` 表示此次响应没有回显本人答案。即使能读到所有题目和选项，也不能倒推本人选择或班级结果。考勤表中的缺失状态按“待核实”处理，教师代签单列。
+
 ## 从 Agent 开始
 
 1. 用 `ax_accounts` 核对账号。单项操作始终传同一个 `account_id`。用 `ax_classroom` 找活动，默认查询十门课。`next_offset` 有值时继续请求下一批课程，检查每批的 `errors`。已知课程也可直接用 `ax_activities`。

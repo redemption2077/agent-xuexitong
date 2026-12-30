@@ -209,6 +209,18 @@ impl Client<'_> {
             return Err(unknown());
         }
         let rows = raw["data"]["activeList"].as_array().ok_or_else(unknown)?;
+        // This route has no general pagination contract. Reject explicit
+        // evidence of truncation before filtering, including on a write recheck.
+        let meta = &raw["data"];
+        require(
+            ["total", "totalCount"]
+                .iter()
+                .all(|key| meta[*key].is_null() || int(&meta[*key]) == Some(rows.len() as i64))
+                && (meta["hasMore"].is_null()
+                    || matches!(string(&meta["hasMore"]).as_str(), "false" | "0")),
+            "INCOMPLETE",
+            "课堂列表还有未读取的记录，不能核实当前活动。",
+        )?;
         // Empty-id non-interactive headers (e.g. task collections) cannot be submitted.
         let mut items = vec![];
         for row in rows {
@@ -292,7 +304,7 @@ impl Client<'_> {
         });
         let next = q.offset.saturating_add(q.limit);
         Ok(
-            json!({"items":items,"errors":errors,"total_courses":courses.len(),
+            json!({"items":items,"errors":errors,"total_courses":courses.len(),"coverage":"returned_activity_lists",
             "next_offset":(next<courses.len()).then_some(next),
             "complete":errors.is_empty()&&q.offset==0&&next>=courses.len()}),
         )
