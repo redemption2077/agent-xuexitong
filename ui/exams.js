@@ -49,6 +49,8 @@ export function createExamUI({
     exam_save: '确认暂存',
     exam_submit: '确认交卷',
   }
+  // Empty selects the list, null asks the server to locate the single
+  // current window. A concrete ID is required for subsequent reloads.
   let current = '',
     dirty = false,
     owner = ''
@@ -333,9 +335,8 @@ export function createExamUI({
       available('exam_paper')
         ? btn(
             '继续当前考试',
-            async () => {
-              const p = await call('exam_paper')
-              current = p.window_id
+            () => {
+              current = null
               return go('exam')
             },
             'text',
@@ -476,8 +477,15 @@ export function createExamUI({
       owner = currentId()
       dirty = false
     }
-    if (!current) return exams()
-    const paper = await call('exam_paper', { window_id: current })
+    if (current === '') return exams()
+    const seq = state.seq
+    const requested = current
+    const account = owner
+    const paper = await call('exam_paper', requested ? { window_id: requested } : {}, account)
+    if (seq !== state.seq || currentId() !== account || current !== requested) return ''
+    if (!paper.window_id || (requested && requested !== paper.window_id))
+      throw new Error('考试窗口已经变化，请核对当前窗口。')
+    current = paper.window_id
     return render(paper)
   }
   return {
