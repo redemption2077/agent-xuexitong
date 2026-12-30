@@ -92,14 +92,14 @@
 
 可批量预览 `prepare_checkin`（签到或签退）、`prepare_poll`（投票或问卷）、`prepare_class_quiz`、`prepare_class_form`、`prepare_rating`、`prepare_buzz`、`prepare_discussion`、`prepare_homework`、`prepare_quiz`、`prepare_group_submit`。同一账号的相同目标、同一小组的共同提交，在一个批次中只能出现一次。
 
-每项的 `args` 沿用单项工具定义，不能再次指定 `account_id`。嵌套批次、直接 `confirm`、登录或账号管理、任意命令、文件下载及开考、答题、交卷均不接受。若工具类型或参数格式不符合要求，整份请求会在执行第一项前被拒绝。
+每项的 `args` 沿用单项工具定义，不能再次指定 `account_id`。作业和章节测验均须传入对应账号刚读到的 `revision`，不可跨账号复用。嵌套批次、直接 `confirm`、登录或账号管理、任意命令、文件下载及独立考试的开考、答题、交卷均不接受。若工具类型或参数格式不符合要求，整份请求会在执行第一项前被拒绝。
 
 ## 如何看结果
 
 - `items[index]` 保留输入顺序，`index` 从 0 开始。查询结果在 `result`，错误在 `error`。有漏查时 `complete=false`，查看各项的 `errors` 和 `next_offset`。全部查询失败时返回 `BATCH_FAILED` 和逐项原因。
 - 预览全部成功才返回 `status=pending` 和整批 `target`。任一项预览失败，其他已生成项会取消。新预览可使旧的同目标单项预览失效。
 - `expires_at` 是 Unix 秒，取各项最早的失效时间，整批最多十分钟。抢答、二维码和短期定位可能更早过期。确认前会核对登录会话、账号别名、项目顺序和内容。任一预览已被替换或失效时，整批不会开始。
-- 确认后按顺序逐项执行，已发送的操作无法回滚。只有 `verified` 表示平台记录已核实，`accepted` 仅表示已受理，例如草稿暂存。`completed` 表示各项都已受理或核实。已知的 `rejected`、`stale`、`failed` 会单独标明，其余独立项目仍可继续。整批部分成功时返回 `BATCH_PARTIAL`。
+- 确认后按顺序逐项执行，已发送的操作无法回滚。`completed` 表示各项均已处理。对作业和章节测验，`accepted` 仅表示暂存已受理，`recorded` 表示平台记录了交卷，`verified` 才表示逐项核对一致。见[回执字段](COURSEWORK.md#作业与章节测验回执)。已知的 `rejected`、`stale`、`failed` 会单独标明，其余独立项目仍可继续。整批部分成功时返回 `BATCH_PARTIAL`。
 - 遇到 `uncertain` 会立刻停止后续项目并标记为 `skipped`。断线后只查 `batch_status` 和对应账号的 `actions`，再核对平台记录，切勿重发。中断的批次不会自动恢复。即使 `ok=false`，也要查看 `data.items` 中保留的回执。
 - 批次记录仅保存账号编号、工具名、时间、状态，以及待确认期间需要的票据和校验摘要。单项待执行内容沿用各账号的私有操作记录。状态查询不返回正文或确认目标。丢失完整预览时请取消并重新预览。最多保留 20 个待确认批次，已结束批次在后续写入时清理到最近七天、最多 30 条。
 

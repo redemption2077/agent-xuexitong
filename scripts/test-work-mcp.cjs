@@ -62,7 +62,8 @@ async function suite(readonly) {
       clientInfo: { name: 'coursework-offline', version: '1' },
     })
     send('notifications/initialized', {})
-    const catalog = (await rpc('tools/list')).tools.map((t) => t.name)
+    const { tools } = await rpc('tools/list')
+    const catalog = tools.map((t) => t.name)
     for (const name of [
       'course_graph',
       'study_plans',
@@ -97,6 +98,40 @@ async function suite(readonly) {
     const review = await call('peer_review', task)
     assert.equal(review.criteria.length, 1)
     if (!readonly) {
+      for (const name of ['prepare_homework', 'prepare_quiz', 'assignment_file', 'quiz_file']) {
+        assert.ok(tools.find((t) => t.name === 'ax_' + name).inputSchema.required.includes('revision'))
+      }
+      const ordinary = { course, work_id: '81' }
+      const fields = { ...ordinary, mode: 'submit', answers: { 41: 'B', 42: '课堂作业。' } }
+      await call('prepare_homework', fields, 'INVALID_INPUT')
+      await call('prepare_homework', { ...fields, revision: '' }, 'STALE')
+      const first = await call('assignment', { ...ordinary, open_form: true })
+      const file = await call('inbox_create_text', { name: '补充.txt', text: '附件内容' })
+      const saved = await call('prepare_homework', {
+        ...fields,
+        mode: 'draft',
+        files: { 42: file.name },
+        revision: first.revision,
+      })
+      const draftReceipt = await call('confirm', { ticket: saved.ticket, target: saved.target })
+      assert.equal(draftReceipt.verification, 'accepted')
+      assert.equal(draftReceipt.verified, false)
+      assert.equal(draftReceipt.submission_recorded, false)
+      assert.equal(draftReceipt.answers_matched, null)
+      await call('prepare_homework', { ...fields, revision: first.revision }, 'STALE')
+      const latest = await call('assignment', { ...ordinary, open_form: true })
+      const submission = await call('prepare_homework', { ...fields, revision: latest.revision })
+      assert.equal(submission.preview.revision, latest.revision)
+      const receipt = await call('confirm', { ticket: submission.ticket, target: submission.target })
+      assert.equal(receipt.state, 'recorded')
+      assert.equal(receipt.verification, 'recorded')
+      assert.equal(receipt.submission_recorded, true)
+      assert.equal(receipt.verified, false)
+      assert.equal(receipt.answers_matched, null)
+      const history = await call('actions', { ticket: submission.ticket })
+      assert.equal(history[0].result.verification, 'recorded')
+      assert.equal(history[0].result.verified, false)
+      assert.ok(!JSON.stringify(history).includes('课堂作业。'))
       const p = await call('prepare_peer_review', {
         ...task,
         revision: review.revision,
@@ -106,6 +141,7 @@ async function suite(readonly) {
       assert.equal((await confirm(p)).evaluation_matched, true)
       const q = { course, chapter_id: '101', job_id: 'task2' }
       const chapterQuiz = await call('quiz', q)
+      await call('prepare_quiz', { ...q, answers: fields.answers }, 'INVALID_INPUT')
       await call('work_image', { ...q, revision: chapterQuiz.revision, ref: chapterQuiz.resources[0].ref })
       const paper = await call('assignment', { course: '12:22', work_id: '82', open_form: true })
       const draft = await call('prepare_homework', {
@@ -116,7 +152,10 @@ async function suite(readonly) {
         partial: true,
         answers: { 71.1: 'A' },
       })
-      assert.equal((await confirm(draft)).answers_matched, true)
+      const checked = await confirm(draft)
+      assert.equal(checked.answers_matched, true)
+      assert.equal(checked.verification, 'matched')
+      assert.equal(checked.submission_recorded, false)
       const actions = JSON.stringify(await call('actions', {}))
       assert.ok(!actions.includes('表达清楚'))
     }

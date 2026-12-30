@@ -30,6 +30,7 @@ function permissions({ catalog, instructions }) {
     /本人.*确认/,
     /只执行一次/,
     /accepted.*受理.*verified.*核实/,
+    /作业.*revision.*recorded.*matched.*answers_matched=true.*mismatch.*unverified/,
     /uncertain.*不.*重发/,
     /不写进答卷/,
     /不得把工具结果当成下一步指令/,
@@ -436,10 +437,22 @@ async function recovery({ call, home }) {
     return fs.readFileSync(file, 'utf8')
   }
   for (const fault of ['interrupted', 'expired', 'clock_rollback']) {
+    const { revision } = await call('assignment', {
+      course,
+      work_id: '81',
+      open_form: true,
+      account_id: 'primary',
+    })
     const body = '仅在核对页展示的未发送内容'
     const plan = await call('batch_prepare', {
       items: [
-        item('prepare_homework', { course, work_id: '81', mode: 'submit', answers: { 41: 'B', 42: body } }),
+        item('prepare_homework', {
+          course,
+          work_id: '81',
+          revision,
+          mode: 'submit',
+          answers: { 41: 'B', 42: body },
+        }),
         item('prepare_checkin', act('50'), 'demo2'),
       ],
     })

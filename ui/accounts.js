@@ -445,6 +445,7 @@ export function createAccountsUI({
     running: '执行中',
     completed: '已处理',
     verified: '已核实',
+    recorded: '平台已记录，答案未核实',
     accepted: '已受理，待核实',
     partial: '部分完成',
     cancelled: '已取消',
@@ -1074,7 +1075,11 @@ export function createAccountsUI({
       .map((r) => {
         const a = accounts.find((a) => a.id === r.account_id)
         const e = batch?.entries?.[r.index]
-        const info = r.result?.message || r.error?.message || r.error?.code || ''
+        const reason = {
+          ANSWER_MISMATCH: '核对失败，请核对平台的逐题记录。',
+          ACK_ONLY: '请求已受理，尚未核实交卷记录。',
+        }
+        const info = r.result?.message || r.error?.message || reason[r.error?.code] || r.error?.code || ''
         const target =
           r.result?.target ||
           r.preview?.target ||
@@ -1087,7 +1092,8 @@ export function createAccountsUI({
       })
       .join('')
   }
-  const needsCheck = (data) => data.items.some((r) => ['running', 'accepted', 'uncertain'].includes(r.status))
+  const needsCheck = (data) =>
+    data.items.some((r) => ['running', 'recorded', 'accepted', 'uncertain'].includes(r.status))
   const verify = () => hint('有操作未核实，请先核对平台记录，勿重复提交。')
   const checkReceipt = () =>
     run('正在读取批次状态…', async () => {

@@ -40,7 +40,7 @@ pub(crate) fn markup(url: &Url, name: &str, image: bool) -> Result<String> {
     })
 }
 
-pub(super) fn split(raw: &str) -> Option<(String, Vec<SavedFile>)> {
+pub(crate) fn split(raw: &str) -> Option<(String, Vec<SavedFile>)> {
     static FILE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)<p>\s*(?:<a href="([^"]+)" target="_blank" rel="noopener">([^<]+)</a>|<img src="([^"]+)" alt="([^"]+)"\s*/?>)\s*</p>\s*$"#).unwrap()
     });

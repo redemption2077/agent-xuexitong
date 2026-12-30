@@ -527,10 +527,23 @@ async fn mcp_batches_stay_bound_and_return_structured_errors() {
             }),
         )
     };
+    let mut revisions = serde_json::Map::new();
+    for account in ["primary", "demo2"] {
+        let r = body(call(
+            "assignment",
+            json!({"account_id":account,"course":"11:21","work_id":"81","open_form":true}),
+        ))
+        .await;
+        let rev = &r["result"]["structuredContent"]["data"]["revision"];
+        assert!(rev.is_string());
+        revisions.insert(account.to_string(), rev.clone());
+    }
+    assert_ne!(revisions["primary"], revisions["demo2"]);
     let item = |account: &str| {
+        let revision = revisions.get(account).unwrap_or(&revisions["primary"]);
         json!({
             "account_id":account,"tool":"prepare_homework",
-            "args":{"course":"11:21","work_id":"81","mode":"submit","answers":{"41":"B","42":"演示"}}
+            "args":{"course":"11:21","work_id":"81","revision":revision,"mode":"submit","answers":{"41":"B","42":"演示"}}
         })
     };
     let invalid = body(call(

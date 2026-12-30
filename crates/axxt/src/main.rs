@@ -59,6 +59,14 @@ fn parse(spec: &Tool, args: &[String]) -> Result {
             match kind {
                 "string" => json!(text),
                 "integer" => json!(text.parse::<u64>().map_err(|_| invalid())?),
+                // Optional enums use type ["string", "null"]. Accept their
+                // literal CLI spelling as well as the original JSON syntax.
+                _ if def["enum"].as_array().is_some_and(|values| {
+                    values.iter().any(|v| v.as_str() == Some(text.as_str()))
+                }) =>
+                {
+                    json!(text)
+                }
                 _ => {
                     let input = if text == "-" {
                         read_stdin()?
@@ -317,6 +325,63 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod account_tests {
     use super::*;
+
+    #[test]
+    fn coursework_flags_carry_the_displayed_revision_and_explicit_save_mode() {
+        let core = Core::demo().unwrap();
+        for (name, read, fields, flags) in [
+            (
+                "prepare_homework",
+                "assignment",
+                json!({"course":"11:21","work_id":"81","open_form":true}),
+                vec!["--course", "11:21", "--work-id", "81"],
+            ),
+            (
+                "prepare_quiz",
+                "quiz",
+                json!({"course":"11:21","chapter_id":"101","job_id":"task2"}),
+                vec![
+                    "--course",
+                    "11:21",
+                    "--chapter-id",
+                    "101",
+                    "--job-id",
+                    "task2",
+                ],
+            ),
+        ] {
+            let spec = tools().iter().find(|t| t.name == name).unwrap();
+            let form = core.call(read, fields);
+            let revision = form["data"]["revision"].as_str().unwrap();
+            for mode in ["draft", "submit"] {
+                let mut args: Vec<_> = flags.iter().map(|s| s.to_string()).collect();
+                args.extend(
+                    ["--mode", mode, "--answers", r#"{"41":"B","42":"举例。"}"#].map(String::from),
+                );
+                assert_eq!(
+                    core.call(name, parse(spec, &args).unwrap())["error"]["code"],
+                    "INVALID_INPUT"
+                );
+                args.extend(["--revision", revision].map(String::from));
+                let plan = core.call(name, parse(spec, &args).unwrap());
+                assert_eq!(plan["data"]["preview"]["revision"], revision);
+                assert_eq!(
+                    plan["data"]["action"],
+                    if mode == "draft" {
+                        "draft"
+                    } else if name == "prepare_quiz" {
+                        "quiz"
+                    } else {
+                        "submit"
+                    }
+                );
+                assert_eq!(
+                    core.call("cancel", json!({"ticket":plan["data"]["ticket"]}))["ok"],
+                    true
+                );
+            }
+        }
+    }
 
     #[test]
     fn local_account_selection_is_explicit_and_unique() {

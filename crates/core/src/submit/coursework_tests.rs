@@ -197,7 +197,7 @@ fn resumed_draft_preserves_an_existing_attachment_without_resending_its_link_in_
         &c,
         "prepare_homework",
         json!({"course":"11:21","work_id":"81",
-        "answers":{"41":"B","42":"课堂观察"},"files":{"42":file["name"]}}),
+        "revision":get(&c,"assignment",json!({"course":"11:21","work_id":"81","open_form":true}))["revision"],"answers":{"41":"B","42":"课堂观察"},"files":{"42":file["name"]}}),
     );
     assert_eq!(confirm(&c, &p)["state"], "accepted");
     let view = get(
@@ -224,7 +224,10 @@ fn resumed_draft_preserves_an_existing_attachment_without_resending_its_link_in_
     );
     assert!(!plan.to_string().contains("demo-uploaded"));
     let done = confirm(&c, &plan);
-    assert_eq!(done["state"], "verified");
+    assert_eq!(done["state"], "recorded");
+    assert_eq!(done["submission_recorded"], true);
+    assert_eq!(done["verified"], false);
+    assert_eq!(done["verification"], "recorded");
     assert!(done["answers_matched"].is_null());
     let reviewed = get(&c, "work_review", json!({"course":"11:21","work_id":"81"}));
     let saved = reviewed["questions"][1]["my_answer"].as_str().unwrap();

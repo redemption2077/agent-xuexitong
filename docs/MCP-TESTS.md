@@ -16,6 +16,8 @@ node scripts/test-student-mcp.cjs
 
 [课堂、账号与批量操作](../scripts/test-classroom-mcp.cjs)检查初始化、权限和课堂流程，也为[跨模块学生端测试](../scripts/test-student-mcp.cjs)提供协议客户端。两份脚本都能独立运行。
 
+专项复核可用 `node scripts/test-work-mcp.cjs` 检查作业版本必填、旧版本拒绝、带附件的回执和历史记录。用 `node scripts/test-discovery-mcp.cjs` 检查完整、精简及两种只读目录，包含精简入口的作业预览和草稿版本失效。测试都只在离线演示中操作。
+
 | 场景 | 实际检查 |
 | --- | --- |
 | 协议和权限 | 核对必填字段、权限标注、请求编号、文本与结构化结果、错误标志及退出状态。对照完整目录检查只读模式，验证写入工具直接调用和混入批量查询都被拒绝。 |

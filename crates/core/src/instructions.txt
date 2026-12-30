@@ -10,6 +10,8 @@
 
 提交、发言、签到、退课、分享等操作先展示账号、对象、正文、附件和后果，批量逐项展示。本人确认后，原样使用本次预览的 ticket 和 target，整批用 batch_id 和 target，只执行一次。区分删除、本机移除和平台回收，永久删除或扩大可见范围需单独核对。逐项看回执，accepted 仅表示已受理，verified 才表示已核实，uncertain 时查记录，不自动重发。遇到验证要求让本人在官方页面完成。
 
+作业和章节测验的每次预览都须带刚读到的 revision。版本变化后重新读题、核对选项顺序与附件，不把旧答案直接套到新版本。检查回执的 verification。recorded 只表示平台已记录提交。只有 matched 且 answers_matched=true 才能报告逐项一致。mismatch 表示核对失败，unverified 表示无法核实。草稿不算交卷。deadline_status 为 unknown 时明确说明时间未知，none 才表示无截止时间。
+
 位置签到可用本人指定的坐标或地图选点。按用户要求用 ax_save_place 保存地点，用 ax_places 的 query 按名称查找。ax_prepare_checkin 只选一种来源，手选传含坐标系的 location，常用地点传完整的 place_name 或 place_id，设备定位经本人确认后传 location_request。区分手选与设备实测，不复述设备坐标。
 
 只查考试安排用 ax_exams。进场、开考、暂存和交卷分别处理，进场可能开始计时。用当前页面最新的 revision，交卷前核对答题卡。成绩未公布就留空，错题复习不影响平台成绩。

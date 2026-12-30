@@ -17,7 +17,7 @@ macOS 和 Linux 的 CLI 与 MCP 共用 274 个操作。参数后的 ∗ 表示�
 | `axxt ai-practice` | `ax_ai_practice` | 查询 | `--account-id` `--activity-id` `--course`∗ | 列出课程中的 AI 实践。指定 activity_id 读取本人作答次数、剩余次数、已公布的分数及达标要求。比较分数不代表平台已认定完成。 |
 | `axxt announcements` | `ax_announcements` | 查询 | `--account-id` `--course`∗ | 查询指定课程的公告。 |
 | `axxt assignment` | `ax_assignment` | 预览或打开页面 | `--account-id` `--course`∗ `--open-form` `--work-id`∗ | 查看作业要求、题号、本人草稿和附件。open_form 为真会打开作答页，可能记录开始时间。使用返回的 revision 核对题图和答案。 |
-| `axxt assignment-file` | `ax_assignment_file` | 本机文件 | `--account-id` `--course`∗ `--open-form` `--ref`∗ `--revision` `--work-id`∗ | 按 assignment 返回的 ref 下载一份本人可见的教师附件或题图。建议同时带上 revision。 |
+| `axxt assignment-file` | `ax_assignment_file` | 本机文件 | `--account-id` `--course`∗ `--open-form` `--ref`∗ `--revision`∗ `--work-id`∗ | 按 assignment 返回的 ref 下载一份本人可见的教师附件或题图。必须传同次读取的 revision。 |
 | `axxt attendance` | `ax_attendance` | 查询 | `--account-id` `--course`∗ | 查看本人指定课程的考勤记录和状态汇总。只统计已返回的记录，完整性见 complete。 |
 | `axxt batch-cancel` | `ax_batch_cancel` | 本机状态 | `--batch-id`∗ | 取消整个待确认批次，不能撤回已执行的操作。 |
 | `axxt batch-confirm` | `ax_batch_confirm` | 执行操作 | `--batch-id`∗ `--target`∗ | 严格按已展示并经本人明确同意的批次顺序执行一次，原样提供 batch_id 与 target。逐项核对结果，不得重发未知结果。 |
@@ -32,7 +32,7 @@ macOS 和 Linux 的 CLI 与 MCP 共用 274 个操作。参数后的 ∗ 表示�
 | `axxt book-trial` | `ax_book_trial` | 查询 | `--account-id` `--book-id`∗ `--revision`∗ | 用 book_detail 的书号和 revision 核对官方阅读入口，返回公开阅读页供本人打开。可读范围由超星决定。不会借书、下载原书或回报课程进度。 |
 | `axxt book-update` | `ax_book_update` | 本机状态 | `--account-id` `--action`∗ `--book-id`∗ `--note` `--page` `--revision`∗ | 更新本机书架，使用 bookshelf 返回的书号和 revision。progress 记录页码，bookmark 新增或修改页码和备注，unbookmark 删该页书签，remove 移除全书及其记录。不会修改课程或校馆信息。 |
 | `axxt bookshelf` | `ax_bookshelf` | 查询 | `--account-id` `--query` | 本机当前账号的书架、书签、最近 100 条手记阅读进度及手动登记的还书清单。query 可查书名、作者、书签备注或馆名。与校馆无同步。 |
-| `axxt brief` | `ax_brief` | 查询 | `--account-id` `--limit` `--offset` | 今日课程、近期未读通知和分批未交作业。部分来源失败时保留其他数据并返回原因。 |
+| `axxt brief` | `ax_brief` | 查询 | `--account-id` `--limit` `--offset` | 今日课程、近期未读通知和分批未交作业。homework.complete=false 时检查 errors 和 next_offset，用 deadlines 续查，不能据此断言没有待办。 |
 | `axxt buzz` | `ax_buzz` | 查询 | `--account-id` `--activity-id`∗ `--course`∗ | 查看抢答问题、本人参与状态和已公布的本人结果，不参与抢答。 |
 | `axxt cancel` | `ax_cancel` | 本机状态 | `--account-id` `--ticket`∗ | 取消未执行的预览，不能撤回已发出的请求。 |
 | `axxt cancel-transfer` | `ax_cancel_transfer` | 本机状态 | `--account-id` `--request-id`∗ | 取消待处理的设备请求或撤销未使用的当次定位。 |
@@ -62,7 +62,7 @@ macOS 和 Linux 的 CLI 与 MCP 共用 274 个操作。参数后的 ∗ 表示�
 | `axxt course-library` | `ax_course_library` | 查询 | `--account-id` `--folder-id` `--query` | 查看本人学生课程、文件夹、置顶、结束、个人归档与可用操作。query 可查课程、教师、学校、班级或 key。folder_id=-1 为未分类。complete=false 时不要推断缺课。 |
 | `axxt course-square` | `ax_course_square` | 查询 | `--account-id` `--category-id` `--kind` `--page` `--query` `--source` | 匿名浏览学银慕课、超星选修课目录或检索英文课程。source 选 xueyin、elective 或 english。学银中文关键词和分类浏览分开使用，分类可选 kind 和 category_id。page 从 1 开始。仅填写公开关键词，不传账号或邀请码。 |
 | `axxt courses` | `ax_courses` | 查询 | `--account-id` `--query` | 学生课程列表。key 是课程与班级复合编号，后续命令优先使用 key。archived 只表示本机收起。 |
-| `axxt deadlines` | `ax_deadlines` | 查询 | `--account-id` `--course` `--limit` `--offset` | 未交作业截止时间。跨课程分批查询，明确返回失败课程、未知时间和下一页。 |
+| `axxt deadlines` | `ax_deadlines` | 查询 | `--account-id` `--course` `--limit` `--offset` | 分批查询未交作业。deadline_status 为 known、none（无截止）或 unknown（时间待核实）。按 next_offset 继续，核对各页 page_complete、errors 和相同的 course_scope。 |
 | `axxt delivery-decide` | `ax_delivery_decide` | 本机状态 | `--account-id` `--decision`∗ `--delivery-id`∗ `--sha256`∗ | 仅在本人明确同意后，按交接记录的 delivery_id 和 file.sha256 作决定。accept 同意接收配对端文件，decline 拒绝，cancel 取消本机发出的邀请。不提交到平台。 |
 | `axxt delivery-offer` | `ax_delivery_offer` | 本机状态 | `--account-id` `--confirmation` `--device-id`∗ `--offline-id`∗ | 向本人配对设备提供一份已校验的离线资料，最多 32 MiB。先省略 confirmation 核对设备和文件，得到本人授权后再原样传入 confirmation、device_id 和 offline_id。接收端同意前不传文件。 |
 | `axxt delivery-status` | `ax_delivery_status` | 查询 | `--account-id` `--delivery-id` | 当前账号的双向文件交接记录与进度。省略 delivery_id 查看最近记录。仅 received 表示接收方已核对完成。 |
@@ -204,7 +204,7 @@ macOS 和 Linux 的 CLI 与 MCP 共用 274 个操作。参数后的 ∗ 表示�
 | `axxt prepare-group-reply` | `ax_prepare_group_reply` | 预览或打开页面 | `--account-id` `--group-id`∗ `--message`∗ `--page` `--query` `--revision`∗ `--topic-id`∗ | 预览以本人身份公开回复已核对的学习小组主话题。revision 必须来自 group_topic，沿用原 page 和 query。 |
 | `axxt prepare-group-submit` | `ax_prepare_group_submit` | 预览或打开页面 | `--account-id` `--activity-id`∗ `--course`∗ `--file` `--revision`∗ `--text`∗ | 预览填入正文及可选的单个本人待交文件 file（最大 8 MiB）并点击一次首次提交。会影响全组，文件可能立即上传。回查本人正文及附件摘要才算核实。 |
 | `axxt prepare-group-topic` | `ax_prepare_group_topic` | 预览或打开页面 | `--account-id` `--group-id`∗ `--message`∗ `--revision`∗ `--title`∗ | 预览在已加入的学习小组公开发布纯文本话题。须带 group_topics 返回的 revision，确认前核对账号、可见范围和全文。 |
-| `axxt prepare-homework` | `ax_prepare_homework` | 预览或打开页面 | `--account-id` `--answers`∗ `--course`∗ `--files` `--mode` `--partial` `--revision` `--work-id`∗ | 预览本人作业，默认暂存。小题使用返回的 id，选择题用显示字母，填空和连线用字符串数组。files 为题号到待交文件名。暂存部分答案须 partial=true，部分暂存或复合题须带 revision。 |
+| `axxt prepare-homework` | `ax_prepare_homework` | 预览或打开页面 | `--account-id` `--answers`∗ `--course`∗ `--files` `--mode` `--partial` `--revision`∗ `--work-id`∗ | 预览本人作业，默认暂存。小题使用返回的 id，选择题用显示字母，填空和连线用字符串数组。files 为题号到待交文件名。暂存部分答案须 partial=true，所有题型必须传本次打开作答页返回的 revision，版本有变化需重新读题。 |
 | `axxt prepare-live-class` | `ax_prepare_live_class` | 预览或打开页面 | `--account-id` `--activity-id` `--card-index` `--chapter-id` `--course`∗ `--page` `--revision`∗ | 预览打开官方直播、章节速课、PPT 课件或本课活动列表。传 course、live_class 的 revision 及 locator 的各字段。打开可能记录访问，进入课堂、播放和验证均由本人操作。 |
 | `axxt prepare-message` | `ax_prepare_message` | 预览或打开页面 | `--account-id` `--chat-id`∗ `--message`∗ `--revision` | 预览向指定会话发送一条纯文本。须展示账号、会话和完整正文。确认后会打开官方消息页，可能同步标记已读。revision 可传 chat_revision。 |
 | `axxt prepare-message-file` | `ax_prepare_message_file` | 预览或打开页面 | `--account-id` `--chat-id`∗ `--file`∗ `--revision` | 预览把当前账号待交目录的一份文件交给指定会话的官方发送控件，最大 8 MiB。确认后可能立即发送原文件并标记已读。 |
@@ -217,7 +217,7 @@ macOS 和 Linux 的 CLI 与 MCP 共用 274 个操作。参数后的 ∗ 表示�
 | `axxt prepare-profile-bio` | `ax_prepare_profile_bio` | 预览或打开页面 | `--account-id` `--bio`∗ `--revision`∗ | 预览更改本人学习通个人简介。先核对 profile_center 返回的 platform.bio_revision，作为 revision 传入。不得填写证件、密钥或联系方式。 |
 | `axxt prepare-profile-privacy` | `ax_prepare_profile_privacy` | 预览或打开页面 | `--account-id` `--code`∗ `--enabled`∗ `--revision`∗ | 预览修改一项本人隐私开关，使用 profile_privacy 返回的 code、revision 和目标 enabled。须核对平台原文及当前状态，勿并行切换。 |
 | `axxt prepare-profile-window` | `ax_prepare_profile_window` | 预览或打开页面 | `--account-id` | 预览打开本人的官方账号管理窗口，最多 15 分钟。机构绑定、换绑和安全验证须在窗口中自行操作。切勿向 Agent 提供验证码或密码。 |
-| `axxt prepare-quiz` | `ax_prepare_quiz` | 预览或打开页面 | `--account-id` `--answers`∗ `--chapter-id`∗ `--course`∗ `--files` `--job-id`∗ `--mode` `--partial` `--revision` | 预览本人的章节测验答案，默认正式提交。选择题按显示字母，填空用字符串数组。仅 can_draft=true 时可选 draft。复合题或部分暂存须带 revision。 |
+| `axxt prepare-quiz` | `ax_prepare_quiz` | 预览或打开页面 | `--account-id` `--answers`∗ `--chapter-id`∗ `--course`∗ `--files` `--job-id`∗ `--mode` `--partial` `--revision`∗ | 预览本人的章节测验答案，默认正式提交。选择题按显示字母，填空用字符串数组。仅 can_draft=true 时可选 draft。所有题型必须传本次测验的 revision，版本有变化需重新读题。 |
 | `axxt prepare-rating` | `ax_prepare_rating` | 预览或打开页面 | `--account-id` `--activity-id`∗ `--comment` `--course`∗ `--revision` `--scores`∗ | 预览评分。scores 是按页面顺序排列的整数数组，单项传一个分数。comment 只填写给评分对象看的评语。revision 可用来锁定评分标准。 |
 | `axxt prepare-scan-join` | `ax_prepare_scan_join` | 预览或打开页面 | `--account-id` `--qr-file` `--revision`∗ `--scan-ref` `--text` | 使用同一扫码来源和 scan_invitation 的 revision 预览加入一个班级。须展示并取得本人确认后才执行。 |
 | `axxt prepare-scan-lesson` | `ax_prepare_scan_lesson` | 预览或打开页面 | `--account-id` `--qr-file` `--scan-ref` `--text` | 预览本人提供的直播、同步课堂或速课原始分享入口。确认后可能产生访问记录，不会自行播放。 |

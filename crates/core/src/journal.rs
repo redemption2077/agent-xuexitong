@@ -342,7 +342,15 @@ impl Client<'_> {
             Ok(r)
                 if matches!(
                     r["state"].as_str(),
-                    Some("verified" | "uncertain" | "accepted" | "rejected" | "opened" | "stale")
+                    Some(
+                        "verified"
+                            | "recorded"
+                            | "uncertain"
+                            | "accepted"
+                            | "rejected"
+                            | "opened"
+                            | "stale"
+                    )
                 ) =>
             {
                 r
@@ -355,6 +363,22 @@ impl Client<'_> {
             }
         };
         let mut summary = json!({});
+        if matches!(kind.as_str(), "draft" | "submit" | "quiz") {
+            if result["verification"].is_null() {
+                result["verification"] = json!("unverified");
+                result["verified"] = json!(false);
+                result["draft"] = json!(kind == "draft");
+            }
+            for key in [
+                "response",
+                "verification",
+                "submission_recorded",
+                "answers_matched",
+                "draft",
+            ] {
+                summary[key] = result[key].clone();
+            }
+        }
         for k in ["state", "message", "code", "verified", "window_id", "phase"] {
             if !result[k].is_null() {
                 summary[k] = result[k].clone();

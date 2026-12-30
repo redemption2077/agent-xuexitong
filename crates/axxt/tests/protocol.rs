@@ -172,10 +172,17 @@ fn stdio_server_with_no_cloud() {
         all.iter()
             .any(|t| t["name"] == "ax_confirm" && t["annotations"]["destructiveHint"] == true)
     );
+    let form = send(
+        30,
+        "tools/call",
+        json!({"name":"ax_assignment","arguments":{"course":"11:21","work_id":"81","open_form":true}}),
+    );
+    let revision = &form["structuredContent"]["data"]["revision"];
+    assert!(revision.is_string());
     let plan = send(
         3,
         "tools/call",
-        json!({"name":"ax_prepare_homework","arguments":{"course":"11:21","work_id":"81","mode":"submit","answers":{"41":"B","42":"示例"}}}),
+        json!({"name":"ax_prepare_homework","arguments":{"course":"11:21","work_id":"81","revision":revision,"mode":"submit","answers":{"41":"B","42":"示例"}}}),
     );
     let preview = &plan["structuredContent"]["data"];
     assert_eq!(preview["state"], "preview");

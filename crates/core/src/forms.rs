@@ -28,7 +28,7 @@ pub(crate) struct Resource {
     #[serde(skip)]
     pub url: String,
 }
-#[derive(Serialize)]
+#[derive(Serialize, PartialEq, Eq)]
 pub(crate) struct Child {
     pub parent: String,
     pub item: String,
@@ -78,6 +78,7 @@ pub(crate) struct Form {
     pub item: String,
     pub quiz: bool,
     pub fields: Fields,
+    control_digest: String,
     pub action: Option<Url>,
     pub upload: Option<Url>,
     pub resources: Vec<Resource>,
@@ -144,7 +145,24 @@ pub(crate) fn asset(n: ElementRef<'_>, index: usize) -> Result<Resource> {
         && IMAGE.is_match(path)
         && !path.ends_with('/'))
         || (host == "d0.cldisk.com" && FILE.is_match(path));
-    let key = fingerprint(&(index, &label, host, path))?;
+    // The query or an attachment object id can select a different file at the
+    // same path. Hash the locator even for resources we cannot download.
+    let key = fingerprint(&(
+        index,
+        &label,
+        raw,
+        n.value().name(),
+        [
+            "objectid",
+            "data-objectid",
+            "data-id",
+            "src",
+            "href",
+            "data-src",
+            "data-original",
+        ]
+        .map(|key| n.attr(key)),
+    ))?;
     Ok(Resource {
         name: clean(&label, 160),
         r#ref: key[..18].to_string(),
@@ -269,6 +287,29 @@ impl Form {
             net::safe(&format!("{MOOC}/upload-ans{}", dom::unescape(&c[1])), false).ok()
         });
         let meta = visible::details(&doc);
+        // Bind the controls before bind() fills in missing default values.
+        let control_digest = fingerprint(&(
+            ["id", "name", "method", "action", "enctype"].map(|key| holder.attr(key)),
+            &fields,
+            holder
+                .select(&sel("input,textarea,select,button"))
+                .map(|node| {
+                    (
+                        node.value().name(),
+                        [
+                            "name",
+                            "id",
+                            "type",
+                            "disabled",
+                            "required",
+                            "formaction",
+                            "formmethod",
+                        ]
+                        .map(|key| node.attr(key)),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        ))?;
         let review = !write
             && (page.path().ends_with("/view")
                 || page.path().ends_with("/viewWork")
@@ -303,6 +344,7 @@ impl Form {
             item,
             quiz,
             fields,
+            control_digest,
             action,
             upload,
             resources,
@@ -410,20 +452,13 @@ impl Form {
         self.action.is_some() && !self.questions.is_empty() && self.issues.is_empty()
     }
     pub fn snapshot(&self) -> Result<String> {
-        let old = self
-            .fields
-            .iter()
-            .filter(|(k, _)| {
-                k.starts_with("answer")
-                    || k.as_str() == "workAnswerId"
-                    || k.as_str() == "workRelationId"
-            })
-            .collect::<BTreeMap<_, _>>();
+        // Hash all submitted fields and complete endpoints, including opaque
+        // attempt parameters. Never return the private inputs themselves.
         fingerprint(&(
             &self.scope,
-            self.page.path(),
-            self.action.as_ref().map(Url::path),
-            self.upload.as_ref().map(Url::path),
+            self.page.as_str(),
+            self.action.as_ref().map(Url::as_str),
+            self.upload.as_ref().map(Url::as_str),
             self.questions
                 .iter()
                 .map(|q| (&q.child, &q.wire))
@@ -432,8 +467,11 @@ impl Form {
             &self.item,
             &self.questions,
             &self.resources,
-            old,
-            &self.meta["deadline"],
+            &self.fields,
+            &self.control_digest,
+            &self.meta,
+            &self.issues,
+            self.can_draft,
             self.quiz,
         ))
     }
@@ -480,17 +518,61 @@ impl Form {
             )?;
             let bad =
                 || err("BAD_ANSWER", "答案类型、长度或内容无效。").with(json!({"question":key}));
+            // A partial draft is a patch. Omitted questions, empty slots and
+            // adding an attachment must not erase a prior answer.
             let value = answers
                 .get(key)
-                .or_else(|| partial.then_some(q.my_answer.as_ref()).flatten());
+                .filter(|answer| {
+                    !(partial
+                        && matches!(answer, Answer::Text(s) if s.trim().is_empty())
+                        && q.my_answer.is_some())
+                })
+                .or_else(|| {
+                    (partial || files.contains_key(key))
+                        .then_some(q.my_answer.as_ref())
+                        .flatten()
+                });
+            let merged;
+            let value = if partial
+                && let (Some(Answer::Parts(parts)), Some(Answer::Parts(old))) =
+                    (value, &q.my_answer)
+            {
+                if parts.len() != q.blanks || old.len() != q.blanks {
+                    return Err(bad());
+                }
+                merged = Answer::Parts(
+                    parts
+                        .iter()
+                        .zip(old)
+                        .map(|(new, prior)| {
+                            if new.trim().is_empty() {
+                                prior.clone()
+                            } else {
+                                new.clone()
+                            }
+                        })
+                        .collect(),
+                );
+                Some(&merged)
+            } else {
+                value
+            };
             let val = match (q.ty, value) {
                 (11, Some(Answer::Parts(parts))) if parts.len() == q.blanks => {
                     let choices = parts
                         .iter()
                         .map(|s| s.trim().to_ascii_uppercase())
                         .collect::<Vec<_>>();
-                    if !choices.iter().all(|s| q.wire.contains(s))
-                        || choices.iter().collect::<BTreeSet<_>>().len() != choices.len()
+                    let filled = choices.iter().filter(|s| !s.is_empty()).count();
+                    if filled == 0
+                        || (!partial && filled != choices.len())
+                        || !choices.iter().all(|s| s.is_empty() || q.wire.contains(s))
+                        || choices
+                            .iter()
+                            .filter(|s| !s.is_empty())
+                            .collect::<BTreeSet<_>>()
+                            .len()
+                            != filled
                     {
                         return Err(bad());
                     }
@@ -547,38 +629,97 @@ impl Form {
 }
 
 impl Form {
-    pub fn answer_match(&self, before: &Form, answers: &Answers) -> Option<bool> {
-        if self.item != before.item || self.title != before.title || self.quiz != before.quiz {
+    pub fn answer_match(&self, before: &Form, answers: &Answers, files: &Fields) -> Option<bool> {
+        if self.scope != before.scope
+            || self.item != before.item
+            || self.title != before.title
+            || self.quiz != before.quiz
+        {
             return Some(false);
         }
-        if self.questions.is_empty() {
+        if self.questions.is_empty()
+            || !self.issues.is_empty()
+            || self.questions.iter().any(|q| q.id.is_empty())
+            || self
+                .questions
+                .iter()
+                .map(|q| &q.id)
+                .collect::<BTreeSet<_>>()
+                .len()
+                != self.questions.len()
+        {
             return None;
         }
-        let mut complete = true;
-        for (key, expected) in answers {
-            let prior = before.questions.iter().find(|q| q.id == *key)?;
-            let mut records = self.questions.iter().filter(|q| q.id == *key);
-            let Some(q) = records.next() else {
+        if let Some(attempt) = self.fields.get("workAnswerId").filter(|v| !v.is_empty())
+            && before
+                .fields
+                .get("workAnswerId")
+                .is_some_and(|v| !v.is_empty() && attempt != v)
+        {
+            return Some(false);
+        }
+        // A partial review is not proof. Still surface an observable mismatch
+        // even when a different question or an uploaded file cannot be read.
+        let mut complete = !answers.is_empty()
+            && self.questions.len() == before.questions.len()
+            && self.resources.len() == before.resources.len();
+        if self.resources.len() == before.resources.len()
+            && self
+                .resources
+                .iter()
+                .zip(&before.resources)
+                .any(|(a, b)| a.r#ref != b.r#ref)
+        {
+            return Some(false);
+        }
+        let records = self
+            .questions
+            .iter()
+            .enumerate()
+            .map(|(i, q)| (&q.id, (i, q)))
+            .collect::<BTreeMap<_, _>>();
+        for (index, prior) in before.questions.iter().enumerate() {
+            let Some(&(observed_index, q)) = records.get(&prior.id) else {
                 complete = false;
                 continue;
             };
-            if records.next().is_some() {
-                return None;
-            }
-            if q.ty != prior.ty {
+            if q.ty != prior.ty
+                || q.child != prior.child
+                || q.material != prior.material
+                || q.options != prior.options
+                || q.left != prior.left
+                || (q.blanks != 0 && q.blanks != prior.blanks)
+            {
                 return Some(false);
             }
+            if q.resources.len() != prior.resources.len() {
+                complete = false;
+            } else if q.stem != prior.stem
+                || q.resources.iter().zip(&prior.resources).any(|(&a, &b)| {
+                    self.resources.get(a - 1).map(|r| &r.r#ref)
+                        != before.resources.get(b - 1).map(|r| &r.r#ref)
+                })
+            {
+                return Some(false);
+            }
+            complete &= index == observed_index;
+            if files.contains_key(&q.id)
+                || !prior.retained_files.is_empty()
+                || !q.retained_files.is_empty()
+            {
+                complete = false;
+                continue;
+            }
+            let Some(expected) = answers.get(&q.id) else {
+                complete &= q.my_answer.is_none();
+                continue;
+            };
             let Some(observed) = q.my_answer.as_ref() else {
                 complete = false;
                 continue;
             };
             match (q.ty, observed, expected) {
                 (0 | 1, Answer::Text(got), Answer::Text(want)) => {
-                    // A result sheet may reshuffle the options. Compare their labels, not positions.
-                    if q.options != prior.options {
-                        complete = false;
-                        continue;
-                    }
                     let mut letters = got
                         .to_ascii_uppercase()
                         .replace([' ', ',', '，', '、'], "")

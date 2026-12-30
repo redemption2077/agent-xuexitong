@@ -524,7 +524,7 @@ function writeForms(ctx) {
       old?.a.id === a.id &&
       old.tool === tool &&
       baseKeys.every((k) => old.args[k] === args[k]) &&
-      (!d.revision || old.args.revision === d.revision)
+      ((!work && !d.revision) || (d.revision && old.args.revision === d.revision))
         ? old.args
         : {}
     const needed = d.location_required || false
@@ -602,7 +602,7 @@ function writeForms(ctx) {
        <label>本账号待交附件<select id="bp-file">${fileOptions(allowed, last.file)}</select></label>`
       collect = () => ({ revision: d.revision, text: $('#bp-text').value.trim(), file: $('#bp-file').value })
     } else {
-      if (!d.writable || !d.questions?.length)
+      if (!d.writable || !d.questions?.length || (work && !d.revision))
         stopped = d.issues?.join('、') || '当前内容不可提交，请核对参与记录或官方页面。'
       if (!work && d.questions?.some((q) => !q.supported || q.unrendered_media))
         stopped = '存在不支持的题型或未展示的媒体，请先在课堂核对。'
@@ -709,7 +709,7 @@ function writeForms(ctx) {
         if (!values.some(Boolean) && (partial || file || (!work && !q.required))) return
         if (
           !values.length ||
-          values.some((v) => !v) ||
+          (values.some((v) => !v) && !(partial && [2, 11].includes(q.type))) ||
           (!work && q.kind === 'multiple' && (values.length < q.min_choices || values.length > q.max_choices))
         ) {
           block.querySelector('input,select,textarea')?.focus()

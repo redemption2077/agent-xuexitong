@@ -289,7 +289,7 @@ fn a_changed_attachment_never_reuses_a_homework_or_drive_preview() {
     let work = call(
         &c,
         "prepare_homework",
-        json!({"course":"11:21","work_id":"81","answers":{"41":"A"},"files":{"42":"说明.txt"}}),
+        json!({"course":"11:21","work_id":"81","revision":call(&c,"assignment",json!({"course":"11:21","work_id":"81","open_form":true}))["revision"],"answers":{"41":"A"},"files":{"42":"说明.txt"}}),
     );
     let cleanup = remove(&c, &a);
     call(&c, "inbox_remove", cleanup);

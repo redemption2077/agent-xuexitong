@@ -316,7 +316,7 @@ export function createWorkUI(ctx) {
       '</small></div>' +
       (row.deadline
         ? pair('截止时间', row.deadline.replace('T', ' ') + (row.year_estimated ? '（年份推算）' : ''))
-        : '')
+        : pair('截止时间', row.deadline_status === 'none' ? '无截止时间' : '时间待核实'))
     const view = () => openQuestions('assignment', args)
     const read =
       done && available('work_review')
@@ -351,7 +351,7 @@ export function createWorkUI(ctx) {
   function worksheet(type, args, form, account) {
     const quiz = type === 'quiz',
       prepareName = quiz ? 'prepare_quiz' : 'prepare_homework'
-    const writable = form.writable && available(prepareName)
+    const writable = form.writable && form.revision && available(prepareName)
     const base = { ...args }
     delete base.open_form
     const questions = form.questions
@@ -631,7 +631,10 @@ export function createWorkUI(ctx) {
         '<small id="wk-progress" aria-live="polite">' +
         questions.length +
         ' 题</small></div>' +
-        pair('作答期限', form.detail.deadline) +
+        pair(
+          '作答期限',
+          form.detail.deadline || (form.detail.deadline_status === 'none' ? '无截止时间' : '时间待核实'),
+        ) +
         pair(
           '作业成绩',
           form.detail.score != null ? score(form.detail.score, form.detail.full_score) : null,
@@ -761,17 +764,22 @@ export function createWorkUI(ctx) {
         try {
           const result = await call('confirm', { ticket: plan.ticket, target: plan.target }, account)
           if (!isCurrent(r, account)) return
+          const exact =
+            result.verification === 'matched' && result.answers_matched === true && result.verified === true
+          const label = exact
+            ? '已核实，逐项一致'
+            : result.submission_recorded === true
+              ? '平台已记录提交，答案未核实'
+              : result.response === 'accepted'
+                ? '平台已受理'
+                : '无法核实'
           modal(
             draft ? '草稿结果' : '提交结果',
-            pill(
-              result.state === 'verified' ? '已核实' : '平台已受理',
-              result.state === 'verified' ? 'good' : 'neutral',
-            ) +
+            pill(label, exact ? 'good' : 'neutral') +
               '<p>' +
               esc(result.message) +
               '</p>' +
               pair('状态', result.platform_status) +
-              (result.answers_matched === true ? '<p>已与本人的作答逐题核对。</p>' : '') +
               '<footer class="wk-actions">' +
               btn(
                 '完成',
@@ -785,13 +793,27 @@ export function createWorkUI(ctx) {
               '</footer>',
           )
         } catch (e) {
-          if (isCurrent(r, account))
+          if (isCurrent(r, account)) {
+            const info = e.data
+            const label =
+              e.code === 'STALE'
+                ? '版本已变化，未提交'
+                : e.code === 'REJECTED'
+                  ? '平台拒绝请求'
+                  : info?.verification === 'mismatch'
+                    ? '核对失败'
+                    : info?.verification === 'accepted'
+                      ? '请求已受理，交卷记录未核实'
+                      : '无法核实'
             modal(
               '操作结果',
-              hint(e.message, 'error') +
+              pill(label, 'warn') +
+                (info?.submission_recorded === true ? '<p>平台已记录提交。</p>' : '') +
+                hint(e.message, 'error') +
                 (e.code === 'UNCERTAIN' ? hint('请先核实平台记录，避免重复提交。') : '') +
                 btn('关闭', close, 'btn-outline'),
             )
+          }
         }
       }
       modal(

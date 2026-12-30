@@ -47,7 +47,12 @@ fn old_text(raw: &str) -> String {
     let value = BR.replace_all(raw, "\n");
     value
         .split('\n')
-        .map(dom::plain)
+        .map(|line| {
+            Html::parse_fragment(line)
+                .root_element()
+                .text()
+                .collect::<String>()
+        })
         .collect::<Vec<_>>()
         .join("\n")
         .trim()
@@ -57,7 +62,7 @@ fn editable_html(raw: &str) -> Option<String> {
     let doc = Html::parse_fragment(raw);
     if doc
         .select(&sel(
-            "img,iframe,video,audio,a,object,embed,script,svg,table,math,canvas",
+            "img,iframe,video,audio,a,object,embed,script,style,template,noscript,svg,table,math,canvas",
         ))
         .next()
         .is_some()

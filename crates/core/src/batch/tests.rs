@@ -39,11 +39,11 @@ fn load(c: &Core) -> Vec<Batch> {
     c.paths.get(LOG).unwrap().unwrap()
 }
 
-fn work() -> Value {
+fn work(c: &Core) -> Value {
     item(
         "primary",
         "prepare_homework",
-        json!({"course":"11:21","work_id":"81","mode":"submit",
+        json!({"course":"11:21","work_id":"81","mode":"submit","revision":call(c,"assignment",json!({"course":"11:21","work_id":"81","open_form":true}))["revision"],
         "answers":{"41":"B","42":"仅在预览展示的正文。"}}),
     )
 }
@@ -278,9 +278,9 @@ fn mixed_actions_keep_original_previews_and_receipts() {
             item(
                 "primary",
                 "prepare_quiz",
-                json!({"course":"11:21","chapter_id":"101","job_id":"task2","answers":{"41":"B","42":"画面左侧为暖色。"}})
+                json!({"course":"11:21","chapter_id":"101","job_id":"task2","revision":call(&c,"quiz",json!({"course":"11:21","chapter_id":"101","job_id":"task2"}))["revision"],"answers":{"41":"B","42":"画面左侧为暖色。"}})
             ),
-            work()
+            work(&c)
         ]),
     );
     assert_eq!(p["items"][4]["preview"]["preview"]["total"], 86);
@@ -305,7 +305,7 @@ fn no_preview_body_or_credential_in_batch_log_and_no_child_confirm() {
     let p = plan(
         &c,
         json!([
-            work(),
+            work(&c),
             item(
                 "primary",
                 "prepare_checkin",
@@ -400,7 +400,7 @@ fn duplicate_targets_and_failed_previews_invalidate_every_child() {
 #[test]
 fn reject_modified_batches_or_child_content_before_any_send() {
     let (c, w) = Core::simulated().unwrap();
-    let p = plan(&c, json!([sign("50"), work()]));
+    let p = plan(&c, json!([sign("50"), work(&c)]));
     let mut log = load(&c);
     log[0].items.swap(0, 1);
     c.paths.put(LOG, &log).unwrap();
@@ -510,7 +510,7 @@ fn known_rejection_preserves_successful_receipts_without_retry() {
 #[test]
 fn timeout_stops_unsent_items_and_blocks_replay() {
     let (c, w) = Core::simulated().unwrap();
-    let p = plan(&c, json!([work(), sign("56")]));
+    let p = plan(&c, json!([work(&c), sign("56")]));
     w.unconfirmed.store(true, SeqCst);
     w.timeout.store(true, SeqCst);
     let result = c.call("batch_confirm", confirm(&p));
@@ -521,7 +521,7 @@ fn timeout_stops_unsent_items_and_blocks_replay() {
         c.call("batch_confirm", confirm(&p))["error"]["code"],
         "NOT_PENDING"
     );
-    let retry = c.call("batch_prepare", json!({"items":[work()]}));
+    let retry = c.call("batch_prepare", json!({"items":[work(&c)]}));
     assert_eq!(retry["data"]["items"][0]["error"]["code"], "CHECK_PREVIOUS");
     assert_eq!(w.writes.load(SeqCst), 1);
 }

@@ -36,7 +36,7 @@ fn simple(quiz: bool, changed: bool, fields: &Fields, review: bool) -> String {
             r#"<div class="mark_info">题量：2 满分：100</div>
         <div class="questionLi" id="question41" typename="单选题"><h3 class="mark_name">{stem}{image}</h3>{choices}
         <div class="mark_answer"><span class="stuAnswerContent">{first}</span></div></div>
-        <div class="questionLi" data="42" typename="简答题"><h3 class="mark_name">{second}</h3>
+        <div class="questionLi" data="42" typename="简答题"><h3 class="mark_name">{second}</h3>{file}
         <div class="mark_answer"><span class="stuAnswerContent">{text}</span></div></div>"#
         );
     }

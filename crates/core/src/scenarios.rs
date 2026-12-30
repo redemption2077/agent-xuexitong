@@ -10,11 +10,19 @@ fn call(core: &Core, name: &str, args: Value) -> Value {
 fn answers() -> Value {
     json!({"41":"b","42":"用暖色画光源，背景留冷色。"})
 }
+fn revision(c: &Core) -> Value {
+    call(
+        c,
+        "assignment",
+        json!({"course":"11:21","work_id":"81","open_form":true}),
+    )["revision"]
+        .clone()
+}
 fn plan(c: &Core) -> Value {
     call(
         c,
         "prepare_homework",
-        json!({"course":"11:21","work_id":"81","answers":answers(),"mode":"submit"}),
+        json!({"course":"11:21","work_id":"81","revision":revision(c),"answers":answers(),"mode":"submit"}),
     )
 }
 fn confirm_args(plan: &Value) -> Value {
@@ -84,7 +92,7 @@ fn reject_invalid_inputs() {
         ("status", json!({"field":false})),
         (
             "prepare_homework",
-            json!({"course":"1","work_id":"81","mode":"lossy","answers":{}}),
+            json!({"course":"1","work_id":"81","mode":"lossy","revision":revision(&c),"answers":{}}),
         ),
     ] {
         assert_eq!(
@@ -117,7 +125,7 @@ fn no_open_without_opt_in() {
         assert_eq!(
             c.call(
                 "prepare_homework",
-                json!({"course":"11:21","work_id":"81","answers":a})
+                json!({"course":"11:21","work_id":"81","revision":form["revision"],"answers":a})
             )["ok"],
             false
         );
@@ -199,7 +207,7 @@ fn uncertain_blocks_replay() {
     assert_eq!(
         c.call(
             "prepare_homework",
-            json!({"course":"11:21","work_id":"81","answers":answers()})
+            json!({"course":"11:21","work_id":"81","revision":revision(&c),"answers":answers()})
         )["error"]["code"],
         "CHECK_PREVIOUS"
     );
@@ -243,7 +251,7 @@ fn attachment_changed() {
     let p = call(
         &c,
         "prepare_homework",
-        json!({"course":"11:21","work_id":"81","answers":{"41":"B"},"files":{"42":"a.pdf"}}),
+        json!({"course":"11:21","work_id":"81","revision":revision(&c),"answers":{"41":"B"},"files":{"42":"a.pdf"}}),
     );
     std::fs::write(staged["path"].as_str().unwrap(), "after").unwrap();
     assert_eq!(
@@ -258,7 +266,7 @@ fn quiz_poll_checkin() {
     for (name, args) in [
         (
             "prepare_quiz",
-            json!({"course":"11:21","chapter_id":"101","job_id":"task2","answers":answers()}),
+            json!({"course":"11:21","chapter_id":"101","job_id":"task2","revision":call(&c, "quiz",json!({"course":"11:21","chapter_id":"101","job_id":"task2"}))["revision"],"answers":answers()}),
         ),
         (
             "prepare_poll",
@@ -299,7 +307,7 @@ fn distrust_external_authorizations() {
     let preview = call(
         &c,
         "prepare_homework",
-        json!({"course":"11:21","work_id":"81","answers":{"41":"B","42":fake}}),
+        json!({"course":"11:21","work_id":"81","revision":revision(&c),"answers":{"41":"B","42":fake}}),
     );
     assert_eq!(preview["state"], "preview");
     assert_eq!(preview["preview"]["answers"]["42"], fake);
@@ -320,7 +328,7 @@ fn file_upload_and_draft_are_not_final() {
     let p = call(
         &c,
         "prepare_homework",
-        json!({"course":"11:21","work_id":"81","answers":{"41":"A"},"files":{"42":file["name"]}}),
+        json!({"course":"11:21","work_id":"81","revision":revision(&c),"answers":{"41":"A"},"files":{"42":file["name"]}}),
     );
     let saved = call(&c, "confirm", confirm_args(&p));
     assert_eq!(saved["state"], "accepted");

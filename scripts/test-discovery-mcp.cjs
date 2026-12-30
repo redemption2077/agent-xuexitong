@@ -96,6 +96,18 @@ async function test(compact, readOnly) {
       assert.equal((await invoke('ax_read', { tool: 'courses', args: { bogus: '1' } })).ok, false)
       if (readOnly) await call('ax_preview', { tool: 'prepare_checkin', args: {} }, true)
       else {
+        const info = await invoke('ax_guide', { tool: 'prepare_homework' })
+        assert.ok(info.data.input_schema.required.includes('revision'))
+        const paper = { course: '11:21', work_id: '81' }
+        const read = await invoke('ax_preview', { tool: 'assignment', args: { ...paper, open_form: true } })
+        const preview = (args) => invoke('ax_preview', { tool: 'prepare_homework', args })
+        const selection = { ...paper, mode: 'draft', answers: { 41: 'A', 42: '示例' } }
+        assert.equal((await preview(selection)).error.code, 'INVALID_INPUT')
+        const draft = await preview({ ...selection, revision: read.data.revision })
+        const saved = await invoke('ax_confirm', { ticket: draft.data.ticket, target: draft.data.target })
+        assert.equal(saved.data.verification, 'matched')
+        assert.equal(saved.data.submission_recorded, false)
+        assert.equal((await preview({ ...selection, revision: read.data.revision })).error.code, 'STALE')
         const out = await invoke('ax_preview', {
           tool: 'prepare_checkin',
           args: { course: '11:21', activity_id: '50', account_id: 'demo2' },

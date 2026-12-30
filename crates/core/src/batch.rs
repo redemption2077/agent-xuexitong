@@ -156,6 +156,7 @@ enum State {
     Cancelled,
     Expired,
     Verified,
+    Recorded,
     Accepted,
     Rejected,
     Stale,
@@ -296,12 +297,20 @@ impl Entry {
             Ok(mut result) => {
                 self.status = match result["state"].as_str() {
                     Some("verified") => Verified,
+                    Some("recorded") => Recorded,
                     Some("accepted") => Accepted,
                     Some("rejected") => Rejected,
                     Some("stale") if result["code"] == "EXPIRED" => Expired,
                     Some("stale") => Stale,
                     _ => Uncertain,
                 };
+                if self.status == Uncertain {
+                    self.code = match result["verification"].as_str() {
+                        Some("mismatch") => Some("ANSWER_MISMATCH".into()),
+                        Some("accepted") => Some("ACK_ONLY".into()),
+                        _ => None,
+                    };
+                }
                 if let Some(m) = result.as_object_mut() {
                     m.remove("ticket");
                 }
@@ -405,7 +414,7 @@ impl Batch {
         match self
             .items
             .iter()
-            .filter(|e| matches!(e.status, Verified | Accepted))
+            .filter(|e| matches!(e.status, Verified | Recorded | Accepted))
             .count()
         {
             0 => Failed,

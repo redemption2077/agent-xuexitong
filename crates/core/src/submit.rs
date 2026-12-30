@@ -7,7 +7,7 @@ use crate::{
     courses::Course,
     dom,
     forms::{Fields, Form, rich, valid_action},
-    journal::{Preview, readback, receipt},
+    journal::{Preview, receipt},
     net::{self, MOOC},
     storage::{MAX_UPLOAD, allowed_attachment, read_private},
     work::Work,
@@ -27,6 +27,8 @@ fn build(form: &Form, answers: &Answers, uploaded: &Fields, draft: bool) -> Resu
     static OLD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(?:answer(?:Editor|type)?|tiankongsize|blankNum)\d+").unwrap()
     });
+    static EDITABLE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^(?:[^<]|</?p>|<br\s*/?>)*$").unwrap());
     let mut url = form.action.clone().ok_or_else(unknown)?;
     valid_action(&url)?;
     let mut fields = form
@@ -137,6 +139,17 @@ fn build(form: &Form, answers: &Answers, uploaded: &Fields, draft: bool) -> Resu
             _ => return Err(bad()),
         };
         if rich(q.ty) && answer.is_some() {
+            if draft
+                && q.my_answer.as_ref() == answer
+                && let Some(raw) = form.fields.get(&key)
+            {
+                require(
+                    crate::forms::retained::split(raw)
+                        .is_some_and(|(body, _)| EDITABLE.is_match(&body)),
+                    "UNSAFE_DRAFT",
+                    "原有富文本格式无法原样保留，请在官方页面核对草稿。",
+                )?;
+            }
             if !val.is_empty() {
                 val = format!("<p>{}</p>", escape(&val).replace('\n', "<br>"));
             }
@@ -165,6 +178,16 @@ fn build(form: &Form, answers: &Answers, uploaded: &Fields, draft: bool) -> Resu
         fields.insert(format!("answer{parent}"), value);
     }
     fields.insert("answerwqbid".into(), format!("{},", ids.join(",")));
+    require(
+        !form.fields.iter().any(|(key, value)| {
+            key.starts_with("answer")
+                && OLD.is_match(key)
+                && !value.is_empty()
+                && !fields.contains_key(key)
+        }),
+        "UNSAFE_DRAFT",
+        "表单中还有未能对应到题目的原有答案，已停止保存。",
+    )?;
     Ok((url, fields))
 }
 
@@ -234,7 +257,7 @@ impl Client<'_> {
     }
     fn file_from_form(&self, form: &Form, reference: &str, revision: &str) -> Result {
         require(
-            revision.is_empty() || form.snapshot()? == revision,
+            form.snapshot()? == revision,
             "STALE",
             "题目或附件已更新，请重新阅读。",
         )?;
@@ -427,19 +450,16 @@ impl Client<'_> {
             chapter,
         } = request;
         require(!partial || draft, "BAD_MODE", "正式提交不能省略题目。")?;
+        let snapshot = form.snapshot()?;
+        require(
+            revision == snapshot,
+            "STALE",
+            "答卷版本缺失或已变化，请重新读取并核对题目和答案，再用最新 revision 预览。",
+        )?;
         require(
             !draft || form.can_draft,
             "NO_DRAFT",
             "页面未提供可核对的暂存入口。",
-        )?;
-        let snapshot = form.snapshot()?;
-        require(
-            revision == snapshot
-                || revision.is_empty()
-                    && !partial
-                    && !form.questions.iter().any(|q| q.child.is_some()),
-            "STALE",
-            "请先重新读取本次答卷并使用最新 revision。",
         )?;
         let normalized = form.validate(&answers, &files, partial)?;
         build(&form, &normalized, &Fields::new(), draft)?;
@@ -462,8 +482,17 @@ impl Client<'_> {
             .filter(|q| !q.retained_files.is_empty())
             .map(|q| (&q.id, &q.retained_files))
             .collect::<BTreeMap<_, _>>();
-        let display = json!({"mode":title,"retained_files":retained,"title":form.title,"questions":form.questions.len(),"answers":normalized,
-            "files":at.manifest,"partial":partial,"unanswered":form.questions.len()-normalized.len()});
+        let unanswered = form
+            .questions
+            .iter()
+            .filter(|q| match normalized.get(&q.id) {
+                None => true,
+                Some(Answer::Parts(parts)) => parts.iter().any(String::is_empty),
+                Some(Answer::Text(_)) => false,
+            })
+            .count();
+        let display = json!({"mode":title,"revision":snapshot,"retained_files":retained,"title":form.title,"questions":form.questions.len(),"answers":normalized,
+            "files":at.manifest,"partial":partial,"unanswered":unanswered});
         Preview {
             client: self,
             kind: mode,
@@ -562,7 +591,13 @@ impl Client<'_> {
         let link = net::join(&format!("{MOOC}/upload-ans/"), &string(&data["url"]), true)?;
         crate::forms::retained::markup(&link, name, image)
     }
-    fn submit(&self, form: &Form, b: &Value, draft: bool) -> Result<&'static str> {
+    fn submit(
+        &self,
+        form: &Form,
+        b: &Value,
+        draft: bool,
+        reload: impl FnOnce() -> Result<Form>,
+    ) -> Result<&'static str> {
         require(
             form.snapshot()? == string(&b["snapshot"]),
             "STALE",
@@ -584,6 +619,21 @@ impl Client<'_> {
             let markup = self.upload(form, &files[&key], bytes)?;
             uploaded.insert(key, markup);
         }
+        if !uploaded.is_empty() {
+            // Uploads can be slow. Recheck the same attempt before sending any
+            // answers. Do not start a second action or upload the bytes again.
+            let current = reload().and_then(|f| f.snapshot());
+            require(
+                current.is_ok_and(|rev| rev == b["snapshot"])
+                    && self.verify_generation().is_ok()
+                    && self
+                        .action_validity
+                        .as_ref()
+                        .is_none_or(|v| v.contains(&now())),
+                "STALE_AFTER_UPLOAD",
+                "附件已上传，但答卷版本或有效期未能再次核实。未发送答案，请先核对平台记录。",
+            )?;
+        }
         let (url, fields) = build(form, &answers, &uploaded, draft)?;
         receipt(
             self.http
@@ -602,106 +652,176 @@ impl Client<'_> {
         let chapter = string(&b["chapter_id"]);
         let draft = kind == "draft";
         let quiz = !chapter.is_empty();
-        let form = if quiz {
-            self.quiz_form(&c, &chapter, &item)?
-        } else {
-            let row = self.work(&c, &item)?;
-            require(row.active(), "STALE", "已提交或不可作答。")?;
-            self.assignment_form(&c, &row, true)?
+        let load = || {
+            if quiz {
+                self.quiz_form(&c, &chapter, &item)
+            } else {
+                let row = self.work(&c, &item)?;
+                require(row.active(), "STALE", "已提交或不可作答。")?;
+                self.assignment_form(&c, &row, true)
+            }
         };
+        let form = load()?;
         require(
             (draft && form.can_draft) || !draft && (kind == "quiz") == quiz,
             "STALE",
             "答卷模式已变化。",
         )?;
-        let reply = self.submit(&form, b, draft)?;
-        if reply == "rejected" {
-            return Ok(readback(reply, false));
-        }
-        let mut platform = Value::Null;
-        let current = if quiz {
-            let rows = self.jobs(&c, &chapter, false)?;
-            let task = find_task(&rows, &item)?;
-            require(task["kind"] == "quiz", "TARGET_CHANGED", "任务类型已更改。")?;
-            platform = task["state"].clone();
-            None
-        } else {
-            let row = self.work(&c, &item)?;
-            require(
-                row.title == form.title,
-                "TARGET_CHANGED",
-                "平台作业标题已变化。",
-            )?;
-            Some(row)
-        };
-        let finished = current
-            .as_ref()
-            .map_or(platform == "passed", Work::finished);
-        let check = if quiz {
-            if draft && !finished || !draft && finished {
-                self.quiz_form(&c, &chapter, &item).map(Some)
-            } else {
-                Ok(None)
-            }
-        } else if let Some(row) = &current {
-            if draft && row.active() || !draft && finished {
-                self.assignment_form(&c, row, draft).map(Some)
-            } else {
-                Ok(None)
-            }
-        } else {
-            Ok(None)
-        };
-        let after = match check {
-            Ok(form) => form,
-            Err(e)
-                if matches!(
-                    e.code,
-                    "OPEN_FORM_REQUIRED" | "QUIZ_UNAVAILABLE" | "NO_DETAIL"
-                ) =>
-            {
-                None
-            }
-            Err(e) => return Err(e),
-        };
         let answers: Answers = serde_json::from_value(b["answers"].clone()).map_err(|_| bad())?;
-        let matched = if b["files"].as_object().is_some_and(|m| !m.is_empty())
-            || form.questions.iter().any(|q| !q.retained_files.is_empty())
-        {
+        let files: Fields = serde_json::from_value(b["files"].clone()).map_err(|_| bad())?;
+        let reply = match self.submit(&form, b, draft, load) {
+            Err(e) if e.code == "STALE_AFTER_UPLOAD" => {
+                return Ok(
+                    json!({"state":"uncertain", "verification":"unverified", "verified":false,
+                    "code":e.code,"message":e.message,"draft":draft,"response":null,
+                    "submission_recorded":null,"answers_matched":null}),
+                );
+            }
+            other => other?,
+        };
+        if reply == "rejected" {
+            return Ok(work_receipt(reply, draft, None, None, false));
+        }
+        // Read back the status and the paper independently. A failed second read
+        // must not erase an acknowledgement or upgrade it to a verified answer.
+        let status = if quiz {
+            self.jobs(&c, &chapter, false).and_then(|rows| {
+                let task = find_task(&rows, &item)?;
+                require(
+                    task["kind"] == "quiz" && task["name"] == form.title,
+                    "TARGET_CHANGED",
+                    "测验目标已变化。",
+                )?;
+                Ok((
+                    task["state"].clone(),
+                    task["state"] == "passed",
+                    task["state"] == "pending",
+                    None,
+                ))
+            })
+        } else {
+            self.work(&c, &item).and_then(|row| {
+                require(
+                    row.title == form.title,
+                    "TARGET_CHANGED",
+                    "平台作业标题已变化。",
+                )?;
+                Ok((json!(row.status), row.finished(), row.active(), Some(row)))
+            })
+        };
+        let (platform, finished, active, row) = match status {
+            Ok(status) => status,
+            Err(e) => {
+                let mut result = work_receipt(reply, draft, None, None, false);
+                result["code"] = json!(e.code);
+                return Ok(result);
+            }
+        };
+        let recorded = (finished || active).then_some(finished);
+        let mut check_error = None;
+        let matched = if (draft && active) || (!draft && finished) {
+            let check = match row {
+                Some(row) => self.assignment_form(&c, &row, draft),
+                None => self.quiz_form(&c, &chapter, &item),
+            };
+            match check {
+                Ok(after) => after.answer_match(&form, &answers, &files),
+                Err(e) => {
+                    check_error = Some(e.code);
+                    None
+                }
+            }
+        } else {
             None
-        } else {
-            after.as_ref().and_then(|f| f.answer_match(&form, &answers))
         };
-        let mut result = if draft {
-            let changed = form.questions.iter().any(|q| {
-                answers
-                    .get(&q.id)
-                    .is_some_and(|a| q.my_answer.as_ref() != Some(a))
-            });
-            if !finished && matched == Some(true) && changed {
-                json!({"state":"verified","verified":true,"message":"已重新读到本人的草稿，尚未正式交卷。"})
-            } else if !finished && reply == "accepted" && matched != Some(false) {
-                json!({"state":"accepted","verified":false,"message":"平台已受理暂存，未能逐项核实草稿。"})
-            } else {
-                readback("uncertain", false)
-            }
-        } else {
-            let mut result = readback(reply, finished && matched != Some(false));
-            if result["verified"] == true && matched.is_none() {
-                result["message"] = json!("平台已记录交卷，未能逐项核对答案或附件。");
-            }
-            result
-        };
-        result["answers_matched"] = json!(matched);
-        result["draft"] = json!(draft);
-        if let Some(row) = current {
-            result["platform_status"] = json!(row.status);
-        } else {
-            result["platform"] = platform;
+        let changed = form.questions.iter().any(|q| {
+            answers
+                .get(&q.id)
+                .is_some_and(|a| q.my_answer.as_ref() != Some(a))
+        });
+        let mut result = work_receipt(reply, draft, recorded, matched, changed);
+        result[if quiz { "platform" } else { "platform_status" }] = platform;
+        if let Some(code) = check_error {
+            result["code"] = json!(code);
         }
         Ok(result)
     }
 }
 
+// The journal's state determines whether another attempt is safe. Verification
+// is the independent level of evidence available to the student and the agent.
+fn work_receipt(
+    reply: &str,
+    draft: bool,
+    recorded: Option<bool>,
+    matched: Option<bool>,
+    changed: bool,
+) -> Value {
+    let (state, verification, message) = if reply == "rejected" {
+        ("rejected", "rejected", "平台拒绝了本次请求。")
+    } else if matched == Some(false) {
+        (
+            "uncertain",
+            "mismatch",
+            "核对失败。回查的题目或答案与预览不一致，请核对平台记录，不要重发。",
+        )
+    } else if draft && recorded == Some(true) {
+        (
+            "uncertain",
+            "unverified",
+            "本次只请求暂存，但平台显示已交卷。请核对记录，不要重发。",
+        )
+    } else if !draft && recorded == Some(true) {
+        if matched == Some(true) {
+            (
+                "verified",
+                "matched",
+                "平台已记录提交，逐项回查的答案与预览一致。",
+            )
+        } else {
+            (
+                "recorded",
+                "recorded",
+                "平台已记录提交，未能逐项核对答案或附件。",
+            )
+        }
+    } else if draft && matched == Some(true) && changed {
+        (
+            "verified",
+            "matched",
+            "已重新读取草稿，逐项核对了本次保存的答案。尚未正式交卷。",
+        )
+    } else if draft && reply == "accepted" {
+        (
+            "accepted",
+            "accepted",
+            if matched == Some(true) {
+                "平台已受理暂存。回查内容与原有草稿相同，无法确认本次是否写入。"
+            } else {
+                "平台已受理暂存，未能逐项核实草稿。"
+            },
+        )
+    } else if reply == "accepted" {
+        // Keep the replay lock on an acknowledged submission until manually reviewed.
+        (
+            "uncertain",
+            "accepted",
+            "平台已受理请求，尚未核实交卷记录，请勿重复提交。",
+        )
+    } else {
+        (
+            "uncertain",
+            "unverified",
+            "无法核实本次操作，请核对平台记录，不要重发。",
+        )
+    };
+    json!({"state":state,"verification":verification, "verified":state=="verified",
+        "message":message,"response":reply,"draft":draft,
+        "submission_recorded":recorded,"answers_matched":matched})
+}
+
 #[cfg(test)]
 mod coursework_tests;
+
+#[cfg(test)]
+mod integrity_tests;
