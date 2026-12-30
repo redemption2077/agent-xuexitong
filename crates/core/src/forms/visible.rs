@@ -143,7 +143,7 @@ pub(crate) fn details(doc: &Html) -> Value {
     // Keep individual question scores, example phrases and answer text out of the paper total.
     let header=doc.select(&sel(".mark_info,.detailsHead .infoHead,.mark_summary,.work-info,.workInfo,.workTime,.work_title,.work_detail,.work-time,.zyInfo,.time,.work_header"))
         .filter(|el|shown(*el) && !inside_question(*el)).map(text_of).collect::<Vec<_>>().join(" ");
-    let body = if header.is_empty() {
+    let visible_body = || {
         root.descendants()
             .filter_map(|n| {
                 let t = n.value().as_text()?;
@@ -152,7 +152,16 @@ pub(crate) fn details(doc: &Html) -> Value {
                     concealed(a)
                         || is_question(a)
                         || a.value().classes().any(|name| {
-                            matches!(name, "mark_answer" | "mark_name" | "qtContent" | "answerBg")
+                            matches!(
+                                name,
+                                "mark_answer"
+                                    | "mark_name"
+                                    | "qtContent"
+                                    | "answerBg"
+                                    | "workDesc"
+                                    | "teacherComment"
+                                    | "stuAnswerContent"
+                            )
                         })
                 }))
                 .then_some(t.text.trim())
@@ -160,10 +169,18 @@ pub(crate) fn details(doc: &Html) -> Value {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" ")
-    } else {
-        header
     };
+    let fallback = header.is_empty();
+    let body = if fallback { visible_body() } else { header };
     let mut detail = crate::work::detail(&html_escape::encode_text(&body));
+    if !fallback && detail["deadline_status"] == "unknown" {
+        // Some versions put the time in a sibling of the score header. Keep
+        // this fallback isolated from grading fields and question contents.
+        let all = crate::work::detail(&html_escape::encode_text(&visible_body()));
+        for key in ["deadline", "start_time", "deadline_status"] {
+            detail[key] = all[key].clone();
+        }
+    }
     if let Some(t) = one(root, "h2.mark_title,.workTitle,.zy_title") {
         detail["title"] = json!(t);
     }

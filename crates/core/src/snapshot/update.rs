@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     catalog::{SnapshotUpdate, View},
     courses::Course,
-    schedule::{beijing, iso},
+    schedule::beijing,
     work::{self, Work},
 };
 
@@ -264,28 +264,23 @@ impl Client<'_> {
                 }
                 *remaining -= 1;
                 self.work_page(c, row, false)
-                    .and_then(|page| Ok(work::detail(page.text()?)))
+                    .and_then(|page| work::read_due(page.text()?, beijing().date()))
             };
-            let (deadline, estimated) = match detail {
-                Ok(d) => {
-                    let (time, estimated) =
-                        work::due_time(&string(&d["deadline"]), beijing().date());
-                    if time.is_none() {
-                        result.gap("TIME_UNKNOWN");
-                    }
-                    (time.map(iso), estimated)
-                }
+            let (deadline, year_estimated, deadline_status) = match detail {
+                Ok((Some(d), e)) => (Some(d), e, "known"),
+                Ok((None, _)) => (None, false, "none"),
                 Err(e) if e.fatal() => return Err(e),
                 Err(e) => {
                     result.gap(e.code);
-                    (None, false)
+                    (None, false, "unknown")
                 }
             };
             result.rows.push(Row::Deadline {
                 title: title(&row.title),
                 status: safe(&row.status, 40),
                 deadline,
-                year_estimated: estimated,
+                year_estimated,
+                deadline_status: deadline_status.into(),
             });
         }
         Ok(result)

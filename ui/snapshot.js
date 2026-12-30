@@ -44,7 +44,9 @@ export function createSnapshotUI(ctx) {
         r.day,
         r.start,
         r.end,
-        r.deadline,
+        r.deadline ||
+          (r.source === 'deadlines' ? (r.deadline_status === 'none' ? '无截止时间' : '截止时间待核实') : ''),
+        r.year_estimated ? '年份推算' : '',
         r.status,
         r.locked ? '未开放' : '',
       ]

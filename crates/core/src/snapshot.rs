@@ -120,6 +120,8 @@ enum Row {
         title: String,
         status: String,
         deadline: Option<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        deadline_status: String,
         year_estimated: bool,
     },
     Exam {

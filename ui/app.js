@@ -319,6 +319,7 @@ function showResult(title, data) {
   } else if (data?.state) {
     const stateLabels = {
       verified: '平台已核实',
+      recorded: '平台已记录提交，答案未核实',
       accepted: '请求已受理',
       opened: '窗口已打开',
       cancelled: '已取消',
@@ -478,8 +479,10 @@ async function go(page) {
       account: accountsUI.route,
       batch: accountsUI.batchView,
     }
-    const html = await f[page]()
-    if (request === state.seq) $('#content').innerHTML = html
+    const view = await f[page]()
+    if (request !== state.seq) return
+    $('#content').innerHTML = page === 'home' ? view.html : view
+    if (page === 'home') await view.readMore()
   } catch (e) {
     if (request !== state.seq) return
     const local = state.info?.status?.data?.stored_session
@@ -566,7 +569,7 @@ function classes(rows) {
 }
 function due(row, i) {
   let date = row.deadline?.slice(0, 10) || '',
-    time = row.deadline?.slice(11, 16) || ''
+    time = row.deadline?.slice(11, row.deadline.endsWith(':00') && row.deadline.length === 19 ? 16 : 19) || ''
   const today = beijing().day,
     soon = date && date <= today
   if (date === today) date = '今天'
@@ -578,20 +581,103 @@ function due(row, i) {
     row.course.name,
     () => showWork(row),
     [2, 3, 0, 1, 4][i % 5],
-    `<span class="due ${soon ? 'soon' : ''}">${esc(date ? date + ' ' + time : '时间待核实')}</span>`,
+    `<span class="due ${soon ? 'soon' : ''}">${esc(date ? date + ' ' + time + (row.year_estimated ? '（推算）' : '') : row.deadline_status === 'none' ? '无截止时间' : '时间待核实')}</span>`,
   )
 }
 function dueList(data, max = 5) {
   if (!data) return empty('暂时无法读取作业')
   const more = data.next_offset != null
-  const errors = (data.errors || []).filter((e) => e.reason !== 'OPEN_FORM_REQUIRED')
+  const errors = data.errors || []
+  const complete = data.complete === true && !more && !errors.length
   const rows = [...data.items, ...(data.group_tasks || [])]
   return (
-    `<div class="list">${rows.slice(0, max).map(due).join('') || empty(data.complete ? '暂无待交作业' : '当前批次没有查到待交作业')}</div>` +
-    (errors.length || more
-      ? `<p class="bottom-note">${more ? '还有课程未读取。' : ''}${errors.length ? esc(errors.length) + ' 项需核对。' : ''}</p>`
-      : '')
+    `<div class="list">${rows.slice(0, max).map(due).join('') || empty(complete ? '暂无待交作业' : '本批已读课程未查到待交作业')}</div>` +
+    (complete
+      ? ''
+      : `<p class="bottom-note">${more ? '还有课程未读取。' : ''}${errors.length ? esc(errors.length) + ' 项未核实。' : ''}${!more && !errors.length ? '仅显示本批结果。' : ''}</p>`)
   )
+}
+const homeworkPageSize = 10
+// Paint the first page immediately. Only request subsequent homework pages, not notices or lessons.
+function homeHomework(first, request, account) {
+  const data = first && {
+    ...first,
+    items: [...first.items],
+    group_tasks: [...(first.group_tasks || [])],
+    errors: [...(first.errors || [])],
+  }
+  const current = () => state.seq === request && state.page === 'home' && currentId() === account
+  let gap = !data || data.page_complete !== true || data.errors.length > 0
+  let offset = 0
+  let warning = ''
+  const validPage = (page, start) =>
+    page.offset === start &&
+    Number.isSafeInteger(page.total_courses) &&
+    page.total_courses >= 0 &&
+    page.next_offset === (start + homeworkPageSize < page.total_courses ? start + homeworkPageSize : null)
+  if (data) {
+    if (!validPage(data, 0)) warning = '分页信息不完整，请刷新核对。'
+    data.complete = data.complete === true && data.next_offset == null && !gap && !warning
+  }
+  const count = () => {
+    if (!data) return '作业暂时无法读取'
+    const n = data.items.length + data.group_tasks.length
+    if (data.complete) return n + ' 份作业待处理'
+    return n ? '已查到 ' + n + ' 份待处理作业，尚未查全' : '作业尚未查全'
+  }
+  const canContinue = () => data?.next_offset != null && !warning
+  const list = (loading = true) =>
+    dueList(data, 4) +
+    (warning
+      ? hint(warning)
+      : !canContinue()
+        ? ''
+        : loading
+          ? '<small>正在读取其余课程…</small>'
+          : btn('继续查作业', () => readMore(3), 'text'))
+  const draw = (loading) => {
+    if (!current()) return
+    $('#home-work-count').textContent = count()
+    $('#home-work-list').innerHTML = list(loading)
+  }
+  async function readMore(pages = 2) {
+    if (!current() || !canContinue()) return
+    for (let i = 0; i < pages && canContinue(); i++) {
+      const next = data.next_offset
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      if (!current()) return
+      try {
+        const page = await call('deadlines', { offset: next, limit: homeworkPageSize }, account)
+        if (!current()) return
+        if (
+          !data.course_scope ||
+          page.course_scope !== data.course_scope ||
+          page.total_courses !== data.total_courses
+        ) {
+          warning = '课程范围已变化，请刷新后重新核对。'
+          break
+        }
+        if (next !== offset + homeworkPageSize || !validPage(page, next)) {
+          warning = '分页信息不完整，请刷新核对。'
+          break
+        }
+        gap ||= page.page_complete !== true || page.errors.length > 0
+        data.items.push(...page.items)
+        data.group_tasks.push(...(page.group_tasks || []))
+        data.errors.push(...page.errors)
+        data.items.sort((a, b) => (a.deadline || 'z').localeCompare(b.deadline || 'z'))
+        offset = next
+        data.next_offset = page.next_offset
+        data.complete = !gap && page.next_offset == null
+        if (canContinue() && i + 1 < pages) draw(true)
+      } catch {
+        warning = '作业读取中断，已保留查到的内容，请刷新后核对。'
+        break
+      }
+    }
+    draw(false)
+  }
+  return { count, list, readMore }
 }
 function noticeList(rows) {
   return noticesUI.list?.(rows) ?? empty('没有符合条件的通知')
@@ -607,7 +693,10 @@ function shortcuts() {
     .join('')}</div>`
 }
 async function home() {
-  const r = await call('brief', { limit: 10 })
+  const request = state.seq,
+    account = currentId()
+  const r = await call('brief', { limit: homeworkPageSize }, account)
+  const work = homeHomework(r.homework, request, account)
   const reminders = (await plannerUI.home?.()) || ''
   const now = beijing()
   const welcome =
@@ -623,13 +712,12 @@ async function home() {
   const who = state.info.status.data?.account?.name || '同学'
   const facts = []
   if (r.today) facts.push(`今天 ${r.today.lessons.length} 节课`)
-  if (r.homework)
-    facts.push(`${r.homework.items.length + (r.homework.group_tasks?.length || 0)} 份作业待处理`)
+  const workIndex = facts.push(work.count()) - 1
   if (r.notices) facts.push(`${r.notices.length === 5 ? '5+' : r.notices.length} 条未读通知`)
   const errors = Object.keys(r.errors || {}).map(
     (k) => ({ today: '课表', notices: '通知', homework: '作业' })[k] || k,
   )
-  return `<div class="deck"><div class="hero"><div><small>${esc(now.label)}</small><h1 class="trunc">${welcome}，${esc(who)}</h1><p>${facts.length ? facts.map((f) => '<span>' + esc(f) + '</span>').join('') : '请刷新以查看最新课程'}</p></div>${heroArt}</div>
+  const html = `<div class="deck"><div class="hero"><div><small>${esc(now.label)}</small><h1 class="trunc">${welcome}，${esc(who)}</h1><p>${facts.map((f, i) => (i === workIndex ? '<span id="home-work-count">' : '<span>') + esc(f) + '</span>').join('')}</p></div>${heroArt}</div>
   ${errors.length ? hint('暂时没查到' + errors.join('、') + '，以下是已读取的内容。') : ''}
   ${reminders}
   <div class="cols"><div class="deck">
@@ -642,7 +730,7 @@ async function home() {
   <div class="deck side">
   ${panel(
     '近期作业',
-    dueList(r.homework, 4),
+    '<div id="home-work-list" aria-live="polite">' + work.list() + '</div>',
     next('全部作业', () => go('work')),
   )}
   ${panel(
@@ -651,6 +739,7 @@ async function home() {
     next('通知中心', () => go('bell')),
   )}
   </div></div></div>`
+  return { html, readMore: work.readMore }
 }
 async function courseList() {
   return (state.courses ??= await call('courses'))
@@ -838,16 +927,16 @@ function showWork(row) {
   return workUI.showWork(row)
 }
 async function assignments(offset = 0) {
-  const r = await call('deadlines', { offset })
+  const r = await call('deadlines', { offset, limit: homeworkPageSize })
   const extra = r.errors.length
     ? `<div class="row between wrap"><span class="quiet">有 ${r.errors.length} 项未能核实。</span>${btn('查看原因', () => showResult('未核实的项目', r.errors), 'text')}</div>`
     : ''
   return `<div class="deck">${panel(
     '待交作业',
-    dueList(r, 200),
+    dueList(r, Infinity),
     btn('按课程查看', () => go('book'), 'text'),
   )}${extra}<div class="row">
-   ${offset ? btn('上一批', () => loadAssignments(Math.max(0, offset - 10)), 'btn-outline', 'back') : ''}${r.next_offset != null ? btn('下一批', () => loadAssignments(r.next_offset), 'btn-outline', 'next') : ''}</div></div>`
+   ${offset ? btn('上一批', () => loadAssignments(Math.max(0, offset - homeworkPageSize)), 'btn-outline', 'back') : ''}${r.next_offset != null ? btn('下一批', () => loadAssignments(r.next_offset), 'btn-outline', 'next') : ''}</div></div>`
 }
 async function loadAssignments(offset) {
   const n = ++state.seq

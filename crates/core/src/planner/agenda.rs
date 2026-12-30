@@ -138,7 +138,7 @@ impl Rows {
             }
             self.items.push(row);
         } else {
-            if row["source"] != "local" {
+            if row["source"] != "local" && row["deadline_status"] != "none" {
                 self.partial = true;
             }
             self.undated.push(row);
@@ -224,7 +224,7 @@ impl Rows {
         for row in self.consume(Source::Homework, c.deadlines(&q.course, q.offset, q.limit))? {
             self.push(f,json!({"source":"homework","kind_label":"作业截止","timing":"deadline",
                 "title":row["title"],"course":row["course"]["key"],"course_name":row["course"]["name"],
-                "teacher":row["course"]["teacher"],"start":row["deadline"],"year_estimated":row["year_estimated"],
+                "teacher":row["course"]["teacher"],"start":row["deadline"],"deadline_status":row["deadline_status"],"year_estimated":row["year_estimated"],
                 "ref":row["work_id"],"work_id":row["work_id"],"status":row["status"],"done":false}))?;
         }
         Ok(())

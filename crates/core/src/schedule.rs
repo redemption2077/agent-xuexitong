@@ -31,7 +31,13 @@ pub(crate) fn parse_time(s: &str) -> Option<PrimitiveDateTime> {
     (date.next().is_none() && parts.next().is_none()).then_some(day.with_time(tm))
 }
 pub(crate) fn iso(t: PrimitiveDateTime) -> String {
-    format!("{}T{:02}:{:02}:00", t.date(), t.hour(), t.minute())
+    format!(
+        "{}T{:02}:{:02}:{:02}",
+        t.date(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    )
 }
 pub(crate) fn calendar_stamp(t: OffsetDateTime) -> String {
     let v = t.to_offset(UtcOffset::UTC);

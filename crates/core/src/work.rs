@@ -1,4 +1,8 @@
 //! Read paths are not allowed to follow an assignment link into a timed attempt.
+mod deadline;
+#[cfg(test)]
+use deadline::due_time;
+pub(crate) use deadline::read_due;
 mod links;
 mod peer;
 mod practice;
@@ -12,7 +16,7 @@ use crate::{
     courses::Course,
     dom::{self, attr, sel, text},
     net::*,
-    schedule::{beijing, iso, parse_time},
+    schedule::{beijing, iso},
 };
 use percent_encoding::percent_decode_str;
 use regex::Regex;
@@ -227,9 +231,6 @@ fn parse_page(raw: &str, c: &Course) -> Result<Page> {
 }
 
 pub(crate) fn detail(raw: &str) -> Value {
-    static WINDOW: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"作答时间\s*[:：]\s*((?:\d{4}-)?\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2})\s*至\s*((?:\d{4}-)?\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2})").unwrap()
-    });
     static SCORE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?:智能分析|得分|总评|成绩|批阅)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*分").unwrap()
     });
@@ -249,27 +250,11 @@ pub(crate) fn detail(raw: &str) -> Value {
     {
         d["title"] = json!(title.trim());
     }
-    if let Some(c) = WINDOW.captures(&body) {
-        d["start_time"] = json!(&c[1]);
-        d["deadline"] = json!(&c[2]);
-    }
+    deadline::extract(&body, &mut d);
     if let Some(c) = SCORE.captures(&body) {
         d["score"] = json!(&c[1]);
     }
     d
-}
-pub(crate) fn due_time(s: &str, today: Date) -> (Option<PrimitiveDateTime>, bool) {
-    fn parse(s: &str) -> Option<PrimitiveDateTime> {
-        parse_time(s)
-    }
-    if s.matches('-').count() == 2 {
-        return (parse(s), false);
-    }
-    let year = today.year();
-    let d = (year - 1..=year + 1)
-        .filter_map(|y| parse(&format!("{y}-{s}")))
-        .min_by_key(|d| (d.date() - today).whole_days().abs());
-    (d, d.is_some())
 }
 impl Client<'_> {
     pub fn pause(&self, ms: u64) {
@@ -439,17 +424,20 @@ impl Client<'_> {
                         self.pause(250);
                     }
                     self.work_page(c, &item, false)
-                        .and_then(|p| Ok(detail(p.text()?)))
+                        .and_then(|p| read_due(p.text()?, today))
                 };
-                let (due, estimated) = match result {
-                    Ok(d) => due_time(&string(&d["deadline"]), today),
+                let (due, estimated, status) = match result {
+                    Ok((due, estimated)) => {
+                        let status = if due.is_some() { "known" } else { "none" };
+                        (due, estimated, status)
+                    }
                     Err(e) if e.fatal() => return Err(e),
                     Err(e) => {
                         errors.push(json!({"course":c.key,"work_id":item.work_id,"reason":e.code}));
-                        (None, false)
+                        (None, false, "unknown")
                     }
                 };
-                rows.push(json!({"course":c,"work_id":item.work_id,"title":item.title,"status":item.status,"deadline":due.map(iso),"year_estimated":estimated}));
+                rows.push(json!({"course":c,"work_id":item.work_id,"title":item.title,"status":item.status,"deadline":due,"deadline_status":status,"year_estimated":estimated}));
             }
         }
         rows.sort_by(|a, b| {
@@ -459,9 +447,16 @@ impl Client<'_> {
                 .cmp(b["deadline"].as_str().unwrap_or("z"))
         });
         let end = offset.saturating_add(limit);
-        Ok(
-            json!({"items":rows,"group_tasks":group_tasks,"errors":errors,"total_courses":list.len(),"next_offset":(end<list.len()).then_some(end),"complete":errors.is_empty()&&offset==0&&end>=list.len()}),
-        )
+        // Bind a sequence of pages to one account and the ordered course selection.
+        let keys = list.iter().map(|course| &course.key).collect::<Vec<_>>();
+        let course_scope = fingerprint(&(&self.scope, keys))?;
+        Ok(json!({
+            "items":rows, "group_tasks":group_tasks, "errors":errors,
+            "course_scope":course_scope, "total_courses":list.len(), "offset":offset,
+            "next_offset":(end<list.len()).then_some(end),
+            "page_complete":errors.is_empty(),
+            "complete":errors.is_empty() && offset==0 && end>=list.len()
+        }))
     }
     pub fn grades(&self, s: &str, offset: usize, limit: usize) -> Result {
         let c = self.course(s)?;
@@ -559,3 +554,6 @@ mod tests {
         assert!(d["score"].is_null());
     }
 }
+
+#[cfg(test)]
+mod deadline_tests;

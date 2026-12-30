@@ -34,11 +34,16 @@ export function createPlannerUI(ctx) {
   const short = (date) => date?.slice(5, 10).replace('-', '/') || ''
   const dateLabel = (day) =>
     `${day === today() ? '今天 · ' : day === add(today(), 1) ? '明天 · ' : ''}${day.slice(0, 4) !== today().slice(0, 4) ? day.slice(0, 4) + '/' : ''}${short(day)} 周${'日一二三四五六'[weekday(day)]}`
-  const time = (s) => s?.slice(11, 16) || ''
-  const wall = (s) => s?.replace('T', ' ').slice(0, 16) || '未定日期'
+  const time = (s) => s?.slice(11, s.slice(17, 19) === '00' ? 16 : 19) || ''
+  const wall = (s) => s?.replace('T', ' ').slice(0, s.slice(17, 19) === '00' ? 16 : 19) || '未定日期'
   const label = (r) => (r.source === 'local' ? `本机${kinds[r.kind] || ''}` : r.kind_label || names[r.source])
   const interval = (r) => {
-    if (!r.start) return '未定日期'
+    if (!r.start)
+      return r.deadline_status === 'none'
+        ? '无截止时间'
+        : r.deadline_status === 'unknown'
+          ? '截止时间待核实'
+          : '未定日期'
     if (r.all_day)
       return (
         r.start.slice(0, 10) +
@@ -137,7 +142,7 @@ export function createPlannerUI(ctx) {
     `<div class="row between wrap pl-tools">${controls()}${can('planner_save') ? btn('新建事项', () => editor.edit(null, selected || today()), 'btn', 'add') : ''}</div>`
   function row(r) {
     const due = r.timing === 'deadline'
-    const when = r.all_day ? '全天' : time(r.start) || '待定'
+    const when = r.all_day ? '全天' : time(r.start) || (r.deadline_status === 'none' ? '不限' : '待定')
     const detail =
       r.source === 'lesson'
         ? (r.first === r.last ? `第 ${r.first}` : `${r.first}–${r.last}`) + ' 节'
