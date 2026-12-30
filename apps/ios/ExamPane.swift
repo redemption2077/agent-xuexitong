@@ -243,17 +243,36 @@ final class ExamPane: NSObject, WKNavigationDelegate, WKUIDelegate {
             pending = nil
             reveal()
             reply(job, ["opened": true])
-        } else if stage == "list", let url = webView.url, matchesPage(url),
-                  url.path == URL(string: list)?.path, let script = job["script"] as? String {
-            stage = "exam"
-            pending = nil
-            reveal()
-            webView.evaluateJavaScript(script) { [weak self] value, _ in
-                guard let self, self.active == window else { return }
-                if let result = value as? [String: Any], result["clicked"] as? Bool == false {
-                    self.reply(job, ["failed_before_open":true]); self.dismiss()
-                } else { self.reply(job, ["clicked":true]) }
+        } else if page?.purpose == "exam", let url = webView.url, matchesPage(url),
+                  url.path == URL(string: list)?.path {
+            if stage == "locating" {
+                // A fast location change can finish before its callback.
+                stage = "filterLoaded"
+            } else if stage == "list" || stage == "filtered" {
+                selectExam(webView, job: job, filtered: stage == "filtered")
             }
+        }
+    }
+    private func selectExam(_ pane: WKWebView, job: [String: Any], filtered: Bool) {
+        guard let script = job[filtered ? "filtered_script" : "script"] as? String,
+              let url = pane.url, matchesPage(url), url.path == URL(string: list)?.path
+        else { abortBeforeEntry(); return }
+        let window = active
+        stage = filtered ? "entering" : "locating"
+        reveal()
+        pane.evaluateJavaScript(script) { [weak self] value, _ in
+            guard let self, self.active == window, self.exam === pane, self.pending != nil else { return }
+            let result = value as? [String: Any]
+            if !filtered, result?["searching"] as? Bool == true {
+                if self.stage == "filterLoaded" { self.selectExam(pane, job: job, filtered: true) }
+                else { self.stage = "filtered" }
+                return
+            }
+            if result?["clicked"] as? Bool == false { self.abortBeforeEntry(); return }
+            self.stage = "exam"
+            self.pending = nil
+            // A lost reply during navigation does not prove a click.
+            self.reply(job, ["clicked": result?["clicked"] as? Bool == true])
         }
     }
     private func abortBeforeEntry() {

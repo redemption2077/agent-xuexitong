@@ -164,7 +164,7 @@ impl Window {
         )
     }
     pub(crate) fn launch_exam(&self, c: &Client<'_>, tab: paper::Tab, row: &Value) -> Result {
-        let command = json!({"purpose":"exam", "url":exam::LIST, "script":paper::entry(row)});
+        let command = json!({"purpose":"exam", "url":exam::LIST, "script":paper::entry(row),"filtered_script":paper::filtered_entry(row)});
         self.launch(c, Page::Exam(tab), command)
     }
     pub(crate) fn launch_group(&self, c: &Client<'_>, target: group::Target) -> Result {

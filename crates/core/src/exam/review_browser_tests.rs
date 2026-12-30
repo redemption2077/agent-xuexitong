@@ -616,3 +616,49 @@ fn review_option_body_and_visibility_have_independent_evidence() {
     assert_ne!(denied["page"]["phase"], "submitted");
     assert!(denied["page"]["report"].is_null());
 }
+
+// REAL_REDACTED search and list markup; SYNTHETIC redirects and stale form.
+#[test]
+#[ignore = "Local student exam list, with two main-frame loads as in a mobile host"]
+fn native_review_filters_once_before_the_only_eligible_click() {
+    use crate::exam::{
+        list_tests::{FORM, LIST as ROW, single},
+        native,
+    };
+    let mut b = Browser::launch(false).unwrap();
+    let entry = ROW
+        .replace(">未交<", ">待批阅<")
+        .replace("开始考试", "查看");
+    let mut row = single(&entry);
+    row["review_only"] = json!(true);
+    let evaluate = |b: &mut Browser, code: String| {
+        b.eval(
+            &format!("()=>((location)=>({code}))(new URL('{LIST}'))"),
+            Value::Null,
+        )
+        .unwrap()
+    };
+    set(&mut b, &format!("{FORM}{entry}"));
+    b.eval("()=>{window.found=0;window.forms=0;window.go=()=>window.found++;document.querySelector('form').onsubmit=e=>{e.preventDefault();window.forms++};return true}",Value::Null).unwrap();
+    let result = evaluate(&mut b, native::entry(&row));
+    assert_eq!(result["searching"], true);
+    assert_eq!(
+        b.eval("()=>[window.found,window.forms]", Value::Null)
+            .unwrap(),
+        json!([0, 1])
+    );
+    assert_eq!(
+        evaluate(&mut b, native::filtered_entry(&row))["clicked"],
+        true
+    );
+    set(&mut b, &format!("{FORM}{entry}"));
+    assert_eq!(
+        evaluate(&mut b, native::filtered_entry(&row))["clicked"],
+        false
+    );
+    assert_eq!(
+        b.eval("()=>[window.found,window.forms]", Value::Null)
+            .unwrap(),
+        json!([1, 1])
+    );
+}
