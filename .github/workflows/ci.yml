@@ -1,0 +1,48 @@
+name: Clean checkout
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  workspace:
+    name: Rust and offline MCP (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/check-checkout.sh
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default stable
+          rustc -V
+      - run: cargo fmt --all -- --check
+      - run: cargo build --locked --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - name: Check generated reference and JavaScript
+        run: |
+          cargo run --locked --quiet -p axxt --example reference | diff -u docs/COMMANDS.md -
+          for module in ui/*.js; do node --input-type=module --check < "$module"; done
+          for script in scripts/*.cjs; do node --check "$script"; done
+      - name: Exercise stdio clients against the isolated demo
+        run: |
+          for suite in scripts/test-*-mcp.cjs; do node "$suite"; done
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/test-compose.sh
