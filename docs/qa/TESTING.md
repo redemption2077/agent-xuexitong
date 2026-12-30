@@ -89,7 +89,7 @@ scripts/test-official-routes.sh
 | 提交完整性 | 检查每个提交的文件、差异空白、实际跟踪文件和忽略规则。针对曾遗漏的源码、新目录模块、内嵌脚本、移动端入口、发布脚本与清单做单独检查 |
 | 版本与隐私 | 打包脚本 `fb28e97` 在 Rust 编译时替换源码路径。额外的 `scripts/test-release-paths.sh` 在带空格的临时目录编译，检查普通和编码编译选项都保留，路径替换后不泄露原目录。此脚本单列，不重复算进工作区测试 |
 
-- 本轮基线的 [GitHub Actions 52692583497](https://github.com/redemption2077/agent-xuexitong/actions/runs/52692583497) 已复查，Ubuntu、macOS 和 Compose 三项成功。远端 `main` 查到的提交为 `4ea0241`。修复分支仅在本地提交，远端没有运行该分支的新版工作流。当前 Mac 无 Docker 引擎，本轮没有在本机启动 Compose。
+- 本轮基线的 [GitHub Actions 52692583497](https://github.com/redemption2077/agent-xuexitong/actions/runs/52692583497) 已复查，Ubuntu、macOS 和 Compose 三项成功。该次运行对应验收前的 `4ea0241`。本轮 Mac 没有 Docker 引擎，未在本机启动 Compose。修复提交的远端结果请在 [GitHub Actions](https://github.com/redemption2077/agent-xuexitong/actions/workflows/ci.yml) 按提交核对。
 - macOS ARM64 程序和命令行已构建并校验签名。iOS 模拟器包、Android ARM64 本地测试 APK 已构建。Android 采用仓库默认的 SDK 和 NDK 配置，使用独立测试签名，不是商店签名。Swift 和 Java 的离线路径策略分别通过 216 条。没有向个人手机安装。
 - 空白 iOS 27.2 模拟器安装、启动，核对登录画面后删除。Android 37.2 ARM64 模拟器验证 16 KiB 内存页环境下安装、冷启动与前台 Activity。软件渲染的一次截图出现分块重叠，宿主 GPU 渲染时登录页正常，原因未定位到产品代码。两端没有导入真实会话。移动登录、学校官方 WebView 交互、实体设备权限和长时间后台行为均未验证。
 - 构建使用工作区外临时依赖目录。最终程序包与摘要位于本地忽略的 `dist/qa-20261230/`，没有写入 Git 或替换已安装的全局命令。版本字符串沿用原项目，确认实际二进制应比较路径与文件摘要。

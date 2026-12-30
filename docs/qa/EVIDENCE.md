@@ -130,7 +130,7 @@ P0 可能导致错对象、丢答、重复操作或核心流程不可用。P1 �
 | P1 `a577b54` | 手机壳只检查默认列表，缺回执也可能报已点击 | [原生桥](../../crates/core/src/exam/native.rs)、[iOS](../../apps/ios/ExamPane.swift)、[Android](../../apps/android/src/org/axxt/client/ExamView.java)分两次加载核对 | 模拟页面与安装启动，未在手机实登 |
 | P2 `ed0684e` | 目录过滤绑定推迟到下一帧，首次输入可能无效 | [同步绑定](../../ui/enrollment.js)，插入后立即分派输入事件复现 | 离线 Chrome 各宽度与只读场景 |
 | P2 `e03312a` | 从当前窗口继续时重复读取整卷 | [考试界面](../../ui/exams.js)一次定位与读取，后续刷新用已绑定窗口，丢弃切换后的响应 | 已批阅记录同一次查看从两份完整响应减到一份，保留手动刷新 |
-| P2 `aabfc8e`、`74498b2`、`8ecdc2d` | 单文件 JS 语法检查不能覆盖嵌入表达式，操作说明和证据清单可能过时 | [嵌入检查](../../scripts/check-embedded-js.cjs)、[矩阵核验](../../scripts/check-qa-matrix.py)、命令帮助和 CI | 本机执行。远端分支未发布 |
+| P2 `aabfc8e`、`74498b2`、`8ecdc2d` | 单文件 JS 语法检查不能覆盖嵌入表达式，操作说明和证据清单可能过时 | [嵌入检查](../../scripts/check-embedded-js.cjs)、[矩阵核验](../../scripts/check-qa-matrix.py)、命令帮助和 CI | 已在本机执行，远端结果按[提交对应的工作流](https://github.com/redemption2077/agent-xuexitong/actions/workflows/ci.yml)核对 |
 
 ## 六、生产边界和保留风险
 

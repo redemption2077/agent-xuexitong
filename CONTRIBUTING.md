@@ -1,14 +1,15 @@
 # 参与开发
 
-Rust 工作区由 `crates/core`、`crates/axxt` 和 `crates/mobile` 组成。优先从[架构说明](docs/ARCHITECTURE.md)和[验证范围](docs/REVIEW.md)了解实现。请使用人工构造的数据，禁止提交账号、二维码、签名地址、真实页面或私聊。
+Rust 工作区由 `crates/core`、`crates/axxt` 和 `crates/mobile` 组成。优先从[架构说明](docs/ARCHITECTURE.md)和[验证范围](docs/REVIEW.md)了解实现。禁止提交账号、二维码、签名地址、未脱敏的页面、答卷或私聊。新增回归样本请标明来源，见[验收证据与分类](docs/qa/EVIDENCE.md)。
 
 ## 本机检查
 
-需要稳定版 Rust、Rustfmt、Clippy 和 C 工具链。Node 用于可选的界面和 MCP 协议测试。使用锁文件构建。
+需要稳定版 Rust、Rustfmt、Clippy 和 C 工具链。Node.js 用于界面和 MCP 协议测试，Python 3 用于核对验证矩阵。使用锁文件构建。
 
 ```sh
 scripts/check-checkout.sh
 cargo build --locked --workspace
+python3 scripts/check-qa-matrix.py
 scripts/check.sh
 AXXT_TEST_CHROME=1 AXXT_TEST_MCP=1 scripts/check.sh
 cargo run --locked -p axxt -- ui --demo
@@ -22,6 +23,8 @@ cargo run --locked -p axxt -- ui --demo
 cargo run --locked --quiet -p axxt --example reference > docs/COMMANDS.md
 ```
 
+更新操作目录时，同步维护 [operations.csv](docs/qa/operations.csv)。每个工具保留一行，写清验证的具体路径、尚未覆盖的分支和可复现用例。只通过演示或合成浏览器测试的路径不能标为真实平台可用。`scripts/check-qa-matrix.py` 检查完整性，不自动判断验证等级。
+
 ## 离线界面和 MCP 测试
 
 安装可选的 Node.js 开发依赖后，从仓库运行以下命令。脚本只启动独立的离线演示，不使用个人会话。可用 AXXT_UI_CAPTURE 指定离线截图目录。
@@ -29,7 +32,11 @@ cargo run --locked --quiet -p axxt --example reference > docs/COMMANDS.md
 ```sh
 npm install --no-save --package-lock=false --ignore-scripts playwright-core@1.66.1
 cargo build --locked -p axxt
+node scripts/test-enrollment-ui.cjs
+node scripts/test-study-ui.cjs
 node scripts/test-exam-ui.cjs
+node scripts/test-exam-review-ui.cjs
+node scripts/test-exam-images.cjs
 node scripts/test-classroom-ui.cjs
 node scripts/test-position-ui.cjs
 node scripts/test-accounts-ui.cjs
@@ -40,7 +47,7 @@ node scripts/test-work-mcp.cjs
 node scripts/test-classroom-mcp.cjs
 ```
 
-每次推送和拉取请求都会在 [GitHub Actions](.github/workflows/ci.yml) 的 Linux 和 macOS 干净检出上运行构建、格式、Clippy、测试、命令文档比对和离线 MCP 客户端。Linux 另测首页和作业界面、Compose 无缓存构建、健康状态、重启与重建后的数据卷。`scripts/test-compose.sh` 使用本机 6176 端口和本地镜像标签，限一次性 Docker 环境使用，退出时移除本次创建的测试项目及测试卷。
+每次推送和拉取请求都会在 [GitHub Actions](.github/workflows/ci.yml) 的 Linux 和 macOS 干净检出上运行构建、格式、Clippy、测试、命令文档比对和离线 MCP 客户端。两端还会核对发布路径、工具矩阵及内嵌 JavaScript。Linux 另跑隔离浏览器用例、首页、作业、课程管理、章节、课堂及考试界面，同时验证 Compose 无缓存构建、健康状态和重建后的数据卷。`scripts/test-compose.sh` 使用本机 6176 端口和本地镜像标签，限一次性 Docker 环境使用，退出时移除本次创建的测试项目及测试卷。
 
 ## 增加功能
 

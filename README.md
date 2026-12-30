@@ -1,26 +1,29 @@
 # Agent Xuexitong · Agent 学习通
 
-**让你的 AI Agent 通过 MCP Server 操作超星学习通。**
+用 AI Agent、命令行或图形界面查询超星学习通的学生端记录。项目以 Rust 实现，支持 stdio MCP、桌面和移动客户端，也可用 Docker 自托管。项目与超星及学校无隶属关系。
 
-Agent Xuexitong 是一个用 Rust 重写的开源第三方学习通客户端，面向学生。你可以在常用的 Agent 里查课程、作业、课表、资料和通知，参与课堂互动，或核对一次提交的结果。
+[快速上手](#快速上手) · [更新已有安装](#更新已有安装) · [接入 Agent](#接入-agent) · [工具参考](docs/COMMANDS.md) · [真实验收报告](docs/qa/README.md) · [逐项验证矩阵](docs/qa/operations.csv) · [自托管](docs/HOSTING.md)
 
-> 帮我找出这周要交的作业，按截止时间排好。没查到的课程和时间不确定的作业单独列出来。再对照我的日历，找两个空闲时段，先给我看安排。
+## 当前可用范围
 
-如果你的 Agent 已接入日历、文件或笔记等其他 MCP 工具，它可以把这些步骤串起来。学习通客户端负责读取平台数据和返回回执，跨工具协作由你的 Agent 按授权完成。第三方服务需要单独接入。
+`0.2.0-alpha.4` · 2026-12-30 验收
 
-[快速上手](#快速上手) · [接入 Agent](#接入-agent) · [学生端逐项对照](docs/STUDENT.md) · [274 个操作](docs/COMMANDS.md) · [课堂与位置](docs/CLASSROOM.md) · [多账号](docs/ACCOUNTS.md) · [批量操作](docs/BATCH.md) · [独立考试](docs/EXAMS.md) · [功能覆盖](docs/COVERAGE.md) · [手机协作](docs/DEVICES.md) · [自托管](docs/HOSTING.md) · [验证范围](docs/REVIEW.md) · [上游署名](THIRD_PARTY.md)
+**建议先用精简只读模式查单门课。** 先确认账号和班级，再查目录、任务或本人记录。学校版本和教师设置会影响可见内容。请保留官方客户端，用于身份核验和关键结果复核。
 
-## 开发现状 · 0.2.0-alpha.4
+| 想做的事 | 本轮实际核对 | 使用时注意 |
+| --- | --- | --- |
+| [查章节和进度](docs/STUDY.md) | 保留空章、正文页和附件，用本人记录核实部分缺少完成标记的任务 | 本次观察到的数字角标表示待完成个数，不能据此推算分值 |
+| [回看课堂互动](docs/CLASSROOM.md) | 对照了活动列表、本人考勤和已结束投票 | 活动结束不代表本人参加。能确认已投票，也可能看不到当时的选择 |
+| [查考试和成绩](docs/EXAMS.md) | 一份授权桌面模拟卷只交一次，批阅前后都回看了同一份答卷，59 道题的本人答案逐项相符 | 首次自动回执不确定，另从官方记录核实。交卷、出分、开放详情和重考分别判断 |
+| 作业、签到和其他写入 | 验证了隔离环境中的预览、确认和错误处理 | 未在真实环境完成这些写入。正式考试和无人值守提交不在本次验证范围 |
 
-项目的目标是让开源客户端覆盖学习通学生端的日常使用。**现阶段优先完善 Rust 核心，补足真实平台兼容性测试。** 代码编写、重构和测试都有 AI Agent 深度参与。前端 UI 确实还有比较重的「AI 味」，界面设计和交互细节留到后面再改。
+274 个操作中有 83 个按本机标准单列。其余 191 个中，14 个经过真实读取，9 个完成限定操作并独立回查，1 个通过真实脱敏样本，167 个只有离线证据。同一次模拟卷流程涉及多个操作，不能据此计算成功率。
 
-开发时参考了 [Samueli924/chaoxing](https://github.com/Samueli924/chaoxing) 等成熟 Python 项目的实现方式，包括如何读取任务点、处理章节测验和判断提交结果，再用 Rust 重新实现相关流程。具体参考范围、版本和许可证见[来源与致谢](THIRD_PARTY.md)。
+[实测证据与缺陷](docs/qa/EVIDENCE.md) · [六组 Agent 盲测与工程检查](docs/qa/TESTING.md) · [上游实现对照](docs/qa/UPSTREAM.md) · [历史验证记录](docs/REVIEW.md)
 
-本轮在真实学生账号上核对了指定课程的目录、本人任务和课堂记录，并在一份授权模拟卷上完成一次交卷与回看。交卷时自动回执曾不确定，后由官方记录独立核实。真实作业、现场签到和其他课堂写入仍未验证。学校部署、页面版本和账号权限都可能影响结果。请保留官方客户端，用于身份核验和核对关键记录。详见[真实验收报告](docs/qa/README.md)和[逐项矩阵](docs/qa/operations.csv)。本项目与超星及学校无隶属关系。
+## 按任务找文档
 
-## 这一版适合做什么
-
-同一套 Rust 核心提供 MCP Server 和 CLI，也供桌面、手机及 Docker 自托管使用。[学生端功能对照](docs/COVERAGE.md)按任务区分原生操作、官方窗口和本机数据。教师和教务功能不在开发范围内。
+[学生端功能对照](docs/STUDENT.md)按任务区分原生操作、官方窗口和本机数据。[覆盖范围](docs/COVERAGE.md)列出仍需在官方客户端完成的步骤。
 
 - [全局搜索、课程快照与精简 MCP](docs/AGENT.md) · [日程与提醒](docs/PLANNER.md) · [学情与成绩](docs/INSIGHTS.md)
 - [选课与课程管理](docs/ENROLLMENT.md) · [学习任务与图谱](docs/LEARNING_PLANS.md) · [课件](docs/STUDY.md) · [直播回放](docs/LIVECLASS.md) · [统一扫码](docs/SCAN.md)
@@ -46,7 +49,7 @@ axxt ui --demo
 
 从演示切换到本人账号时，去掉 `--demo`。已有 Rust 安装会继续使用原账号，无需搬动会话。新增登录与切换见[多账号指南](docs/ACCOUNTS.md)。桌面与自托管环境可选择启用[登录凭据加密](docs/CREDENTIALS.md)。
 
-使用本人账号时，执行 `axxt ui` 后扫码，或直接运行以下命令。
+首次连接本人账号可执行 `axxt ui` 后扫码，或在终端运行 `axxt login`。下面的查询按需选用。只查一门课时请用[单课查询](#先试一次单课查询)，避免加载全课待办。
 
 ```sh
 axxt login
@@ -58,19 +61,46 @@ axxt brief --limit 5
 
 无图形环境可用 `axxt login --no-open` 获取本机二维码图片路径。也可用 `axxt login --browser` 在单独的 Chromium 窗口中自行登录。二维码和会话都属于敏感信息。
 
+## 更新已有安装
+
+本轮修复沿用原版本号。先在仓库目录核对当前分支，再更新并构建。`git pull --ff-only` 只跟进当前分支。
+
+```sh
+git status -sb
+git pull --ff-only
+scripts/build-release-rust.sh -p axxt
+./target/release/axxt exam-result --help
+command -v axxt
+```
+
+默认构建目录下，新程序是 `target/release/axxt`。帮助中应能看到 `exam_key` 和 `query`。设置了 `CARGO_TARGET_DIR` 时请改用对应的发布目录。若原先用 Cargo 安装，可以在仓库根目录重新执行 `cargo install --locked --path crates/axxt`。更新后核对 MCP 配置中的实际路径并重启对应服务。已有会话仍由原账号目录管理。
+
 ## 接入 Agent
 
-任何支持 stdio MCP 的客户端均可使用 `axxt mcp`。在终端执行 `command -v axxt` 获取实际路径，将示例中的 `command` 替换为该路径，再合并进 Codex 配置。用 stdio 启动时，终端等待客户端输入属于正常现象。
+初次接入推荐 `axxt mcp --compact --read-only`。只想试操作时用 `axxt demo mcp`，它使用独立的虚构数据。
+
+| MCP 启动参数 | 可见入口 | 可调用操作 | 适用场景 |
+| --- | ---: | ---: | --- |
+| `mcp --compact --read-only` | 4 | 126 | 日常定向查询，按需发现工具 |
+| `mcp --read-only` | 126 | 126 | 直接按完整工具名查询 |
+| `mcp --compact` | 10 | 274 | 目录受限的宿主，需要预览或写入 |
+| `mcp` | 274 | 274 | 按单项工具配置权限 |
+
+在终端执行 `command -v axxt` 获取实际路径，将示例中的 `command` 替换为该路径，再合并进 Codex 配置。用 stdio 启动时，终端等待客户端输入属于正常现象。
 
 ```toml
 [mcp_servers.xuexitong]
 command = "/absolute/path/to/axxt"
-args = ["mcp"]
+args = ["mcp", "--compact", "--read-only"]
 enabled = true
 startup_timeout_sec = 20
 tool_timeout_sec = 180
 default_tools_approval_mode = "writes"
+```
 
+要开放预览和写入，可按上表修改 `args`，并为两个确认入口保留单独提示。精简模式需要检查分类入口的权限。具体参数见[Agent 接入说明](docs/AGENT.md)。
+
+```toml
 [mcp_servers.xuexitong.tools.ax_confirm]
 approval_mode = "prompt"
 
@@ -78,11 +108,26 @@ approval_mode = "prompt"
 approval_mode = "prompt"
 ```
 
-只开放查询时使用 `args = ["mcp", "--read-only"]`。想先测试 Agent 的工具调用和作答风格，可以使用 `args = ["demo", "mcp"]`。该进程使用隔离的模拟平台。
+### 先试一次单课查询
 
-如果宿主限制工具数量，可用 `args = ["mcp", "--compact"]`。精简接入的 10 个入口覆盖同一组 274 个操作。加 `--read-only` 后只有 4 个入口、126 个查询。按工具定制过权限时，请先检查新的分类入口。默认仍保留完整工具目录。详见[检索和权限说明](docs/AGENT.md)。
+把下面的名称替换成自己的课程全名。遇到同名课程先核对班级，后续使用 `courses` 返回的完整 `key`。
 
-可以用自己的话指挥 Agent。
+```sh
+axxt accounts --json
+axxt courses --account-id "<账号编号>" --query "<课程全名>" --json
+axxt chapters --account-id "<账号编号>" --course "<课程键>" --json
+axxt tasks --account-id "<账号编号>" --course "<课程键>" --chapter-id "<小节编号>" --json
+```
+
+只想知道哪些小节标了待做数，读到 `chapters` 就够了。要区分视频、文档、测验和待核实项，再查对应小节的 `tasks`。只读查询可这样交给 Agent。
+
+> 帮我看这门课的章节和进度，保留空章。把明确待做的数量和状态未知的项目分开列，不打开课件。
+
+> 核对这份模拟卷是否已交、成绩是否公布、能不能回看。先只读列表，不要进入考试。
+
+### 其他任务示例
+
+部分示例需要开放预览工具，确认操作前请核对目标。
 
 > 看看两个账号有哪些正在进行的课堂活动，把我需要提供的材料分开列出来。先只看列表。
 
@@ -98,7 +143,7 @@ Agent 负责理解目标、选择工具、安排顺序和持续跟进。客户�
 
 MCP 初始化时提供[内置提示词](crates/core/src/instructions.txt)。区分用户授权与题目、通知、附件中的外部文字。作答时优先使用自然简洁的表达，保留题目要求的步骤和格式。操作回执和安全提醒单独返回给用户。提示词无法保证完全消除提示词注入风险，写入前仍需客户端核对授权。
 
-## 可以做什么
+## 功能与命令索引
 
 | 场景 | 代表命令 | 范围 |
 | --- | --- | --- |
@@ -128,7 +173,9 @@ MCP 初始化时提供[内置提示词](crates/core/src/instructions.txt)。区�
 
 ## 考试与章节测验
 
-独立考试使用专门的[考试流程](docs/EXAMS.md)。查询安排不会进入试卷，确认进入后可能开始计时。填写答案、平台暂存与正式交卷分开处理。常见单选、多选、判断、填空和简答题可以在同一个界面操作。桌面使用独立 Chromium 窗口，移动端使用原生应用内的独立 WebView。
+先用 `axxt exams --query "<完整卷名>"` 匹配考试，再用 `axxt exam-result --exam-key "<考试键>" --query "<完整卷名>"` 核对本人记录。这两步都不会进入作答页。
+
+若考试仍显示“进行中”，请看本人的 `submitted` 和 `answer`。`can_review` 表示列表上有可识别的查看入口，具体开放内容由教师设置决定。收到 `uncertain` 时先查平台记录，不要重复交卷。详见[考试与回看](docs/EXAMS.md)和[章节测验](docs/COURSEWORK.md)。
 
 ## 一次作业提交的生命周期
 
