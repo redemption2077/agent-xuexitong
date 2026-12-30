@@ -298,6 +298,7 @@ export function createStudyUI(ctx) {
           )
           .join('')
         const summary =
+          (data.unknown || !data.complete ? '已确认 ' : '') +
           rows.filter((t) => t.state === 'pending').length +
           ' 项待完成' +
           (data.unknown ? ' · ' + data.unknown + ' 项待核实' : '')

@@ -64,11 +64,23 @@ fn parse_page(html: &str, c: &Course, ch: &str, page: usize) -> Result<CardPage>
     // chapter, course and class. Read numbers only. Never run site-supplied code.
     static PAGES: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-        r#"changeDisplayContent\(\s*['"]?\d+['"]?\s*,\s*['"]?(\d+)['"]?\s*,\s*['"]?(\d+)['"]?\s*,\s*['"]?(\d+)['"]?\s*,\s*['"]?(\d+)['"]?\s*[,)]"#
+        r#"^(?:return\s+)?changeDisplayContent\(\s*['"]?\d+['"]?\s*,\s*['"]?(\d+)['"]?\s*,\s*['"]?(\d+)['"]?\s*,\s*['"]?(\d+)['"]?\s*,\s*['"]?(\d+)['"]?\s*[,)]"#
     ).unwrap()
     });
-    for row in PAGES.captures_iter(html).take(64) {
-        if &row[2] == ch && row[3] == c.id && row[4] == c.class {
+    for control in doc.select(&sel("[onclick*='changeDisplayContent']")) {
+        if !crate::forms::visible::shown(control)
+            || control
+                .ancestors()
+                .filter_map(scraper::ElementRef::wrap)
+                .any(|parent| parent.attr("id") == Some("pageDiv"))
+        {
+            continue;
+        }
+        if let Some(row) = PAGES.captures(attr(control, "onclick").trim())
+            && &row[2] == ch
+            && row[3] == c.id
+            && row[4] == c.class
+        {
             read_total(row[1].parse().map_err(|_| unknown())?)?;
         }
     }

@@ -187,3 +187,40 @@ fn real_redacted_completed_badge_is_not_a_task_total() {
     assert_eq!(t["items"][0]["badge"], "已完成");
     assert!(t["items"][0]["pending_count"].is_null());
 }
+
+// UPSTREAM_DERIVED. Samueli924/chaoxing f4c9b39, api/decode.py
+// and tests/test_work_card_parse.py. New IDs and miniature markup.
+#[test]
+fn upstream_derived_locks_and_work_handles_are_not_completion_evidence() {
+    for (hint, locked) in [
+        ("须完成上一节才能解锁", true),
+        ("未解锁", true),
+        ("已解锁", false),
+    ] {
+        let html = UNITS.replace("2个待完成任务点", hint);
+        assert_eq!(tree(&html).unwrap()["items"][0]["locked"], locked, "{hint}");
+    }
+    let rows=cards(r#"<script>mArg={"attachments":[{"type":"workid","property":{"module":"work","workid":"demo","_jobid":"work-example"}}]}</script>"#,&course(),"7").unwrap();
+    assert_eq!(rows[0]["kind"], "quiz");
+    assert_eq!(rows[0]["job_id"], "work-example");
+    assert_eq!(rows[0]["state"], "unknown");
+}
+
+// UPSTREAM_DERIVED. luoyanhan/chaoxing 85b0881, chaoxing.py, lines
+// 53-62. The old page numbers are one-based; num in a card request is not.
+#[test]
+fn upstream_derived_navigation_count_requires_the_same_chapter_and_course() {
+    let html = r#"<span title="章节测验" onclick="changeDisplayContent('2','3','7','1','2','x');"></span>
+        <script>mArg={"attachments":[{"type":"workid","job":true,"jobid":"test"}]}</script>"#;
+    assert_eq!(parse_page(html, &course(), "7", 1).unwrap().total, Some(3));
+    assert_eq!(parse_page(html, &course(), "8", 1).unwrap().total, None);
+    let request = cards_page(&course(), "7", 1).unwrap();
+    assert_eq!(dom::param(&request, "num").unwrap().as_deref(), Some("1"));
+}
+
+#[test]
+fn synthetic_task_metadata_inside_lesson_text_cannot_control_pagination() {
+    let page = r#"<div id=pageDiv class=ans-cc><p>changeDisplayContent(1,5,7,1,2,0)</p></div>
+        <script>mArg={"attachments":[],"defaults":{"cardid":"3"}};</script>"#;
+    assert_eq!(parse_page(page, &course(), "7", 0).unwrap().total, None);
+}

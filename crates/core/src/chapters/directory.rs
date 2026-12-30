@@ -195,8 +195,14 @@ pub(super) fn parse(html: &str, course: Option<&Course>) -> Result {
             let n = units[i]["section_count"].as_u64().unwrap_or_default() + 1;
             units[i]["section_count"] = json!(n);
         }
-        let locked =
-            visible::text_of(tag).contains("暂未开放") || tag.attr("aria-disabled") == Some("true");
+        let locked = tag.attr("aria-disabled") == Some("true")
+            || visible::text_of(tag).contains("暂未开放")
+            || tag.select(&sel(".bntHoverTips")).any(|hint| {
+                let label = visible::text_of(hint);
+                ["未解锁", "才能解锁", "尚未开放", "暂未开放"]
+                    .iter()
+                    .any(|s| label.contains(s))
+            });
         items.push(
             json!({"chapter_id":key,"number":clean(&number,48),"title":name,"locked":locked,
            "level":level,"unit_index":unit_index,"pending_count":pending,"badge":(completed && pending.is_none()).then_some("已完成")}),
