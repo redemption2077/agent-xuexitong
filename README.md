@@ -1,6 +1,15 @@
-# <img src="icon.png" width="40" height="40" align="middle" alt=""> Agent Xuexitong · Agent 学习通
+<h1 align="center">
+  <img src="icon.png" width="128" height="128" alt=""><br>
+  Agent Xuexitong
+</h1>
 
-**让你的 AI Agent 通过 MCP Server 操作超星学习通。**
+<div align="center">
+
+**Agent 学习通** · 让你的 AI Agent 通过 MCP Server 操作超星学习通。
+
+[MCP](#接入-agent) &nbsp;·&nbsp; [CLI](docs/COMMANDS.md) &nbsp;·&nbsp; [桌面与手机](docs/DEVICES.md) &nbsp;·&nbsp; [Docker](docs/HOSTING.md)
+
+</div>
 
 Agent Xuexitong 是一个用 Rust 重写的开源第三方学习通客户端，面向学生。你可以在常用的 Agent 里查课程、作业、课表、资料和通知，参与课堂互动，或核对一次提交的结果。
 
