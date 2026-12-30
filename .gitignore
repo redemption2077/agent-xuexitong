@@ -60,6 +60,18 @@ inbox/
 outbox/
 state/
 .agent-xuexitong/
+# Runtime directories can live under any user-selected data root. Only
+# unignore the source files in these specific, identically named modules.
+!/crates/core/src/profile/
+/crates/core/src/profile/*
+!/crates/core/src/profile/*.rs
+!/crates/core/src/messages/
+/crates/core/src/messages/*
+!/crates/core/src/messages/*.rs
+!/crates/core/src/messages/official.js
+!/crates/core/src/inbox/
+/crates/core/src/inbox/*
+!/crates/core/src/inbox/*.rs
 # Tooling
 .DS_Store
 **/.cache/
