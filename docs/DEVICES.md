@@ -42,7 +42,7 @@ axxt serve --lan 192.168.1.20:6177
 
 ## 构建移动端
 
-构建脚本只负责产物，不会安装到设备或更改开发者账号。默认输出到 `dist/`。可用 `AXXT_OUT` 指定其他绝对目录。
+构建脚本只负责产物，不会安装到设备或更改开发者账号。三个客户端的打包脚本都调用 `scripts/build-release-rust.sh`，把 Rust 诊断字符串中的本机源码路径替换为构建路径。可用 `scripts/test-release-paths.sh` 离线核对。默认输出到 `dist/`。可用 `AXXT_OUT` 指定其他绝对目录。
 
 ### Android ARM64
 
