@@ -68,6 +68,15 @@ impl Drop for Cleanup {
     }
 }
 
+fn prepare_peer(socket: &UnixStream) -> Result<()> {
+    // Darwin inherits O_NONBLOCK from the listening socket. A timeout alone
+    // does not restore blocking I/O. Both halves need to transfer a whole
+    // bounded message, even if the peer's first buffer fills up.
+    socket.set_nonblocking(false)?;
+    socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+    socket.set_write_timeout(Some(Duration::from_secs(3)))?;
+    Ok(())
+}
 fn read_json<T: serde::de::DeserializeOwned>(socket: &UnixStream, limit: u64) -> Result<T> {
     let mut bytes = vec![];
     socket.take(limit + 1).read_to_end(&mut bytes)?;
@@ -76,7 +85,10 @@ fn read_json<T: serde::de::DeserializeOwned>(socket: &UnixStream, limit: u64) ->
         "TOO_LARGE",
         "试卷内容过大，请直接核对官方窗口。",
     )?;
-    serde_json::from_slice(&bytes).map_err(|_| err("EXAM_IO", "未能取得考试窗口响应。"))
+    serde_json::from_slice(&bytes).map_err(|e| {
+        err("EXAM_IO", "未能取得完整的考试窗口响应。")
+            .with(json!({"received_bytes": bytes.len(),"truncated": e.is_eof()}))
+    })
 }
 fn send(socket: &mut UnixStream, data: &impl Serialize, limit: u64) -> Result<()> {
     let body = serde_json::to_vec(data).map_err(|_| bad())?;
@@ -115,6 +127,12 @@ fn rpc(c: &Client<'_>, key: &str, cmd: &Call) -> Result {
                 err("OFFICIAL_REQUIRED", "请先在官方窗口完成必要的本人操作。")
             }
             Some("EXAM_STRUCTURE") => super::controller::structure_error(&reply["details"]),
+            Some("UNKNOWN_PAGE") => err(
+                "UNKNOWN_PAGE",
+                "无法读取考试页面字段，请核对页面是否已加载。",
+            ),
+            Some("BROWSER_ERROR") => err("BROWSER_ERROR", "考试浏览器未能读完页面，请检查原窗口。"),
+            Some("TOO_LARGE") => err("TOO_LARGE", "考试页面内容过大，请查看原窗口。"),
             Some("EXAM_AMBIGUOUS") => err("EXAM_AMBIGUOUS", "当前考试窗口无法唯一定位。"),
             Some("TARGET_CHANGED") => {
                 err("TARGET_CHANGED", "官方窗口中的账号、试卷或作答记录已变化。")
@@ -233,8 +251,7 @@ pub(crate) fn serve(
         }
         match listener.accept() {
             Ok((mut socket, _)) => {
-                socket.set_read_timeout(Some(Duration::from_secs(3)))?;
-                socket.set_write_timeout(Some(Duration::from_secs(3)))?;
+                prepare_peer(&socket)?;
                 let reply = match read_json::<Call>(&socket, COMMAND_LIMIT).and_then(|op| {
                     c.verify_generation()?;
                     tab.handle(&c.scope, op)
@@ -245,7 +262,13 @@ pub(crate) fn serve(
                     }
                     Err(e) => json!({"ok":false,"code":e.code}),
                 };
-                let _ = send(&mut socket, &reply, LIMIT);
+                if let Err(e) = send(&mut socket, &reply, LIMIT)
+                    && e.code == "TOO_LARGE"
+                {
+                    // The size check happens before write_all. A failed write
+                    // may be partial, and must never trigger another response.
+                    let _ = send(&mut socket, &json!({"ok":false,"code":"TOO_LARGE"}), LIMIT);
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(65))
@@ -260,6 +283,64 @@ pub(crate) fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn whole_paper_and_large_command_cross_a_nonblocking_listener() {
+        // REAL_REDACTED transport symptom: on macOS the reply was truncated
+        // at 8192 bytes. The payload below is entirely SYNTHETIC.
+        let dir = tempfile::tempdir().unwrap();
+        let addr = dir.path().join("paper.sock");
+        let server = UnixListener::bind(&addr).unwrap();
+        server.set_nonblocking(true).unwrap();
+        let mut client = UnixStream::connect(&addr).unwrap();
+        let (mut peer, _) = server.accept().unwrap();
+        // Linux does not inherit this flag. Exercise the same condition on both OSes.
+        #[cfg(not(target_os = "macos"))]
+        peer.set_nonblocking(true).unwrap();
+        send(&mut client, &json!({"inspect":true}), COMMAND_LIMIT).unwrap();
+        prepare_peer(&peer).unwrap();
+        let sender = thread::spawn(move || {
+            let input: Value = read_json(&peer, COMMAND_LIMIT).unwrap();
+            assert_eq!(input["inspect"], true);
+            send(&mut peer, &json!({"paper":"example".repeat(50000)}), LIMIT)
+        });
+        thread::sleep(Duration::from_millis(35));
+        let response = read_json::<Value>(&client, LIMIT);
+        let result = sender.join().unwrap();
+        assert!(response.is_ok(), "{result:?}: {:?}", response.err());
+        assert_eq!(response.unwrap()["paper"].as_str().unwrap().len(), 350000);
+        result.unwrap();
+    }
+    #[test]
+    fn peer_waits_for_delayed_and_fragmented_input() {
+        // SYNTHETIC: a client can connect before it has encoded its command.
+        let (mut client, peer) = UnixStream::pair().unwrap();
+        peer.set_nonblocking(true).unwrap();
+        prepare_peer(&peer).unwrap();
+        client.write_all(br#"{"input":""#).unwrap();
+        let worker = thread::spawn(move || read_json::<Value>(&peer, COMMAND_LIMIT));
+        thread::sleep(Duration::from_millis(25));
+        client.write_all(&vec![b'x'; 32000]).unwrap();
+        client.write_all(br#""}"#).unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        assert_eq!(
+            worker.join().unwrap().unwrap()["input"]
+                .as_str()
+                .unwrap()
+                .len(),
+            32000
+        );
+    }
+
+    #[test]
+    fn truncated_reply_contains_only_counts() {
+        let (mut writer, reader) = UnixStream::pair().unwrap();
+        writer.write_all(br#"{"private":"must-not-leak"#).unwrap();
+        writer.shutdown(Shutdown::Write).unwrap();
+        let error = read_json::<Value>(&reader, LIMIT).unwrap_err();
+        assert_eq!(error.code, "EXAM_IO");
+        assert_eq!(error.details["truncated"], true);
+        assert!(!error.response().to_string().contains("must-not-leak"));
+    }
     fn local(script: &str, path: &str) -> String {
         format!(
             "a=>((location)=>({script})(a))(new URL('https://mooc1-api.chaoxing.com/exam-ans/{path}'))"
