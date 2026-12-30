@@ -514,3 +514,105 @@ fn filtered_review_never_selects_retake_or_an_untrusted_form() {
         json!([1, 1])
     );
 }
+
+// REAL_REDACTED. All marks and identifiers changed. The results link uses
+// the student course transfer wrapper, not a direct link to the detail page.
+#[test]
+#[ignore = "Private Chromium: independently released result and marking surfaces"]
+fn recorded_objective_score_is_not_a_final_grade_or_permission_to_retake() {
+    let mut b = Browser::launch(false).unwrap();
+    let result = r#"<main class="result_Main">
+    <h2 class="result_number">本次客观题成绩 <span>12.5</span> 分</h2>
+    <div class="result_gray_div"><p>提交时间：<span>2026-03-12 09:35</span></p>
+    <p>考试用时：<span>15</span> 分钟</p><p>提交方式：学生交卷</p></div>
+    <a href="javascript:;">重考</a>
+    <p><a class="btnBlue" href="/exam-ans/mycourse/transfer?moocId=1&amp;clazzid=2&amp;ut=s&amp;refer=%2Fexam-ans%2Fexam%2Ftest%2FreVersionPaperMarkContentNew%3FcourseId%3D1%26classId%3D2%26id%3D22">查看试卷详情</a></p></main>"#;
+    let route = "exam/test/look?courseId=1&classId=2&examId=11&examAnswerId=22";
+    set(&mut b, result);
+    let read = inspect(&mut b, route);
+    let r = &read["page"]["report"];
+    assert_eq!(r["objective_score"], "12.5");
+    assert_eq!(r["score"], "");
+    assert_eq!(r["submitted_at"], "2026-03-12 09:35");
+    assert_eq!(r["duration_minutes"], 15);
+    assert_eq!(r["submission_method"], "学生交卷");
+    assert_eq!(r["can_review"], true);
+    for forbidden in [
+        result.replace("id%3D22", "id%3D23"),
+        result.replace("clazzid=2", "clazzid=5"),
+        result.replace("courseId%3D1", "courseId%3D3"),
+        result.replace("id%3D22", "id%3D22%26id%3D99"),
+        result.replace("reVersionPaperMarkContentNew", "reVersionTestStartNew"),
+        result.replace("查看试卷详情", "重考"),
+        result.replace("<p><a ", "<p hidden><a "),
+    ] {
+        set(&mut b, &forbidden);
+        assert_eq!(
+            inspect(&mut b, route)["page"]["report"]["can_review"],
+            false
+        );
+    }
+    let page = r#"<input type=hidden name=examId value=11><div class="detailsHead"><h2 class="mark_title">离线试卷</h2><span class="resultNum">待批阅</span></div>
+      <div class="mark_table"><div class="marBom60 questionLi scroll_71">
+        <div class="aiArea"><div class="aiAreaContent">
+        <h3 class="mark_name colorDeep">1.<span class="colorShallow">填空题</span><span class=qtContent>示例</span></h3>
+        <div class=mark_answer><dl class="mark_fill"><dt>我的答案:</dt>
+        <dd><span class="answer_span">(1)</span><div class="selectable-text stuAnswerContent">甲</div></dd>
+        <dd><span class="answer_span">(2)</span><div class="selectable-text stuAnswerContent">乙</div></dd></dl>
+        <dd class="rightAnswerContent" hidden>未公布</dd><div class="analysisDiv"><span class="qtAnalysis">可见说明</span></div></div>
+        </div></div>
+      </div></div>"#;
+    set(&mut b, page);
+    let after = inspect(
+        &mut b,
+        "exam/test/reVersionPaperMarkContentNew?courseId=1&classId=2&id=22",
+    );
+    assert_eq!(after["identity"], read["identity"]);
+    assert_eq!(after["page"]["questions"][0]["id"], "71");
+    assert_eq!(after["page"]["questions"][0]["stem"], "示例");
+    assert_eq!(
+        after["page"]["questions"][0]["feedback"]["mine_parts"],
+        json!(["甲", "乙"])
+    );
+    assert_eq!(after["page"]["questions"][0]["feedback"]["reference"], "");
+    assert!(!after.to_string().contains("未公布"));
+    assert_eq!(after["page"]["report"]["grading"], "pending");
+}
+
+#[test]
+#[ignore = "REAL_REDACTED option prefixes; SYNTHETIC hidden fragments, disabled review and invalid URLs"]
+fn review_option_body_and_visibility_have_independent_evidence() {
+    let mut b = Browser::launch(false).unwrap();
+    let path = "exam/test/reVersionPaperMarkContentNew?courseId=1&classId=2&examId=11&id=22";
+    set(
+        &mut b,
+        r#"<div class=questionLi data=77>
+      <h3 class=mark_name><span class=colorShallow>单选题</span><span class=qtContent>测试</span></h3>
+      <ul class=qtDetail><li>A. 甲</li><li>B. A. 作者</li><li>C. <span class=optionContent>C. 内容</span></li></ul>
+      <div class=mark_answer><span class=stuAnswerContent>B</span>
+      <span class=rightAnswerContent><span style="opacity:0">隐藏一</span><b aria-hidden=true>隐藏二</b>未公布</span></div>
+      </div><div class=totalScore><span aria-hidden=true>隐藏三</span>0 分</div>"#,
+    );
+    let page = &inspect(&mut b, path)["page"];
+    let q = &page["questions"][0];
+    assert_eq!(q["options"][0]["text"], "甲");
+    assert_eq!(q["options"][1]["text"], "A. 作者");
+    assert_eq!(q["options"][2]["text"], "C. 内容");
+    assert_eq!(q["feedback"]["mine"], "B");
+    assert_eq!(q["feedback"]["reference"], "未公布");
+    assert_eq!(page["report"]["score"], "0 分");
+    assert!(!page.to_string().contains("隐藏"));
+    for href in [
+        "https://[",
+        "/exam-ans/exam/test/reVersionPaperMarkContentNew?ID=99",
+        "/exam-ans/exam/test/reVersionPaperMarkContentNew?id=22&amp;ClassId=99",
+    ] {
+        set(&mut b, &format!("<a href='{href}'>查看试卷详情</a>"));
+        let look = "exam/test/look?courseId=1&classId=2&examId=11&examAnswerId=22";
+        assert_eq!(inspect(&mut b, look)["page"]["report"]["can_review"], false);
+    }
+    set(&mut b, "<h2>无权查看</h2>");
+    let denied = inspect(&mut b, "exam/test/look");
+    assert_ne!(denied["page"]["phase"], "submitted");
+    assert!(denied["page"]["report"].is_null());
+}

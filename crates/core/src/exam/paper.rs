@@ -32,7 +32,11 @@ pub(super) struct Choice {
 #[serde(default)]
 pub(super) struct Feedback {
     pub mine: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mine_parts: Vec<String>,
     pub reference: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reference_parts: Vec<String>,
     pub analysis: String,
     pub score: String,
     pub comment: String,
@@ -43,6 +47,16 @@ pub(super) struct Report {
     pub score: String,
     pub comment: String,
     pub can_review: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objective_score: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submitted_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submission_method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grading: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Question {
@@ -366,6 +380,9 @@ impl Screen {
     }
     fn marks(&self) -> Vec<Mark> {
         let p = &self.page;
+        if p.phase != Phase::Answering {
+            return vec![];
+        }
         if !p.sheet.is_empty() {
             let mut marks = p.sheet.clone();
             if p.questions.len() == marks.len() {

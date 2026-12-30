@@ -161,6 +161,7 @@ export function createExamUI({
       record.name,
       `<div class="stack"><div class="row wrap">${pill(record.answer || record.status, record.submitted ? 'good' : 'neutral')}${pill(record.status, 'neutral')}</div>
         <h2 class="details">${esc(record.score ?? states[record.state] ?? '暂未公布成绩')}</h2>
+        ${record.grading === 'pending' && record.score != null ? hint('仍待批阅，当前分数可能仅覆盖部分题目。', 'info') : ''}
         <small>${esc(formatTime(r.start))} 至 ${esc(formatTime(r.end))}</small>
         ${record.submitted && !record.can_review ? hint('当前考试列表没有可核对的试卷回看入口。分数与试卷可分别开放。', 'info') : ''}
         ${reviewButton(record)}</div>`,
@@ -275,7 +276,11 @@ export function createExamUI({
     return panel(
       '批阅记录',
       `<div class="stack">
-      <h3 class="details">${esc(r.score || '本页暂未显示成绩')}</h3>${r.comment ? `<p class="details">${esc(r.comment)}</p>` : ''}
+      <h3 class="details">${esc(r.score || (r.grading === 'pending' ? '待批阅' : '本页暂未显示总成绩'))}</h3>
+      ${r.objective_score ? `<p>本次客观题成绩 · ${esc(r.objective_score)} 分</p>` : ''}
+      ${r.submitted_at ? `<p>提交时间 · ${esc(r.submitted_at)}</p>` : ''}
+      ${r.duration_minutes != null ? `<p>考试用时 · ${esc(r.duration_minutes)} 分钟</p>` : ''}
+      ${r.submission_method ? `<p>提交方式 · ${esc(r.submission_method)}</p>` : ''}${r.comment ? `<p class="details">${esc(r.comment)}</p>` : ''}
       <div class="row wrap">${detail}${result}</div>
       ${
         p.questions.length

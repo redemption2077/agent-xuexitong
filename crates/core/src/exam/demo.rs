@@ -67,6 +67,7 @@ fn feedback(q: &Question) -> paper::Feedback {
         analysis: analysis.into(),
         score: score.into(),
         comment: String::new(),
+        ..Default::default()
     }
 }
 impl Practice {
@@ -150,6 +151,7 @@ impl Practice {
                     score: self.score(),
                     comment: "离线演示，简答题待批阅。".into(),
                     can_review: !self.reviewed,
+                    ..Default::default()
                 }),
             },
         }
