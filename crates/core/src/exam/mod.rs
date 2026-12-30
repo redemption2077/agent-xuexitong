@@ -90,49 +90,43 @@ fn recorded(row: &Value) -> bool {
             Some("已交卷" | "已提交" | "已批阅" | "待批阅")
         ))
 }
+fn unsubmitted(row: &Value) -> bool {
+    matches!(
+        row["answer"].as_str(),
+        Some(
+            "未交"
+                | "未交卷"
+                | "未提交"
+                | "未答"
+                | "未作答"
+                | "答题中"
+                | "作答中"
+                | "未参加"
+                | "未开始"
+        )
+    )
+}
 fn eligible(row: &Value) -> Result<()> {
-    let state = string(&row["status"]);
-    require(
-        !completed(row)
-            && ![
-                "已结束",
-                "未开始",
-                "已截止",
-                "未开放",
-                "已关闭",
-                "不可参加",
-                "已过期",
-                "禁止进入",
-            ]
-            .iter()
-            .any(|t| state.contains(t)),
-        "EXAM_UNAVAILABLE",
-        "当前考试尚未开放、已交卷或已结束。",
-    )?;
+    recheck_attempt(row, true)
+}
+
+// Recheck both the exam window and the personal state before dispatch.
+// A running paper can legitimately lose its entry link. That does not
+// waive a new proctoring or client requirement at submission time.
+fn recheck_attempt(row: &Value, starting: bool) -> Result<()> {
+    let mode = string(&row["mode"]);
     require(
         !["监考", "人脸", "专用客户端", "锁屏", "仅限手机"]
             .iter()
-            .any(|s| string(&row["mode"]).contains(s)),
+            .any(|s| mode.contains(s)),
         "OFFICIAL_REQUIRED",
         "这场考试需要本人使用指定的客户端或完成现场核验。",
     )?;
     require(
-        row["can_open"] != false
-            && matches!(state.as_str(), "进行中" | "考试中" | "已开始")
-            && matches!(
-                row["answer"].as_str(),
-                Some(
-                    "未交"
-                        | "未交卷"
-                        | "未提交"
-                        | "未答"
-                        | "未作答"
-                        | "答题中"
-                        | "作答中"
-                        | "未参加"
-                        | "未开始"
-                )
-            ),
+        !completed(row)
+            && unsubmitted(row)
+            && matches!(row["status"].as_str(), Some("进行中" | "考试中" | "已开始"))
+            && (!starting || row["can_open"] != false),
         "EXAM_UNAVAILABLE",
         "未确认考试开放、作答状态或唯一入口。",
     )
@@ -332,15 +326,7 @@ impl Client<'_> {
             Operation::Start | Operation::Submit { .. } if !self.app.is_demo() => {
                 let latest = self.exam_entry(&state.key, &state.name)?;
                 self.check_exam_course(&latest)?;
-                require(
-                    !completed(&latest)
-                        && matches!(
-                            latest["status"].as_str(),
-                            Some("进行中" | "考试中" | "已开始")
-                        ),
-                    "EXAM_UNAVAILABLE",
-                    "当前列表无法核实仍在考试时段，或已有提交记录。",
-                )?;
+                recheck_attempt(&latest, matches!(op, Operation::Start))?;
             }
             Operation::Image(photo) => photo.attach(self)?,
             Operation::Review => require(

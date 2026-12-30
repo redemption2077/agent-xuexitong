@@ -16,21 +16,7 @@ fn record_state(row: &Value) -> Value {
     let submitted = recorded(row);
     let display = string(&row["score"]);
     let score = (submitted && published(&display)).then_some(&display);
-    let known = submitted
-        || matches!(
-            row["answer"].as_str(),
-            Some(
-                "未交"
-                    | "未交卷"
-                    | "未提交"
-                    | "未答"
-                    | "未作答"
-                    | "答题中"
-                    | "作答中"
-                    | "未参加"
-                    | "未开始"
-            )
-        );
+    let known = submitted || unsubmitted(row);
     let grading = if submitted
         && ["answer", "status", "score"].iter().any(|k| {
             matches!(

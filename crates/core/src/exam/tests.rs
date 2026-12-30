@@ -577,3 +577,33 @@ fn real_redacted_overview_editor_needs_the_single_question_save_path() {
     );
     assert!(screen.show("scope").unwrap()["questions"][0]["single_view_required"].is_null());
 }
+
+// SYNTHETIC. Teacher settings can change while an official window remains
+// open. A new restriction must be handled before dispatching a fresh action.
+#[test]
+fn changing_policy_or_unclear_answer_blocks_a_live_confirmation() {
+    let row = json!({"answer":"作答中","status":"进行中","can_open":true,"mode":"在线"});
+    for starting in [true, false] {
+        recheck_attempt(&row, starting).unwrap();
+        for (field, value) in [
+            ("mode", "仅限手机"),
+            ("mode", "要求人脸核验"),
+            ("mode", "监考"),
+            ("answer", "待核实"),
+            ("answer", "已交卷"),
+            ("status", "未开放"),
+        ] {
+            let mut changed = row.clone();
+            changed[field] = json!(value);
+            assert!(
+                recheck_attempt(&changed, starting).is_err(),
+                "{field}={value}"
+            );
+        }
+    }
+    let mut no_entry = row;
+    no_entry["can_open"] = json!(false);
+    assert!(recheck_attempt(&no_entry, true).is_err());
+    // A closed entry link alone does not mean the active paper is closed.
+    assert!(recheck_attempt(&no_entry, false).is_ok());
+}
