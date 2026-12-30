@@ -106,6 +106,31 @@ pub(super) struct Page {
     pub report: Option<Report>,
 }
 impl Page {
+    // This desktop preview renders editable iframes without reliably
+    // persisting them. A confirmed single-page navigation does persist them.
+    fn single_view_required(&self, q: &Question) -> bool {
+        self.phase == Phase::Answering
+            && self.navigation.contains(&ExamPage::Back)
+            && self.sheet.iter().any(|m| m.position.is_some())
+            && matches!(q.kind, Kind::Blanks | Kind::Text)
+    }
+    fn show_question(&self, q: &Question) -> Result {
+        let mut out = q.show()?;
+        if self.single_view_required(q) {
+            out["single_view_required"] = json!(true);
+        }
+        for (item, child) in out["children"]
+            .as_array_mut()
+            .ok_or_else(unknown)?
+            .iter_mut()
+            .zip(&q.children)
+        {
+            if self.single_view_required(child) {
+                item["single_view_required"] = json!(true);
+            }
+        }
+        Ok(out)
+    }
     pub fn all_items(&self) -> impl Iterator<Item = &Question> {
         self.questions
             .iter()
@@ -384,7 +409,7 @@ impl Screen {
             self.page
                 .questions
                 .iter()
-                .map(Question::show)
+                .map(|q| self.page.show_question(q))
                 .collect::<Result<Vec<_>>>()?,
         );
         v["window_id"] = json!(self.window_id);
@@ -475,6 +500,12 @@ impl Screen {
                         "EXAM_STRUCTURE",
                         "题干不完整。",
                     )?;
+                    require(
+                        !p.single_view_required(q),
+                        "SINGLE_VIEW_REQUIRED",
+                        "该预览页的填空和简答可能在切页后丢失。请返回单题填写，翻页后再读回核对。",
+                    )
+                    .map_err(|e| e.with(json!({"question_id":id})))?;
                     let a = q
                         .normalize(answer)
                         .map_err(|e| e.with(json!({"question_id":id})))?;

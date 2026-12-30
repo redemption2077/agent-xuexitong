@@ -336,7 +336,12 @@ export function createExamUI({
     let control = ''
     if (q.answer_media)
       control = hint('本题已有图片或其他附件，请在官方窗口核对。为保护原内容，已停用覆盖编辑。', 'info')
-    else if (['single', 'multiple', 'judge'].includes(q.kind)) {
+    else if (q.single_view_required) {
+      const answer = picked.filter(Boolean).map(esc).join(' / ')
+      control =
+        (answer ? `<p class="details">${answer}</p>` : '') +
+        hint('请返回单题模式编辑本题。填写后切换题目，再读回核对。', 'info')
+    } else if (['single', 'multiple', 'judge'].includes(q.kind)) {
       control = q.options
         .map(
           (o) => `<label class="exam-option">
@@ -363,7 +368,7 @@ export function createExamUI({
     const answers = {}
     function visit(q, i) {
       if (q.kind === 'compound') return q.children.forEach((child, j) => visit(child, i + '.' + j))
-      if (q.answer_media) return
+      if (q.answer_media || q.single_view_required) return
       const box = document.querySelector('[data-question="' + i + '"]')
       if (!box || q.kind === 'unsupported') return
       const selected = [...box.querySelectorAll('input:checked')].map((x) => x.value)

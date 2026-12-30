@@ -469,7 +469,9 @@ async (request) => {
         ['blanks', /填空|^2$/],
         ['text', /简答|论述|计算|作文|名词解释|^([4-8]|26)$/],
       ].find(([, re]) => re.test(info))?.[0] || 'unsupported'
-    const media = all(node, 'img,audio,video,math,svg').some(visible)
+    const media = all(node, 'img,audio,video,math,svg').some(
+      (el) => !el.closest('.asFlagBtn,.nextDiv,.edui-toolbar,.edui-toolbarbox') && visible(el),
+    )
     const parts = all(node, childSelector)
     const sub = parts.filter((n) => !parts.some((p) => p !== n && p.contains(n)))
     const secret = !!node.querySelector('.font-cxsecret') || /[\uE000-\uF8FF]/.test(stem)

@@ -536,3 +536,44 @@ fn diagnostic_counts_cannot_leak_arbitrary_browser_values() {
     let r = controller::structure_error(&json!({"reason":"sheet_visibility","questions":3}));
     assert_eq!(r.details["reason"], "sheet_visibility");
 }
+
+#[test]
+fn real_redacted_overview_editor_needs_the_single_question_save_path() {
+    // REAL_REDACTED. Both a multi-blank and a short answer survived immediate
+    // DOM readback in overview, but neither survived navigating away. The
+    // official single-question view persisted both after normal navigation.
+    let mut screen:Screen=serde_json::from_value(json!({
+        "key":digest("synthetic"),"window_id":random_id().unwrap(),"name":"示例",
+        "binding":"[\"12\",\"34\"]",
+        "page":{"phase":"answering","navigation":["back"],"total":2,
+        "questions":[{"id":"1","kind":"blanks","stem":"填空","blanks":2},{"id":"2","kind":"text","stem":"简答"}],
+        "sheet":[{"number":1,"answered":false,"position":{"section":1,"ordinal":1,"question_id":"1"}},
+        {"number":2,"answered":false,"position":{"section":2,"ordinal":1,"question_id":"2"}}]}
+    })).unwrap();
+    let page = screen.show("scope").unwrap();
+    assert_eq!(page["questions"][0]["single_view_required"], true);
+    assert_eq!(page["questions"][1]["single_view_required"], true);
+    let answers = serde_json::from_value(json!({"1":["甲","乙"],"2":"丙"})).unwrap();
+    let op = Operation::Save(answers);
+    let version = screen.revision("scope").unwrap();
+    assert_eq!(
+        screen
+            .validate("scope", &version, op.clone())
+            .unwrap_err()
+            .code,
+        "SINGLE_VIEW_REQUIRED"
+    );
+    screen.page.navigation = vec![ExamPage::Next];
+    screen.page.questions.truncate(1);
+    let version = screen.revision("scope").unwrap();
+    assert!(
+        screen
+            .validate(
+                "scope",
+                &version,
+                Operation::Save(serde_json::from_value(json!({"1":["甲","乙"]})).unwrap())
+            )
+            .is_ok()
+    );
+    assert!(screen.show("scope").unwrap()["questions"][0]["single_view_required"].is_null());
+}
