@@ -523,3 +523,16 @@ fn partial_material_answers_do_not_mark_the_whole_question_complete() {
     s.page.questions[0].children[1].id = "42.1".into();
     assert_eq!(s.verify().unwrap_err().code, "EXAM_STRUCTURE");
 }
+
+#[test]
+fn diagnostic_counts_cannot_leak_arbitrary_browser_values() {
+    let p = controller::structure_error(
+        &json!({"reason":"sensitive","marks":59,"questions":6000,"sections":"secret","extra":"private"}),
+    );
+    assert_eq!(
+        p.details,
+        json!({"reason":"unknown","marks":59,"questions":null,"sections":null})
+    );
+    let r = controller::structure_error(&json!({"reason":"sheet_visibility","questions":3}));
+    assert_eq!(r.details["reason"], "sheet_visibility");
+}

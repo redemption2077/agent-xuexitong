@@ -390,3 +390,89 @@ fn entry_dialog_or_visible_verification_never_implies_started() {
         );
     }
 }
+
+#[test]
+#[ignore = "REAL_REDACTED: visual agreement icon, section card, and timer during navigation"]
+fn student_preview_visible_card_and_covered_current_answer() {
+    let mut b = Browser::launch(false).unwrap();
+    let cover = "exam/test/examcode/examnotes?examId=11";
+    set(
+        &mut b,
+        r#"<div class="face_agreement" tabindex="0" role="radio"><i class="agree_check agree_checked">✓</i><span>我已阅读并同意</span></div><a href="javascript:;">进入考试</a>"#,
+    );
+    assert_eq!(inspect(&mut b, cover)["page"]["can_start"], true);
+    b.eval(
+        "()=>{document.querySelector('i').classList.remove('agree_checked');return true}",
+        Value::Null,
+    )
+    .unwrap();
+    assert_eq!(inspect(&mut b, cover)["page"]["can_start"], false);
+    let preview = DESKTOP_QUESTION
+        .replace("data-asq=\"", "id=\"answerSheet")
+        .replace("id=rightHeight", "id=rightHeight aria-hidden=true")
+        .replace(
+            "id=topicNumberScroll",
+            "id=topicNumberScroll aria-hidden=true",
+        )
+        .replace("aria-hidden=\"true\"", "");
+    let preview = format!("<input type=hidden name=remainTime value=0>{preview}");
+    set(&mut b, &preview);
+    let v = inspect(&mut b, PREVIEW_PATH);
+    assert_eq!(v["page"]["phase"], "answering");
+    assert_eq!(v["page"]["sheet"].as_array().unwrap().len(), 3);
+    set(
+        &mut b,
+        &preview.replace(
+            "id=topicNumberScroll",
+            "id=topicNumberScroll style='display:none'",
+        ),
+    );
+    assert_eq!(inspect(&mut b, PREVIEW_PATH)["code"], "EXAM_STRUCTURE");
+    set(
+        &mut b,
+        &DESKTOP_QUESTION.replace("current active", "current"),
+    );
+    let v = inspect(&mut b, SINGLE_PATH);
+    assert_eq!(v["page"]["sheet"][0]["answered"], true);
+    set(
+        &mut b,
+        &DESKTOP_QUESTION
+            .replace("current active", "current")
+            .replace("check_answer", "")
+            .replace("value=\"C\"", "value=\"\""),
+    );
+    assert_eq!(
+        inspect(&mut b, SINGLE_PATH)["page"]["sheet"][0]["answered"],
+        false
+    );
+}
+
+// SYNTHETIC: reproduce the contradiction observed on an edited desktop
+// question. The selected glyph changed immediately but accessibility still
+// reported the original radio. A fresh page was the only persistence check.
+#[test]
+#[ignore = "Local click and readback with a stale radio accessibility state"]
+fn edited_radio_is_not_two_answers_or_a_server_receipt() {
+    let mut b = Browser::launch(false).unwrap();
+    let html=DESKTOP_QUESTION.replacen(r#"role="radio""#,r#"role="radio" aria-checked="true""#,1)
+        .replace(r#"<div class="answerBg singleoption" role="radio">"#,
+          r#"<div class="answerBg singleoption" role="radio" onclick="document.querySelector('.check_answer').classList.remove('check_answer');this.querySelector('span').classList.add('check_answer');document.querySelector('[name=answer71]').value='A'">"#);
+    set(&mut b, &html);
+    let state = inspect(&mut b, SINGLE_PATH);
+    assert_eq!(state["page"]["questions"][0]["answer"], "A");
+    let changed = perform(
+        &mut b,
+        SINGLE_PATH,
+        &state,
+        json!({"op":"save","input":{"71":"B"}}),
+    );
+    assert_eq!(changed["result"], "filled");
+    let after = inspect(&mut b, SINGLE_PATH);
+    assert_eq!(after["page"]["questions"][0]["answer"], "B");
+    assert_eq!(after["page"]["questions"][0]["kind"], "single");
+    set(&mut b, &html);
+    assert_eq!(
+        inspect(&mut b, SINGLE_PATH)["page"]["questions"][0]["answer"],
+        "A"
+    );
+}

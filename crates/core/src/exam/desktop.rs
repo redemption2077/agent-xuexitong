@@ -114,9 +114,7 @@ fn rpc(c: &Client<'_>, key: &str, cmd: &Call) -> Result {
             Some("OFFICIAL_REQUIRED") => {
                 err("OFFICIAL_REQUIRED", "请先在官方窗口完成必要的本人操作。")
             }
-            Some("EXAM_STRUCTURE") => {
-                err("EXAM_STRUCTURE", "考试页面无法完整识别，未推断题目内容。")
-            }
+            Some("EXAM_STRUCTURE") => super::controller::structure_error(&reply["details"]),
             Some("EXAM_AMBIGUOUS") => err("EXAM_AMBIGUOUS", "当前考试窗口无法唯一定位。"),
             Some("TARGET_CHANGED") => {
                 err("TARGET_CHANGED", "官方窗口中的账号、试卷或作答记录已变化。")
@@ -226,7 +224,7 @@ pub(crate) fn serve(
             } else {
                 unavailable += 1;
             }
-            if unavailable >= 3 && tab.browser.only_exam_list() {
+            if unavailable >= 3 && tab.browser.no_exam_pages() {
                 break;
             }
             data["updated"] = json!(now());
@@ -242,6 +240,9 @@ pub(crate) fn serve(
                     tab.handle(&c.scope, op)
                 }) {
                     Ok(value) => json!({"ok":true,"value":value}),
+                    Err(e) if e.code == "EXAM_STRUCTURE" => {
+                        json!({"ok":false,"code":e.code,"details":super::controller::structure_error(&e.details).details})
+                    }
                     Err(e) => json!({"ok":false,"code":e.code}),
                 };
                 let _ = send(&mut socket, &reply, LIMIT);

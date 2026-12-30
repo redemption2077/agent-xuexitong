@@ -118,7 +118,13 @@ async (request) => {
       const label = [e.getAttribute('aria-label'), txt(e), ...labels.map(txt), txt(e.closest('label'))]
       if (e.parentElement && txt(e.parentElement).length <= 180) label.push(txt(e.parentElement))
       if (!e.required && e.getAttribute('aria-required') !== 'true' && !words.test(label.join(''))) continue
-      if (e.matches('input') ? !e.checked : e.getAttribute('aria-checked') !== 'true') return true
+      const indicator =
+        cover &&
+        e.matches('.face_agreement[role=radio]') &&
+        !e.hasAttribute('aria-checked') &&
+        pick(e, ':scope > i.agree_check.agree_checked')
+      if (e.matches('input') ? !e.checked : e.getAttribute('aria-checked') !== 'true' && !indicator)
+        return true
       if (visible(e) || labels.some(visible)) confirmed = true
     }
     return cover && !confirmed && /我已阅读|我承诺|阅读并同意/.test(txt(document.body).replace(/\s/g, ''))
@@ -206,7 +212,9 @@ async (request) => {
     /^(?:剩余时间[：: ]*)?0{1,2}:00(?::00)?$/.test(readTimer()) ||
     /^0+['′]\s*0{1,2}(?:''|[″"])/.test(readTimer()) ||
     get('timeOver').includes('true') ||
-    get('remainTime').some((v) => v === '0')
+    (!readTimer() &&
+      !document.querySelector('#fanyaMarking .mark_timeDiv') &&
+      get('remainTime').some((v) => v === '0'))
   const blocked = () => !valid() || verification() || (!reviewRoute && expired()) || identity() !== binding
   const delay = (ms) => new Promise((done) => setTimeout(done, ms))
   const cleanAnswer = (t) =>
@@ -518,6 +526,7 @@ async (request) => {
     ).filter(visible)
     rows = rows.filter((n) => !rows.some((p) => p !== n && p.contains(n)))
     const picked = [],
+      renderedPicks = [],
       mapping = []
     const options = rows.map((row, i) => {
       const labelEl = pick(row, '[class*="num_option"],[data-option-label],.optionLabel')
@@ -542,6 +551,15 @@ async (request) => {
       images.push(...pictureList(row, 'option:' + display))
       if (!review) {
         const saved = norm(hidden(kind === 'multiple' ? 'answers' : 'answer') || hidden('answer'))
+        // Desktop marks are updated on click; aria and the saved answer
+        // can still describe the previous selection until the next page.
+        if (
+          desktop &&
+          row.matches('.stem_answer .answerBg') &&
+          labelEl?.matches('.check_answer,.check_answer_dx')
+        ) {
+          renderedPicks.push(label)
+        }
         const checked =
           input?.checked ||
           labelEl?.classList.contains('check_answer') ||
@@ -557,6 +575,7 @@ async (request) => {
       }
       return { label: display, text }
     })
+    if (renderedPicks.length) picked.splice(0, picked.length, ...renderedPicks)
     let answer = null
     if (!review) {
       if (['single', 'multiple', 'judge'].includes(kind)) {
@@ -610,6 +629,40 @@ async (request) => {
       children,
     }
   }
+  // The official preview has visually rendered lists underneath two
+  // aria-hidden layout wrappers. This does not apply to hidden list items,
+  // marks, instructions, solutions or user controls.
+  const sheetVisible = (li) => {
+    if (visible(li)) return true
+    if (
+      !overviewRoute ||
+      !rendered(li) ||
+      !li.matches('#fanyaMarking #rightHeight #topicNumberScroll ul.topicNumber_list > li')
+    )
+      return false
+    for (let n = li; n; n = n.parentElement) {
+      if (n.getAttribute('aria-hidden') === 'true' && !n.matches('#rightHeight,#topicNumberScroll'))
+        return false
+    }
+    return true
+  }
+  const currentAnswer = (li, q) => {
+    if (
+      !singleRoute ||
+      !li.classList.contains('current') ||
+      !q ||
+      ['unsupported', 'compound'].includes(q.kind)
+    )
+      return false
+    return Array.isArray(q.answer)
+      ? q.answer.length > 0 && q.answer.every((v) => !!norm(v))
+      : !!norm(q.answer)
+  }
+  let reason = 'question'
+  const malformed = (value) => {
+    reason = value
+    return null
+  }
   function snapshot() {
     const totalText = txt(pick(document, '.questionCount,.question-count,.totalCount,[data-question-total]'))
     const info = txt(pick(document, '#fanyaMarking .padlr24 > .mark_info'))
@@ -623,7 +676,7 @@ async (request) => {
       .filter(Boolean)
       .map(Number)
       .filter((n) => Number.isInteger(n) && n > 0 && n <= 500)
-    if (new Set(counts).size > 1) return null
+    if (new Set(counts).size > 1) return malformed('total')
     const total = counts[0] ?? null
     const page = {
       phase: 'needs_user',
@@ -703,26 +756,28 @@ async (request) => {
           const ids = new Set()
           for (const [index, group] of sections.entries()) {
             const entries = all(group, ':scope > li')
-            if (!entries.length || entries.length + page.sheet.length > 500) return null
+            if (!entries.length || entries.length + page.sheet.length > 500) return malformed('section')
             for (const [local, li] of entries.entries()) {
               const key = li.getAttribute('data-asq') || li.id.match(/^answerSheet(\d+)$/)?.[1]
               const ordinal = Number(txt(li).trim().match(/^\d+$/)?.[0])
-              if (!visible(li) || !/^\d{1,24}$/.test(key) || ids.has(key) || ordinal !== local + 1)
-                return null
+              if (!sheetVisible(li)) return malformed('sheet_visibility')
+              if (!/^\d{1,24}$/.test(key) || ids.has(key)) return malformed('sheet_key')
+              if (ordinal !== local + 1) return malformed('sheet_number')
               ids.add(key)
               page.sheet.push({
                 number: page.sheet.length + 1,
-                answered: li.classList.contains('active'),
+                answered: li.classList.contains('active') || currentAnswer(li, fields.get(key)?.question),
                 position: { question_id: key, section: index + 1, ordinal },
               })
             }
           }
-          if ((total && total !== ids.size) || page.questions.some((q) => !ids.has(q.id))) return null
+          if (total && total !== ids.size) return malformed('sheet_count')
+          if (page.questions.some((q) => !ids.has(q.id))) return malformed('sheet_question')
           if (
             page.questions.length === ids.size &&
             page.questions.some((q, i) => q.id !== page.sheet[i].position.question_id)
           )
-            return null
+            return malformed('sheet_order')
           // With no independent total we can show the observed rows, not certify a whole paper.
         } else if (sheetEls.length && sheetEls.length <= 500) {
           const marks = sheetEls.map((n, i) => {
@@ -758,8 +813,24 @@ async (request) => {
     }
     return { page, fields }
   }
+  if (document.readyState === 'loading') return { code: 'EXAM_BUSY' }
   const before = snapshot()
-  if (!before) return { code: 'EXAM_STRUCTURE' }
+  if (!before)
+    return {
+      code: 'EXAM_STRUCTURE',
+      reason,
+      questions: all(document, nodes).length,
+      marks: all(document, '#rightHeight ul.topicNumber_list > li').length,
+      sections: all(document, '#rightHeight ul.topicNumber_list').length,
+    }
+  if (
+    (overviewRoute || singleRoute) &&
+    before.page.phase !== 'submitted' &&
+    !verification() &&
+    document.querySelector('#fanyaMarking .mark_timeDiv') &&
+    !readTimer()
+  )
+    return { code: 'EXAM_BUSY' }
   if (request.op === 'inspect') return { page: before.page, identity: binding || 'unbound' }
   const same = (x, y) => unchanged({ ...x, remaining: '' }, { ...y, remaining: '' })
   const partSize = 256 * 1024
