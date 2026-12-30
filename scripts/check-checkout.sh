@@ -22,6 +22,7 @@ for name in profile messages inbox; do
   done
 done
 for path in .env test/rust-session.json user/cookies.json test/operator.json \
-  tmp/agent.key test/log.jsonl tmp/chat.sqlite3 user/profiles/a/data; do
+  tmp/agent.key test/log.jsonl tmp/chat.sqlite3 user/profiles/a/data \
+  tmp/rust-batches.json tmp/accounts.lock tmp/profile-readers.lock; do
   git check-ignore --no-index -q "$path" || { echo "Unprotected $path" >&2; exit 1; }
 done

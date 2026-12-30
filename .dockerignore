@@ -17,3 +17,19 @@
 !LICENSE
 !THIRD_PARTY.md
 !licenses/*.txt
+# Keep runtime trees out even when staged documents have source extensions.
+**/.env*
+**/.agent-xuexitong/**
+**/.axxt/**
+**/cookies*
+**/profiles/**
+**/inbox/**
+**/profile/**
+**/messages/**
+**/outbox/**
+**/state/**
+**/downloads/**
+!crates/core/src/inbox/*.rs
+!crates/core/src/profile/*.rs
+!crates/core/src/messages/*.rs
+!crates/core/src/messages/official.js

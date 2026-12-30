@@ -31,6 +31,13 @@ offline-v1.json
 .axxt-handoff-*.part
 batch-templates.json
 batch-templates.lock
+rust-batches.json
+batch.lock
+accounts.lock
+accounts-snapshot.lock
+profile-readers.lock
+.config/agent-xuexitong-rs/
+Downloads/Agent-Xuexitong/
 places.json
 message-bookmarks.json
 appearance.json

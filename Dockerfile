@@ -15,5 +15,6 @@ USER 10001:10001
 ENV HOME=/data AXXT_HOME=/data/account AXXT_DOWNLOADS=/data/downloads
 VOLUME ["/data"]
 EXPOSE 6176
+HEALTHCHECK --interval=20s --timeout=5s --retries=3 CMD ["/usr/local/bin/axxt", "health"]
 ENTRYPOINT ["/usr/local/bin/axxt"]
 CMD ["serve","--container","--listen","0.0.0.0:6176"]
