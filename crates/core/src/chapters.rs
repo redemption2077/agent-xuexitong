@@ -13,92 +13,30 @@ use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::LazyLock};
 use url::Url;
 
+mod content;
+mod directory;
+
+#[cfg(test)]
 fn tree(html: &str) -> Result {
-    static OLD: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"toOld\(\s*['"]\d+['"]\s*,\s*['"](\d+)['"]"#).unwrap());
-    static PROGRESS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"已完成任务点\s*[:：]\s*(\d+)\s*/\s*(\d+)").unwrap());
-    let doc = Html::parse_document(html);
-    let mut items = vec![];
-    let mut seen = BTreeSet::new();
-    for tag in doc.select(&sel(
-        "a[href*='studentstudy'], .chapter_item[id^='cur'],.chapter_item[onclick]",
-    )) {
-        let key = Url::parse(MOOC)
-            .and_then(|b| b.join(attr(tag, "href")))
-            .ok()
-            .and_then(|u| dom::param(&u, "chapterid").ok().flatten())
-            .or_else(|| {
-                OLD.captures(attr(tag, "onclick"))
-                    .map(|cap| cap[1].to_owned())
-            })
-            .unwrap_or_else(|| attr(tag, "id").trim_start_matches("cur").to_owned());
-        if !is_id(&key) || !seen.insert(key.clone()) {
-            continue;
-        }
-        let number = tag
-            .select(&sel(".catalog_sbar,.chapterNumber"))
-            .next()
-            .map(text)
-            .unwrap_or_default();
-        let t = tag.select(&sel(".articlename")).next().unwrap_or(tag);
-        let label = t
-            .attr("title")
-            .or_else(|| t.attr("aria-label"))
-            .map(str::to_owned)
-            .unwrap_or_else(|| text(t));
-        items.push(json!({"chapter_id":key,"number":number,"title":clean(&label,250),"locked":text(tag).contains("暂未开放")}));
-    }
-    let body = text(doc.root_element());
-    let progress = PROGRESS.captures(&body).and_then(|cap| {
-        let finished = cap[1].parse::<usize>().ok()?;
-        let total = cap[2].parse::<usize>().ok()?;
-        (finished <= total).then(|| json!({"finished":finished,"total":total}))
-    });
-    // Some enrolled courses publish no chapters. A real empty-state notice is
-    // distinguishable from a missing directory or a partially loaded template.
-    let explicit_empty = items.is_empty()
-        && progress.as_ref().is_none_or(|p| p["total"] == 0)
-        && doc
-            .select(&sel(
-                ".nodata,.noData,.empty,.empty-state,.noContent,.chapter_body,p",
-            ))
-            .filter(|n| crate::forms::visible::shown(*n))
-            .map(crate::forms::visible::text_of)
-            .any(|s| {
-                !s.is_empty()
-                    && s.chars().count() <= 45
-                    && ["暂无章节", "暂无内容", "还没有章节", "没有添加章节"]
-                        .iter()
-                        .any(|phrase| s.contains(phrase))
-            })
-        && doc
-            .select(&sel(".chapter_item, a[href*='studentstudy']"))
-            .all(|n| !crate::forms::visible::shown(n));
-    require(
-        !items.is_empty() || progress.is_some() || explicit_empty,
-        "TREE_UNKNOWN",
-        "未识别到章节。",
-    )?;
-    let complete = !items.is_empty() || explicit_empty;
-    let mut tree =
-        json!({"progress":progress,"items":items,"complete":complete,"empty":explicit_empty});
-    if !complete {
-        tree["warning"] = json!("仅取得进度，未取得可核实的章节目录。");
-    }
-    Ok(tree)
+    directory::parse(html, None)
 }
+
 const MAX_PAGES: usize = 32;
 const DISCOVERY_LIMIT: usize = 7;
 
 struct CardPage {
     rows: Vec<Value>,
     total: Option<usize>,
+    summary: Option<Value>,
+    signature: Option<String>,
+    end: bool,
 }
 struct Chapter {
     rows: Vec<Value>,
     pages: usize,
     complete: bool,
+    content_pages: Vec<Value>,
+    coverage: &'static str,
 }
 #[cfg(test)]
 fn cards(html: &str, c: &Course, ch: &str) -> Result<Vec<Value>> {
@@ -106,8 +44,9 @@ fn cards(html: &str, c: &Course, ch: &str) -> Result<Vec<Value>> {
 }
 
 fn parse_page(html: &str, c: &Course, ch: &str, page: usize) -> Result<CardPage> {
-    static ARG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bmArg\s*=\s*").unwrap());
-    let mut empty = false;
+    let doc = Html::parse_document(html);
+    let evidence = content::collect(&doc, page)?;
+    let data = content::arguments(&doc, html)?;
     let mut total = None;
     let mut read_total = |count: i64| -> Result<()> {
         let count = usize::try_from(count).map_err(|_| unknown())?;
@@ -131,20 +70,21 @@ fn parse_page(html: &str, c: &Course, ch: &str, page: usize) -> Result<CardPage>
             read_total(row[1].parse().map_err(|_| unknown())?)?;
         }
     }
-    for prefix in ARG.find_iter(html).take(32) {
-        let mut reader = serde_json::Deserializer::from_str(&html[prefix.end()..]);
-        let Ok(data) = Value::deserialize(&mut reader) else {
-            continue;
-        };
-        let Some(list) = data["attachments"].as_array() else {
-            continue;
-        };
+    if let Some(data) = data {
+        let list = data["attachments"].as_array().ok_or_else(unknown)?;
+        require(
+            list.is_empty() || !evidence.empty,
+            "CARDS_CHANGED",
+            "页面同时显示空白提示与任务点，请查看官方页面。",
+        )?;
         let defaults = &data["defaults"];
         for (k, want) in [
             ("courseid", c.id.as_str()),
             ("courseId", &c.id),
             ("clazzId", &c.class),
             ("clazzid", &c.class),
+            ("classId", &c.class),
+            ("classid", &c.class),
             ("knowledgeid", ch),
             ("knowledgeId", ch),
         ] {
@@ -162,15 +102,18 @@ fn parse_page(html: &str, c: &Course, ch: &str, page: usize) -> Result<CardPage>
         )?;
         for field in ["cardCount", "totalCards", "totalNum"] {
             for obj in [&data, defaults] {
-                if let Some(n) = int(&obj[field]) {
-                    read_total(n)?;
+                if !obj[field].is_null() {
+                    read_total(int(&obj[field]).ok_or_else(unknown)?)?;
                 }
             }
         }
-        if list.is_empty() {
-            empty = true;
-            continue;
-        }
+        let raw_id = first(defaults, &["cardid", "cardId"]);
+        let template_id = (!raw_id.is_empty()).then(|| digest(&raw_id));
+        require(
+            !matches!((&evidence.id,&template_id),(Some(a),Some(b)) if a!=b),
+            "CARDS_CHANGED",
+            "任务卡片编号冲突。",
+        )?;
         let mut rows = vec![];
         // Shared defaults are narrowed to avoid multiplying an arbitrarily large page by its row count.
         let ktoken = string(&defaults["ktoken"]);
@@ -185,12 +128,13 @@ fn parse_page(html: &str, c: &Course, ch: &str, page: usize) -> Result<CardPage>
             }
             let prop = &item["property"];
             let kind = match prop["module"].as_str() {
+                Some("insertimage") => "image",
                 Some("insertbook") => "book",
                 Some("insertaudio") => "audio",
                 Some("insertvideo") => "video",
                 Some("insertdoc" | "insertdocument" | "insertppt") => "document",
                 Some("insertlive") => "live",
-                Some("insertwork") => "quiz",
+                Some("insertwork" | "work") => "quiz",
                 _ => match item["type"].as_str() {
                     Some("workid" | "work") => "quiz",
                     Some("doc" | "ppt" | "pdf") => "document",
@@ -213,6 +157,13 @@ fn parse_page(html: &str, c: &Course, ch: &str, page: usize) -> Result<CardPage>
                 "INVALID_JOB",
                 "任务点编号无法安全识别。",
             )?;
+            let required = if truth(&item["job"]) {
+                Some(true)
+            } else if matches!(string(&item["job"]).as_str(), "false" | "0" | "False") {
+                Some(false)
+            } else {
+                None
+            };
             let state = if truth(&item["isPassed"]) {
                 "passed"
             } else if truth(&item["job"])
@@ -221,7 +172,12 @@ fn parse_page(html: &str, c: &Course, ch: &str, page: usize) -> Result<CardPage>
                 && !job.is_empty()
             {
                 "pending"
-            } else if job.is_empty() && !truth(&item["job"]) {
+            } else if kind == "image" && job.is_empty() && item["job"].is_null() {
+                "resource"
+            } else if job.is_empty()
+                && (item["job"].is_null() || required == Some(false))
+                && item["isPassed"].is_null()
+            {
                 "optional"
             } else {
                 "unknown"
@@ -248,30 +204,42 @@ fn parse_page(html: &str, c: &Course, ch: &str, page: usize) -> Result<CardPage>
                 (kind == "microCourse").then_some(&prop["url"]),
             ))?;
             rows.push(json!({"job_id":job,"kind":clean(kind,48),"state":state,"name":clean(&name,256),"duration":duration,
-                "page":page,"card_index":card_index,
+                "page":page,"card_index":card_index,"required":required,"play_time":null,
+                "manual_preview":state=="unknown" && required.is_none() && item["job"].is_null() && item["isPassed"].is_null()
+                    && !job.is_empty() && matches!(kind,"video"|"audio"|"document"|"book") && !first(prop,&["objectid","objectId","bookid"]).is_empty(),
+                "document_pages":if kind=="document" {int(&prop["pagenum"]).filter(|n|*n>0)} else {None},
                 "requires_person":item["randomFaceCaptureTimeList"].as_array().is_some_and(|a|!a.is_empty()),
                 "_resource":resource,"_live_job":live_job,"_live_id":live_id,"_module":string(&prop["module"]),
                 "_work":string(&prop["workid"]),"_enc":string(&item["enc"]),"_ktoken":ktoken}));
         }
-        return Ok(CardPage { rows, total });
+        let signature = if let Some(card) = template_id.or(evidence.id) {
+            Some(card)
+        } else if !rows.is_empty() {
+            Some(fingerprint(
+                &rows
+                    .iter()
+                    .map(|r| (&r["job_id"], &r["kind"], &r["name"], &r["_resource"]))
+                    .collect::<Vec<_>>(),
+            )?)
+        } else {
+            evidence.signature
+        };
+        let end = rows.is_empty() && signature.is_none() && evidence.empty;
+        return Ok(CardPage {
+            rows,
+            total,
+            summary: evidence.summary,
+            signature,
+            end,
+        });
     }
-    require(
-        empty
-            || [
-                "暂无任务点",
-                "暂无内容",
-                "暂无章节内容",
-                "该章节无内容",
-                "没有任务点",
-            ]
-            .iter()
-            .any(|k| html.contains(k)),
-        "CARDS_UNKNOWN",
-        "无法确认任务点结构。",
-    )?;
+    require(evidence.empty, "CARDS_UNKNOWN", "无法确认任务点结构。")?;
     Ok(CardPage {
         rows: Vec::new(),
         total,
+        summary: None,
+        signature: None,
+        end: true,
     })
 }
 
@@ -328,13 +296,17 @@ impl Client<'_> {
                 ("ut", "s"),
             ])
             .text()?;
-        let first = tree(&page);
+        let first = directory::parse(&page, Some(c));
         let old = vars
             .get("oldenc")
             .map(String::as_str)
             .filter(|s| !s.is_empty())
             .unwrap_or(enc);
-        if old.is_empty() || first.as_ref().is_ok_and(|v| v["complete"] == true) {
+        if old.is_empty()
+            || first.as_ref().is_ok_and(|v| {
+                v["complete"] == true || v["unparsed"] != 0 || v["more_pages"] == true
+            })
+        {
             return first;
         }
         let page = self
@@ -346,7 +318,7 @@ impl Client<'_> {
                 ("enc", old),
             ])
             .text()?;
-        match tree(&page) {
+        match directory::parse(&page, Some(c)) {
             Ok(mut second) => {
                 if let Ok(v) = first
                     && v["progress"].is_object()
@@ -381,31 +353,34 @@ impl Client<'_> {
     }
     fn chapter(&self, c: &Course, ch: &str, check: bool) -> Result<Chapter> {
         id(ch)?;
+        let mut expected_pending = None;
         if check {
             let t = self.tree_for(c)?;
             require(
-                t["items"].as_array().is_some_and(|a| {
-                    a.iter()
-                        .any(|e| e["chapter_id"] == ch && e["locked"] == false)
-                }),
-                "CHAPTER_UNAVAILABLE",
-                "章节未开放或不在指定课程。",
+                t["complete"] == true,
+                "TREE_INCOMPLETE",
+                "章节目录不完整，不能确认章节归属。",
             )?;
+            let item = t["items"]
+                .as_array()
+                .and_then(|a| {
+                    a.iter()
+                        .find(|e| e["chapter_id"] == ch && e["locked"] == false)
+                })
+                .ok_or_else(|| err("CHAPTER_UNAVAILABLE", "章节未开放或不在指定课程。"))?;
+            expected_pending = item["pending_count"].as_u64();
         }
         let mut rows = Vec::new();
         let mut pages = 0;
         let mut total = None;
+        let mut content_pages = Vec::new();
         let mut seen = BTreeSet::new();
-        loop {
+        let (mut complete, mut coverage) = loop {
             if total.is_some_and(|n| pages >= n) {
-                break;
+                break (true, "reported_total");
             }
             if total.is_none() && pages >= DISCOVERY_LIMIT {
-                return Ok(Chapter {
-                    rows,
-                    pages,
-                    complete: false,
-                });
+                break (false, "page_limit");
             }
             let address = if pages == 0 {
                 cards_url(c, ch)?
@@ -415,11 +390,13 @@ impl Client<'_> {
             };
             let text = match self.http.get(address.as_str()).text() {
                 Ok(text) => text,
-                Err(e) if pages > 0 && total.is_none() && e.details["status"] == 404 => break,
+                Err(e) if pages > 0 && total.is_none() && e.details["status"] == 404 => {
+                    break (false, "not_found_after_page");
+                }
                 Err(e) => return Err(e),
             };
             if pages > 0 && total.is_none() && text.trim().is_empty() {
-                break;
+                break (false, "empty_response");
             }
             let page = parse_page(&text, c, ch, pages)?;
             if let Some(n) = page.total {
@@ -430,35 +407,37 @@ impl Client<'_> {
                 )?;
                 total = Some(n);
             }
-            if page.rows.is_empty() && total.is_none() {
-                pages += usize::from(pages == 0);
-                break;
+            if page.end && total.is_none() {
+                pages = pages.max(1);
+                break (true, "empty_marker");
             }
-            if !page.rows.is_empty() {
-                let signature = fingerprint(
-                    &page
-                        .rows
-                        .iter()
-                        .map(|r| (&r["job_id"], &r["kind"], &r["name"], &r["_resource"]))
-                        .collect::<Vec<_>>(),
-                )?;
+            if let Some(signature) = page.signature {
                 if !seen.insert(signature) {
-                    require(
-                        total.is_none(),
-                        "CARDS_CHANGED",
-                        "已有页面重复出现，请刷新章节。",
-                    )?;
-                    break;
+                    break (false, "repeated_page");
                 }
+            } else if total.is_none() {
+                pages += 1;
+                break (false, "unidentified_page");
+            }
+            if let Some(summary) = page.summary {
+                content_pages.push(summary);
             }
             pages += 1;
             rows.extend(page.rows);
             require(rows.len() <= 512, "TOO_LARGE", "单个章节的任务点过多。")?;
+        };
+        if expected_pending.is_some_and(|expected| {
+            expected != rows.iter().filter(|r| r["state"] == "pending").count() as u64
+        }) {
+            complete = false;
+            coverage = "pending_mismatch";
         }
         Ok(Chapter {
             rows,
             pages,
-            complete: true,
+            complete,
+            content_pages,
+            coverage,
         })
     }
     pub fn tasks(&self, s: &str, ch: &str, pending: bool) -> Result {
@@ -467,6 +446,8 @@ impl Client<'_> {
             mut rows,
             pages,
             complete,
+            content_pages,
+            coverage,
         } = self.chapter(&c, ch, true)?;
         let unknown = rows.iter().filter(|r| r["state"] == "unknown").count();
         if pending {
@@ -480,7 +461,7 @@ impl Client<'_> {
             }
         }
         Ok(
-            json!({"items":rows,"chapter_id":ch,"unknown":unknown,"pages":pages,"complete":complete}),
+            json!({"items":rows,"chapter_id":ch,"unknown":unknown,"pages":pages,"complete":complete,"content_pages":content_pages,"coverage":coverage}),
         )
     }
     pub fn progress(&self, offset: usize, limit: usize) -> Result {
@@ -552,3 +533,7 @@ mod tests {
         assert_eq!(t["items"][0]["locked"], true);
     }
 }
+
+#[cfg(test)]
+#[path = "chapters_qa.rs"]
+mod qa;

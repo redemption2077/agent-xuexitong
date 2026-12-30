@@ -69,7 +69,7 @@ fn live(d: &Value) -> bool {
 fn preview(t: &Value) -> Value {
     json!({"job_id":t["job_id"],"kind":t["kind"],"name":t["name"],"duration":t["duration"],
         "requires_person":t["requires_person"],"page":t["page"],"card_index":t["card_index"],
-        "initial":t["state"],"_resource":t["_resource"]})
+        "initial":t["state"],"manual_preview":t["manual_preview"]==true,"_resource":t["_resource"]})
 }
 fn same_task(row: &Value, expected: &Value) -> bool {
     let mut actual = preview(row);
@@ -118,7 +118,9 @@ fn selected(rows: &[Value], job: &str, position: Option<(u64, u64)>) -> Result<V
                 matches!(
                     row["state"].as_str(),
                     Some("passed" | "optional" | "pending")
-                ),
+                ) || (position.is_some()
+                    && row["state"] == "unknown"
+                    && row["manual_preview"] == true),
                 "NOT_PENDING",
                 "本任务完成情况不明确，请在官方课程页核实。",
             )?;
@@ -301,6 +303,8 @@ impl Client<'_> {
                 "position":position,"sequence":seq,"deadline":now()+ttl}),
             display:json!({"course":course.name,"chapter_id":ch,"sequence":public(json!(seq)),"message":if self.app.is_demo(){
                 "离线演示仅模拟窗口和任务状态，不访问学习平台。"
+            }else if seq.first().is_some_and(|r|r["manual_preview"]==true){
+                "本项完成状态未知。仅打开选定的官方资源，不自动播放或推进，平台可能记录访问。"
             }else{"确认后会打开可见的官方学习页。手机可能需要点播放。文档或图书请在读完后再继续，弹题和身份核验须本人处理。"}}),
         }.save()
     }
@@ -501,3 +505,27 @@ mod tests {
 
 #[cfg(test)]
 mod integration;
+
+// REAL_REDACTED. A document or video can expose a stable resource and
+// legacy _jobid without any statement about the learner's participation.
+#[test]
+fn preview_of_an_ungraded_asset_is_positional_and_never_automatic() {
+    let row = json!({"job_id":"legacy","kind":"video","name":"示例","state":"unknown","page":1,"card_index":2,"_resource":"one","manual_preview":true});
+    let rows = [row.clone()];
+    assert!(selected(&rows, "", None).is_err());
+    assert!(selected(&rows, "legacy", None).is_err());
+    assert!(selected(&rows, "changed", Some((1, 2))).is_err());
+    let seq = selected(&rows, "", Some((1, 2))).unwrap();
+    assert_eq!(seq.len(), 1);
+    assert_eq!(seq[0]["initial"], "unknown");
+    let url = Url::parse("https://mooc1.chaoxing.com/").unwrap();
+    assert_eq!(player::input(&url, &seq[0], true)["manualPlay"], true);
+    for field in ["_resource", "job_id", "name"] {
+        let mut changed = row.clone();
+        changed[field] = json!("unexpected");
+        assert!(!same_task(&changed, &seq[0]));
+    }
+    let mut blocked = row;
+    blocked["manual_preview"] = json!(false);
+    assert!(selected(&[blocked], "", Some((1, 2))).is_err());
+}

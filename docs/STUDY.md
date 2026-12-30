@@ -20,6 +20,10 @@
 | `stop_window` | 请求关闭本人指定窗口。若返回 `stop_requested`，可在 `window_status` 确认最终状态 |
 | `progress` | 分批查看课程总体进度。没有进度的课程单独标注，未计为完成 |
 
+目录的 `units` 保留标题和没有小节的章，`items` 只列可定位小节，`unit_index` 从零开始。折叠目录仍可有小节。未识别的条目、重复编号或分页会令 `complete=false`。
+
+任务清单的 `content_pages` 单列可见正文、图片和链接数量，和附件可能重叠。附件为空时仍可能有下一页。`coverage` 说明分页收尾依据，`complete` 只代表当前可读清单的覆盖情况。图片资源用 `resource` 标示。未给出任务标记时 `required=null`，历史编号不能证明完成，未给出播放进度也不能当成零。标为 `manual_preview` 的视频或文档可按 `page` 和 `card_index` 单独打开，客户端不触发播放，不计作已通过。
+
 播放时钟与平台完成记录分开。只有原先待做且回查同一任务已通过的编号会进入 `verified`。选择已完成或选学的单项时，仅定位官方课件，不自动播放或推进清单。平台仍可能记录访问。若任务已变化或记录延迟，先查官方页面与 `study_check`，勿重复启动。客户端不生成学习时长报告，不修改播放速率或跳转进度，也不代答弹题。
 
 ## 兼容范围与验证
@@ -41,6 +45,6 @@ node scripts/test-study-mcp.cjs
 
 ## 公开资料
 
-[Samueli924 / chaoxing 的章节和卡片读取](https://github.com/Samueli924/chaoxing/blob/f4c9b3979ba9ae6577a6ea302317817136254e75/api/base.py#L3114-L3186)用于核对课程、班级、章节和 `num` 分页字段。[C010s2 / cx-mcp 的章节功能说明](https://github.com/C010s2/cx-mcp/blob/03ebd958b673c75c76a705fc692b374e4587915a/README.md#L60-L70)用于对照任务清单、播放、测验和进度查询的含义。[公开页面字段示例](https://github.com/luoyanhan/chaoxing/blob/85b088108b4ecd4b717809e5cc69591cb46cd6df/chaoxing.py#L53-L62)用于对照 `changeDisplayContent` 的章节标识和顺序。以上只作公开字段及使用场景对照，未复制上游实现、题库、签名或进度上报逻辑。
+[Samueli924 / chaoxing 的章节和卡片读取](https://github.com/Samueli924/chaoxing/blob/f4c9b3979ba9ae6577a6ea302317817136254e75/api/base.py#L612-L655)用于核对课程、班级、章节和 `num` 分页字段。[C010s2 / cx-mcp 的章节功能说明](https://github.com/C010s2/cx-mcp/blob/03ebd958b673c75c76a705fc692b374e4587915a/README.md#L60-L70)用于对照任务清单、播放、测验和进度查询的含义。[公开页面字段示例](https://github.com/luoyanhan/chaoxing/blob/85b088108b4ecd4b717809e5cc69591cb46cd6df/chaoxing.py#L53-L62)用于对照 `changeDisplayContent` 的章节标识和顺序。以上只作公开字段及使用场景对照，未复制上游实现、题库、签名或进度上报逻辑。
 
 [南京邮电大学同步课堂资料第 26 页](https://jwc.njupt.edu.cn/_upload/article/files/19/8b/c6e69d704dc598e1f0210630b64f/5a851356-2d8a-4a92-8ade-12ccf2a458a8.pdf#page=26)展示了学生输入邀请码进入同步课堂的方式。移动端只接受有限入口，详见[直播与回放](LIVECLASS.md)。

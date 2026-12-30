@@ -19,7 +19,7 @@ pub(super) fn address(course: &Course, ch: &str, t: &Value) -> Result<Url> {
 
 pub(super) fn input(url: &Url, t: &Value, start: bool) -> Value {
     json!({"address":url.as_str(),"job":t["job_id"],"kind":t["kind"],"title":t["name"],
-        "personal":t["requires_person"]==true,"manualPlay":t["initial"]=="optional" || t["initial"]=="passed","start":start})
+        "personal":t["requires_person"]==true,"manualPlay":t["initial"]!="pending","start":start})
 }
 
 // Site data must never introduce fields into a status file or control response.

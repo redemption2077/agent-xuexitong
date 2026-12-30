@@ -838,18 +838,7 @@ async function courseSection(c, name, title, more = {}) {
         ),
       )
       .join('')
-  else if (name === 'chapters')
-    html = data.items
-      .map((ch, i) =>
-        line(
-          'book',
-          ch.title,
-          ch.locked ? '暂未开放' : ch.number,
-          () => (ch.locked ? toast('章节暂未开放') : showTasks(c, ch)),
-          i,
-        ),
-      )
-      .join('')
+  else if (name === 'chapters') html = studyUI.directory(c, data)
   else if (name === 'announcements') html = noticesUI.announcement(c, data)
   else return showResult(title, data)
   modal(
@@ -858,9 +847,6 @@ async function courseSection(c, name, title, more = {}) {
       (data.warning ? hint(data.warning) : '') +
       `<div class="list">${html || (data.warning ? '' : empty(data.empty === true ? '暂无章节' : '没有相关内容'))}</div>`,
   )
-}
-function showTasks(c, ch) {
-  return studyUI.showTasks(c, ch)
 }
 async function searchDialog(name = '') {
   return searchUI.open(name)
@@ -1441,7 +1427,7 @@ const context = {
   pick,
   fileHeader,
   tool,
-  showTasks,
+  showTasks: (c, ch) => studyUI.showTasks(c, ch),
   openQuestions,
   showWork,
   beijing,
