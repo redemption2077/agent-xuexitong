@@ -1,16 +1,6 @@
-use crate::{auth::Client, common::*, dom, exam::parse_exams, net::ANS};
+use crate::{auth::Client, common::*, dom, net::ANS};
 
 impl Client<'_> {
-    pub fn exams(&self, query: &str) -> Result {
-        let page = self.http.get(crate::exam::LIST).single().send()?;
-        require(
-            page.status == 200,
-            "EXAM_LIST",
-            "考试列表发生跳转，请核对登录状态。",
-        )?;
-        let page = page.text()?;
-        parse_exams(page, &self.owner, query)
-    }
     pub fn mistakes(&self, course: &str, keyword: &str, kind: &str) -> Result {
         require(
             keyword == clean(keyword, 200) && kind == clean(kind, 40),
@@ -75,6 +65,3 @@ impl Client<'_> {
         Ok(rows)
     }
 }
-
-#[cfg(test)]
-pub(crate) mod exam_list_tests;

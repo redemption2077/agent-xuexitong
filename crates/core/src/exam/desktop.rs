@@ -193,6 +193,29 @@ pub(crate) fn serve(
     listener.set_nonblocking(true)?;
     b.goto(LIST)?;
     c.verify_generation()?;
+    if entry["review_only"] == true || entry["can_open"] == true {
+        let search = |mode: &str| json!({"name":entry["name"],"_search":mode});
+        let first = b.eval(ENTRY, search("apply"));
+        if !first.as_ref().is_ok_and(|reply| reply["ready"] == true) {
+            require(
+                first.as_ref().is_err() || first.as_ref().is_ok_and(|r| r["searching"] == true),
+                "EXAM_LIST",
+                "无法确认考试筛选入口。",
+            )?;
+            let mut ready = false;
+            for _ in 0..32 {
+                c.pause(200);
+                if b.eval(ENTRY, search("check"))
+                    .is_ok_and(|v| v["ready"] == true)
+                {
+                    ready = true;
+                    break;
+                }
+            }
+            require(ready, "EXAM_LIST", "未核对到筛选结果，未进入考试。")?;
+        }
+        c.verify_generation()?;
+    }
     let click = b.eval(ENTRY, entry.clone());
     // Selection may navigate the top frame before CDP can return.
     if let Ok(v) = click

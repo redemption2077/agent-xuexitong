@@ -273,9 +273,9 @@ impl Client<'_> {
             LearningRecords(q) => self.learning_records(&q.course, q.page),
             ClassPoints(q) => self.class_points(&q.course),
             ScoreDistribution(q) => self.score_distribution(&q.course, q.category, q.page),
-            PrepareExamOpen(q) => self.prepare_exam_open(&q.exam_key),
-            ExamResult(q) => self.exam_result(&q.exam_key),
-            PrepareExamReview(q) => self.prepare_exam_review(&q.exam_key, &q.window_id, &q.revision),
+            PrepareExamOpen(q) => self.prepare_exam_open(&q.exam_key,&q.query),
+            ExamResult(q) => self.exam_result(&q.exam_key,&q.query),
+            PrepareExamReview(q) => self.prepare_exam_review(&q.exam_key, &q.query, &q.window_id, &q.revision),
             ExamImage(q) => self.exam_image(&q.window_id, &q.revision, &q.r#ref),
             PrepareExamImage(q) => {
                 self.prepare_exam_image(&q.window_id, &q.revision, &q.question_id, &q.file)

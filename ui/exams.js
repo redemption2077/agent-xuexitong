@@ -154,7 +154,7 @@ export function createExamUI({
   async function resultDetails(r) {
     const id = currentId()
     const n = modal('考试记录', busy('正在核对本人交卷状态…'))
-    const record = await call('exam_result', { exam_key: r.exam_key })
+    const record = await call('exam_result', { exam_key: r.exam_key, query: r.name })
     if (n !== state.dialog || id !== currentId()) return
     const states = { pending: '等待教师批阅', unreleased: '暂未公布成绩', unconfirmed: '暂未确认交卷' }
     modal(
@@ -168,7 +168,12 @@ export function createExamUI({
   }
   function reviewButton(r) {
     return r.can_review && available('prepare_exam_review')
-      ? btn('预览回看试卷', () => preview('prepare_exam_review', { exam_key: r.exam_key }), 'btn', 'doc')
+      ? btn(
+          '预览回看试卷',
+          () => preview('prepare_exam_review', { exam_key: r.exam_key, query: r.name }),
+          'btn',
+          'doc',
+        )
       : ''
   }
   function pictures(p, q, slot) {
@@ -259,7 +264,7 @@ export function createExamUI({
       r.can_review && available('prepare_exam_review')
         ? btn(
             '预览试卷详情',
-            () => preview('prepare_exam_review', { exam_key: p.exam_key, ...subject(p) }),
+            () => preview('prepare_exam_review', { exam_key: p.exam_key, query: p.name, ...subject(p) }),
             'btn',
             'doc',
           )
@@ -293,7 +298,7 @@ export function createExamUI({
       ${r.course_key ? `<p>课程与班级 · ${esc(r.course_key)}</p>` : ''}
       <p>时长 · ${esc(r.durationMin)}　方式 · ${esc(r.mode)}　成绩 · ${esc(r.score || '未公布')}</p>
       <div class="row wrap">${available('exam_result') ? btn('核对成绩', () => resultDetails(r), 'btn-outline', 'sync') : ''}${reviewButton(r)}
-      ${openAllowed ? btn('预览进入考试', () => preview('prepare_exam_open', { exam_key: r.exam_key }), 'btn', 'doc') : ''}</div>`,
+      ${openAllowed ? btn('预览进入考试', () => preview('prepare_exam_open', { exam_key: r.exam_key, query: r.name }), 'btn', 'doc') : ''}</div>`,
     )
   }
   async function exams() {

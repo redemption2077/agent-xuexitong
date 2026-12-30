@@ -166,7 +166,7 @@ fn only_released_marking_is_returned_and_review_never_enters_an_exam() {
 #[test]
 #[ignore = "Private Chromium with a redacted list row and a local click counter"]
 fn real_redacted_entry_requires_the_same_transfer_and_visible_action() {
-    use crate::feeds::exam_list_tests::{LIST, single};
+    use crate::exam::list_tests::{LIST, single};
     let script = format!(
         "x=>((location)=>({ENTRY})(x))(new URL('https://mooc1-api.chaoxing.com/exam-ans/exam/test/examcode/examlist'))"
     );
@@ -474,5 +474,43 @@ fn edited_radio_is_not_two_answers_or_a_server_receipt() {
     assert_eq!(
         inspect(&mut b, SINGLE_PATH)["page"]["questions"][0]["answer"],
         "A"
+    );
+}
+
+#[test]
+#[ignore = "REAL_REDACTED status form and review caption with SYNTHETIC targets"]
+fn filtered_review_never_selects_retake_or_an_untrusted_form() {
+    use crate::exam::list_tests::{FORM, LIST as ROW, single};
+    let mut b = Browser::launch(false).unwrap();
+    let script = format!("x=>((location)=>({ENTRY})(x))(new URL('{LIST}'))");
+    let page = ROW
+        .replace(">未交<", ">待批阅<")
+        .replace("开始考试", "查看");
+    let mut row = single(&page);
+    row["review_only"] = json!(true);
+    let filter = json!({"_search":"apply","name":row["name"]});
+    set(&mut b, &format!("{FORM}{page}"));
+    b.eval("()=>{window.found=0;window.forms=0;window.go=()=>window.found++;document.querySelector('form').onsubmit=e=>{e.preventDefault();window.forms++};return true}",Value::Null).unwrap();
+    assert_eq!(b.eval(&script, filter.clone()).unwrap()["searching"], true);
+    assert_eq!(
+        b.eval(&script, json!({"_search":"check","name":row["name"]}))
+            .unwrap()["ready"],
+        true
+    );
+    assert_eq!(b.eval(&script, row.clone()).unwrap()["clicked"], true);
+    set(
+        &mut b,
+        &format!(
+            "{}{}",
+            FORM.replace("/exam-ans/exam/test/examcode/examlist", "/exam-ans/other"),
+            page.replace("查看", "重考")
+        ),
+    );
+    assert_eq!(b.eval(&script, filter).unwrap()["clicked"], false);
+    assert_eq!(b.eval(&script, row).unwrap()["clicked"], false);
+    assert_eq!(
+        b.eval("()=>[window.found,window.forms]", Value::Null)
+            .unwrap(),
+        json!([1, 1])
     );
 }

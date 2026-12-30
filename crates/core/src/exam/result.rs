@@ -21,8 +21,8 @@ fn published(s: &str) -> bool {
         .any(|n| s.contains(n))
 }
 impl Client<'_> {
-    pub(crate) fn exam_result(&self, key: &str) -> Result {
-        let row = self.exam_entry(key)?;
+    pub(crate) fn exam_result(&self, key: &str, query: &str) -> Result {
+        let row = self.exam_entry(key, query)?;
         let submitted = recorded(&row);
         let display = string(&row["score"]);
         let score = (submitted && published(&display)).then_some(display);
@@ -60,8 +60,14 @@ impl Client<'_> {
             "state":state,"course_key":row["course_key"],"submitted":known.then_some(submitted),"answers_matched":null,"score":score,"can_review":row["can_review"],"source":"exam_list"}),
         )
     }
-    pub(crate) fn prepare_exam_review(&self, key: &str, window: &str, revision: &str) -> Result {
-        let entry = self.exam_entry(key)?;
+    pub(crate) fn prepare_exam_review(
+        &self,
+        key: &str,
+        query: &str,
+        window: &str,
+        revision: &str,
+    ) -> Result {
+        let entry = self.exam_entry(key, query)?;
         require(
             recorded(&entry),
             "NOT_SUBMITTED",

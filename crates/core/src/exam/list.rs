@@ -225,7 +225,10 @@ pub(super) fn list_details(row: ElementRef<'_>, data: &mut Value) {
             {
                 conflict = true
             }
-            if review && d.review && d.enabled {
+            if review
+                && d.enabled
+                && (d.review || (recorded(data) && attr(el, "onclick").trim().starts_with("go(")))
+            {
                 reviews += 1
             }
             if enter && !d.review && d.enabled {
@@ -303,7 +306,7 @@ pub(crate) fn parse_exams(page: &str, owner: &str, query: &str) -> Result {
             .any(|n| {
                 let s = visible::text_of(n);
                 s.chars().count() <= 45
-                    && ["暂无考试", "没有考试", "暂无相关考试"]
+                    && ["暂无考试", "没有考试", "暂无相关考试", "暂无符合条件的考试"]
                         .iter()
                         .any(|v| s.contains(v))
             })
@@ -320,5 +323,252 @@ pub(crate) fn parse_exams(page: &str, owner: &str, query: &str) -> Result {
                 && attr(n, "aria-disabled") != "true"
                 && !n.value().classes().any(|c| c == "disabled")
         });
-    Ok(json!({"items":items,"unparsed":failed,"complete":failed==0&&!more,"more_pages":more}))
+    let form = Filter::read(&doc)?;
+    let narrowed = form.as_ref().is_some_and(|f| !f.all || f.query != query);
+    let pagination = Pagination::read(&doc)?;
+    let more = pagination.is_some_and(|p| p.offset + p.size < p.total) || more;
+    let mut result = json!({"items":items,"unparsed":failed,"complete":failed==0&&!more&&!narrowed,"more_pages":more});
+    if narrowed {
+        result["warning"] = json!("官方列表有状态或关键词筛选，未覆盖全部记录。");
+    }
+    Ok(result)
+}
+
+// The desktop exam list defaults to 未交. A successful submission therefore
+// vanishes from the initial GET. Use the platform's own list-only search form.
+struct Filter {
+    action: url::Url,
+    nohead: String,
+    fid: String,
+    all: bool,
+    query: String,
+}
+fn form_error() -> Problem {
+    err(
+        "EXAM_LIST",
+        "考试筛选表单未识别或状态已变化，无法覆盖已交记录。",
+    )
+}
+impl Filter {
+    fn read(doc: &Html) -> Result<Option<Self>> {
+        let selector = sel("form#formdata");
+        let mut forms = doc.select(&selector);
+        let Some(form) = forms.next() else {
+            return Ok(None);
+        };
+        if forms.next().is_some() || !attr(form, "method").eq_ignore_ascii_case("post") {
+            return Err(form_error());
+        }
+        let action = net::join(LIST, attr(form, "action"), false)?;
+        require(
+            action.as_str().split('?').next() == Some(LIST)
+                && !attr(form, "action").is_empty()
+                && action.query_pairs().all(|(k, v)| {
+                    matches!(k.as_ref(), "nohead" | "fid" | "edition")
+                        && (v.is_empty() || is_id(&v))
+                }),
+            "EXAM_LIST",
+            "筛选表单目标与考试列表不一致。",
+        )?;
+        for k in ["edition", "nohead", "fid"] {
+            param(&action, k)?;
+        }
+        let field = |selector| {
+            let selector = sel(selector);
+            let mut it = form.select(&selector);
+            let v = it.next().ok_or_else(form_error)?;
+            if it.next().is_some() || v.attr("disabled").is_some() {
+                return Err(form_error());
+            }
+            Ok(v)
+        };
+        let status = field("select[name=status]")?;
+        let method = field("select[name=clientexam]")?;
+        let is_all = |select: ElementRef<'_>, name: &str| -> Result<bool> {
+            let options = select.select(&sel("option")).collect::<Vec<_>>();
+            let selected = options
+                .iter()
+                .filter(|o| o.attr("selected").is_some())
+                .collect::<Vec<_>>();
+            if selected.len() > 1
+                || options
+                    .iter()
+                    .filter(|o| {
+                        attr(**o, "value") == "-1"
+                            && o.attr("disabled").is_none()
+                            && text(**o) == name
+                    })
+                    .count()
+                    != 1
+            {
+                return Err(form_error());
+            }
+            Ok(selected
+                .first()
+                .copied()
+                .or_else(|| options.first())
+                .is_some_and(|o| attr(*o, "value") == "-1"))
+        };
+        let nohead = attr(field("input[name=nohead]")?, "value").to_owned();
+        let fid = attr(field("input[name=fid]")?, "value").to_owned();
+        field("input[name=start]")?;
+        if !matches!(nohead.as_str(), "0" | "1") || (!fid.is_empty() && !is_id(&fid)) {
+            return Err(form_error());
+        }
+        let query = attr(field("input[name=sw]")?, "value").to_owned();
+        let status_all = is_all(status, "全部")?;
+        let client_all = is_all(method, "选择考试方式")?;
+        Ok(Some(Self {
+            action,
+            nohead,
+            fid,
+            all: status_all && client_all,
+            query,
+        }))
+    }
+    fn search(&self, c: &Client<'_>, query: &str, offset: usize) -> Result<String> {
+        let res = c
+            .http
+            .post(self.action.as_str())
+            .header("Referer", LIST)
+            .form(&[
+                ("start", offset.to_string().as_str()),
+                ("nohead", self.nohead.as_str()),
+                ("fid", self.fid.as_str()),
+                ("status", "-1"),
+                ("clientexam", "-1"),
+                ("sw", query),
+            ])
+            .single()
+            .send()?;
+        require(
+            res.status == 200,
+            "EXAM_LIST",
+            "考试列表筛选未返回有效页面。",
+        )?;
+        Ok(res.text()?.to_owned())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Pagination {
+    offset: usize,
+    size: usize,
+    total: usize,
+}
+impl Pagination {
+    fn read(doc: &Html) -> Result<Option<Self>> {
+        // Read numeric arguments only. Never execute page-supplied JavaScript.
+        static PAGER: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r#"page\.showPage\(\s*(\d+)\s*/\s*(\d+)\s*\+\s*1\s*,\s*Math\.ceil\(\s*(\d+)\s*/\s*(\d+)\s*\)"#).unwrap()
+        });
+        for script in doc.select(&sel("script")) {
+            let body = script.text().collect::<String>();
+            if !body.contains("page.showPage(") || !body.contains("changePage") {
+                continue;
+            }
+            let m = PAGER.captures(&body).ok_or_else(form_error)?;
+            let n = |i: usize| m[i].parse::<usize>().map_err(|_| form_error());
+            let (offset, size, total) = (n(1)?, n(2)?, n(3)?);
+            if size == 0
+                || size > 500
+                || size != n(4)?
+                || total > 100000
+                || offset > total
+                || !offset.is_multiple_of(size)
+            {
+                return Err(form_error());
+            }
+            return Ok(Some(Self {
+                offset,
+                size,
+                total,
+            }));
+        }
+        Ok(None)
+    }
+}
+
+impl Client<'_> {
+    pub fn exams(&self, query: &str) -> Result {
+        let query = query.trim();
+        require(
+            query == clean(query, 256),
+            "INVALID_INPUT",
+            "考试名称超过长度限制或含有敏感参数。",
+        )?;
+        let initial = self.http.get(LIST).single().send()?;
+        require(
+            initial.status == 200,
+            "EXAM_LIST",
+            "考试列表发生跳转，请核对登录状态。",
+        )?;
+        let mut html = initial.text()?.to_owned();
+        let Some(form) = Filter::read(&Html::parse_document(&html))? else {
+            return parse_exams(&html, &self.owner, query);
+        };
+        if !form.all || form.query != query {
+            html = form.search(self, query, 0)?;
+        }
+        let mut offset = 0;
+        let mut total = None;
+        let mut items = Vec::new();
+        let mut failed = 0;
+        let mut more = false;
+        let mut pages = 0;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut gap = None;
+        loop {
+            let doc = Html::parse_document(&html);
+            let f = Filter::read(&doc)?.ok_or_else(form_error)?;
+            if !f.all || f.query != query {
+                return Err(form_error());
+            }
+            let mut data = parse_exams(&html, &self.owner, query)?;
+            let page = Pagination::read(&doc)?;
+            let count = doc.select(&sel("tr.dataTr")).count();
+            if let Some(p) = page
+                && (offset != p.offset
+                    || total.is_some_and(|t| t != p.total)
+                    || count != p.size.min(p.total - p.offset))
+            {
+                gap = Some("PAGINATION_CHANGED");
+                break;
+            }
+            let rows = data["items"].as_array_mut().ok_or_else(unknown)?;
+            if rows.iter().any(|r| !seen.insert(string(&r["exam_key"]))) {
+                gap = Some("DUPLICATE_EXAM");
+            }
+            items.append(rows);
+            pages += 1;
+            failed += data["unparsed"].as_u64().ok_or_else(unknown)?;
+            more = data["more_pages"] == true;
+            let Some(p) = page else {
+                if offset != 0 {
+                    gap = Some("PAGINATION_UNKNOWN")
+                }
+                break;
+            };
+            total = Some(p.total);
+            offset += count;
+            more = offset < p.total;
+            if !more || gap.is_some() || pages >= 32 {
+                break;
+            }
+            self.pause(250);
+            match f.search(self, query, offset) {
+                Ok(body) => html = body,
+                Err(e) if e.fatal() => return Err(e),
+                Err(e) => {
+                    gap = Some(e.code);
+                    break;
+                }
+            }
+        }
+        let mut result = json!({"items":items,"unparsed":failed,"complete":!more&&failed==0&&gap.is_none(),"more_pages":more,"pages":pages});
+        if let Some(code) = gap {
+            result["errors"] = json!([{"reason":code,"offset":offset}]);
+        }
+        Ok(result)
+    }
 }

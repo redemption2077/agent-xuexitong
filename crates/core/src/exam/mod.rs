@@ -21,7 +21,8 @@ mod paper;
 mod result;
 #[cfg(test)]
 use list::list_details;
-pub(crate) use list::parse_exams;
+#[cfg(test)]
+pub(crate) mod list_tests;
 
 use paper::{Phase, Screen};
 
@@ -138,13 +139,13 @@ fn eligible(row: &Value) -> Result<()> {
 }
 
 impl Client<'_> {
-    fn exam_entry(&self, key: &str) -> Result {
+    fn exam_entry(&self, key: &str, query: &str) -> Result {
         require(
             key.len() == 64 && key.bytes().all(|x| x.is_ascii_hexdigit()),
             "INVALID_INPUT",
             "请使用 exams 返回的 exam_key。",
         )?;
-        let r = self.exams("")?;
+        let r = self.exams(query)?;
         require(
             r["complete"] == true,
             "INCOMPLETE_LIST",
@@ -165,8 +166,8 @@ impl Client<'_> {
         )?;
         Ok(row.clone())
     }
-    pub fn prepare_exam_open(&self, key: &str) -> Result {
-        self.prepare_exam_entry(self.exam_entry(key)?, false)
+    pub fn prepare_exam_open(&self, key: &str, query: &str) -> Result {
+        self.prepare_exam_entry(self.exam_entry(key, query)?, false)
     }
     fn check_exam_course(&self, row: &Value) -> Result<()> {
         if !self.app.is_demo() {
@@ -239,14 +240,14 @@ impl Client<'_> {
                 string(&row["name"]),
                 string(&row["start"])
             ),
-            payload: json!({"key":key,"snapshot":fingerprint(&row)?}),
+            payload: json!({"key":key,"query":row["name"],"snapshot":fingerprint(&row)?}),
             display,
             ttl: 90,
         }
         .save()
     }
     pub fn commit_exam_open(&self, b: &Value, review: bool) -> Result {
-        let mut row = self.exam_entry(&string(&b["key"]))?;
+        let mut row = self.exam_entry(&string(&b["key"]), &string(&b["query"]))?;
         self.check_exam_course(&row)?;
         if review {
             require(
@@ -329,7 +330,7 @@ impl Client<'_> {
         let mut op = state.validate(&self.scope, &revision, requested)?;
         match &mut op {
             Operation::Start | Operation::Submit { .. } if !self.app.is_demo() => {
-                let latest = self.exam_entry(&state.key)?;
+                let latest = self.exam_entry(&state.key, &state.name)?;
                 self.check_exam_course(&latest)?;
                 require(
                     !completed(&latest)
@@ -343,7 +344,7 @@ impl Client<'_> {
             }
             Operation::Image(photo) => photo.attach(self)?,
             Operation::Review => require(
-                recorded(&self.exam_entry(&state.key)?),
+                recorded(&self.exam_entry(&state.key, &state.name)?),
                 "NOT_SUBMITTED",
                 "请先核对本人已交卷记录。",
             )?,
@@ -383,11 +384,11 @@ impl Client<'_> {
             && result["state"] != "stale"
             && result["state"] != "rejected"
         {
-            let mut fresh = self.exam_entry(&state.key);
+            let mut fresh = self.exam_entry(&state.key, &state.name);
             // Retry a list read once on a delayed status, never a form submission.
             if !self.app.is_demo() && fresh.as_ref().is_ok_and(|row| !recorded(row)) {
                 self.pause(1300);
-                fresh = self.exam_entry(&state.key);
+                fresh = self.exam_entry(&state.key, &state.name);
             }
             if let Ok(row) = fresh
                 && recorded(&row)

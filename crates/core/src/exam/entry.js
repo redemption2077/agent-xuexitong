@@ -6,6 +6,61 @@
   )
     return no
   const norm = (s) => String(s || '').replace(/\s+/g, '')
+  // On the desktop site the default form excludes all submitted exams.
+  // Only search the official list, once. After navigation, revalidate the
+  // returned selection and every identity field before considering a click.
+  if (exam._search) {
+    const forms = document.querySelectorAll('form#formdata')
+    if (!forms.length) return { ready: exam._search === 'apply' }
+    const f = forms[0]
+    if (forms.length !== 1 || f.method !== 'post' || (f.target && f.target !== '_self')) return no
+    const action = new URL(f.getAttribute('action'), location.href)
+    if (
+      action.origin !== location.origin ||
+      action.pathname !== location.pathname ||
+      action.username ||
+      action.password ||
+      action.hash ||
+      [...action.searchParams].some(
+        ([k, v]) => !['edition', 'nohead', 'fid'].includes(k) || !/^\d{0,24}$/.test(v),
+      )
+    )
+      return no
+    const fields = Array.from(f.elements).filter((n) => n.name)
+    const expected = ['clientexam', 'fid', 'nohead', 'start', 'status', 'sw']
+    if (
+      fields.some((n) => n.disabled) ||
+      fields
+        .map((n) => n.name)
+        .sort()
+        .join(',') !== expected.join(',')
+    )
+      return no
+    const [client, , , start, status, words] = expected.map((k) => f.elements.namedItem(k))
+    const supports = (select, label) =>
+      select?.tagName === 'SELECT' &&
+      Array.from(select.options).filter(
+        (o) => o.value === '-1' && !o.disabled && norm(o.textContent) === label,
+      ).length === 1
+    if (
+      !supports(status, '全部') ||
+      !supports(client, '选择考试方式') ||
+      !words?.matches('input[name=sw]') ||
+      !start?.matches('input[name=start]') ||
+      !exam.name
+    )
+      return no
+    if (status.value === '-1' && client.value === '-1' && words.value === exam.name) {
+      return { ready: document.readyState !== 'loading' }
+    }
+    if (exam._search !== 'apply' || typeof f.requestSubmit !== 'function') return { ready: false }
+    words.value = exam.name
+    start.value = '0'
+    status.value = client.value = '-1'
+    if (words.value !== exam.name || status.value !== '-1' || client.value !== '-1') return no
+    f.requestSubmit()
+    return { searching: true }
+  }
   const stamp = (s) => {
     const m = String(s).match(/(\d{4}-\d\d-\d\d)\s+(\d{1,2}):(\d\d)/)
     return m ? m[1] + 'T' + m[2].padStart(2, '0') + ':' + m[3] + ':00' : ''
@@ -65,7 +120,8 @@
     return (
       u &&
       (exam.review_only
-        ? reviewPaths.includes(u.pathname)
+        ? reviewPaths.includes(u.pathname) ||
+          (go && exam.can_review === true && u.pathname === '/exam-ans/exam/test/examcode/examnotes')
         : u.pathname === '/exam-ans/exam/test/examcode/examnotes') &&
       param(u, 'courseId') === course &&
       param(u, 'classId') === group &&
