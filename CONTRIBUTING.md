@@ -14,7 +14,7 @@ AXXT_TEST_CHROME=1 AXXT_TEST_MCP=1 scripts/check.sh
 cargo run --locked -p axxt -- ui --demo
 ```
 
-带 `AXXT_TEST_CHROME` 的测试仅在 macOS 和 Linux 上使用本机 Chromium，针对内存内的虚构页面，禁用站点 DNS。模拟平台拦截整个 HTTP 发送层，不会回落到学习通。测试创建独立私有目录，不需要个人登录。可另用 `cargo audit` 审查依赖。
+带 `AXXT_TEST_CHROME` 的测试仅在 macOS 和 Linux 上使用本机 Chromium，针对内存内的虚构页面，禁用站点 DNS。macOS 的 Rust 测试进程给 Chromium 传入 `--use-mock-keychain`，避免临时用户目录触发系统钥匙串提示。该参数不会编入正常客户端。可设置 `AXXT_CHROME` 指向独立的 Chrome Headless Shell。模拟平台拦截整个 HTTP 发送层，不会回落到学习通。测试创建独立私有目录，不需要个人登录。可另用 `cargo audit` 审查依赖。
 
 修改工具参数或说明后重新生成参考文档。
 

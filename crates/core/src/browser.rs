@@ -94,6 +94,11 @@ impl Browser {
         }
         #[cfg(test)]
         cmd.arg("--host-resolver-rules=MAP * ~NOTFOUND");
+        // Synthetic browser tests use disposable profiles. An isolated HOME
+        // can have no login keychain, which otherwise prompts once per launch.
+        // Never change credential storage in the actual browser client.
+        #[cfg(all(test, target_os = "macos"))]
+        cmd.arg("--use-mock-keychain");
         cmd.arg("about:blank")
             .fd_mappings(vec![
                 FdMapping {
