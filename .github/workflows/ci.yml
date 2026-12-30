@@ -33,18 +33,26 @@ jobs:
       - name: Check generated reference and JavaScript
         run: |
           cargo run --locked --quiet -p axxt --example reference | diff -u docs/COMMANDS.md -
+          node scripts/check-embedded-js.cjs
           for module in ui/*.js; do node --input-type=module --check < "$module"; done
           for script in scripts/*.cjs; do node --check "$script"; done
       - name: Exercise stdio clients against the isolated demo
         run: |
           for suite in scripts/test-*-mcp.cjs; do node "$suite"; done
-      - name: Check home pagination and coursework in offline Chrome
+      - name: Check the bundled adapters and student workflows in offline Chrome
         if: runner.os == 'Linux'
         run: |
           npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
           export NODE_PATH="$RUNNER_TEMP/ui/node_modules"
+          cargo test --locked -p axxt-core -- --ignored --test-threads=1
           node scripts/test-home-ui.cjs
           node scripts/test-work-ui.cjs
+          node scripts/test-enrollment-ui.cjs
+          node scripts/test-study-ui.cjs
+          node scripts/test-classroom-ui.cjs
+          node scripts/test-exam-ui.cjs
+          node scripts/test-exam-review-ui.cjs
+          node scripts/test-exam-images.cjs
   compose:
     runs-on: ubuntu-latest
     timeout-minutes: 35

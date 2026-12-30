@@ -6,6 +6,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo run --locked --quiet -p axxt --example reference | diff -u docs/COMMANDS.md -
 if command -v node >/dev/null; then
+  node scripts/check-embedded-js.cjs
   for client in ui/*.js; do
     node --input-type=module --check < "$client"
   done

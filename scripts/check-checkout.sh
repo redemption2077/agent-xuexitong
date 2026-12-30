@@ -9,7 +9,9 @@ if [[ -n "$ignored" ]]; then
 fi
 git ls-files --error-unmatch -- crates/core/src/{profile,messages,inbox}/tests.rs \
   crates/core/src/messages/{native.rs,official.js} crates/core/src/exam/fixture.html \
-  scripts/build-{android,ios,macos}.sh scripts/test-{work,discovery}-mcp.cjs \
+  crates/core/src/chapters/{content,directory,receipts}.rs crates/core/src/chapters_qa.rs \
+  crates/core/src/exam/{entry.js,page.js,list.rs,list_tests.rs,review_browser_tests.rs} \
+  scripts/check-embedded-js.cjs scripts/build-{android,ios,macos}.sh scripts/test-{work,discovery}-mcp.cjs \
   apps/{ios,macos}/App.swift apps/ios/Bridge.h apps/android/AndroidManifest.xml \
   apps/android/src/org/axxt/client/MainActivity.java ui/index.html ui/app.js >/dev/null
 for name in profile messages inbox; do
