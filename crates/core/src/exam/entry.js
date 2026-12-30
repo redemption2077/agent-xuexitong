@@ -10,7 +10,18 @@
     const m = String(s).match(/(\d{4}-\d\d-\d\d)\s+(\d{1,2}):(\d\d)/)
     return m ? m[1] + 'T' + m[2].padStart(2, '0') + ':' + m[3] + ':00' : ''
   }
-  const columns = ['编号', '考试名称', '考试时间', '考试时长（分钟）', '考试倒计时', '考试状态', '作答状态', '分数', '考试方式', '操作']
+  const columns = [
+    '编号',
+    '考试名称',
+    '考试时间',
+    '考试时长（分钟）',
+    '考试倒计时',
+    '考试状态',
+    '作答状态',
+    '分数',
+    '考试方式',
+    '操作',
+  ]
   const reviewPaths = [
     '/exam-ans/exam/test/look',
     '/exam-ans/mooc2/exam/look',
@@ -20,7 +31,12 @@
     if (!raw || /[\\\s]/.test(raw)) return null
     const u = new URL(raw, location.href)
     return ['https://mooc1-api.chaoxing.com', 'https://mooc1.chaoxing.com'].includes(u.origin) &&
-      u.pathname.startsWith('/exam-ans/') && !u.username && !u.password && !u.hash ? u : null
+      u.pathname.startsWith('/exam-ans/') &&
+      !u.username &&
+      !u.password &&
+      !u.hash
+      ? u
+      : null
   }
   const param = (u, key) => {
     const pairs = Array.from(u.searchParams).filter(([k]) => k.toLowerCase() === key.toLowerCase())
@@ -46,9 +62,15 @@
       if (param(u, 'moocId') !== course || param(u, 'clazzid') !== group) return false
       u = url(param(u, 'refer'))
     }
-    return u &&
-      (exam.review_only ? reviewPaths.includes(u.pathname) : u.pathname === '/exam-ans/exam/test/examcode/examnotes') &&
-      param(u, 'courseId') === course && param(u, 'classId') === group && param(u, 'examId') === exam._exam_id
+    return (
+      u &&
+      (exam.review_only
+        ? reviewPaths.includes(u.pathname)
+        : u.pathname === '/exam-ans/exam/test/examcode/examnotes') &&
+      param(u, 'courseId') === course &&
+      param(u, 'classId') === group &&
+      param(u, 'examId') === exam._exam_id
+    )
   }
   const name = exam.review_only
     ? /^(查看试卷|试卷详情|查看试卷详情|查看答卷|查看结果|查看成绩|查看)$/
@@ -60,27 +82,38 @@
     const timed = cols.length === columns.length
     if (cols.length < 8 || cols.length > columns.length || (timed && !headers.length)) continue
     const expected = columns.filter((_, i) => timed || i !== 4)
-    if (headers.length && (headers.length !== cols.length || headers.some((k, i) => k !== expected[i]))) continue
+    if (headers.length && (headers.length !== cols.length || headers.some((k, i) => k !== expected[i])))
+      continue
     const times = (cols[2] || '').match(/\d{4}-\d\d-\d\d\s+\d{1,2}:\d\d/g) || []
     const idx = timed ? 5 : 4
     if (
-      norm(cols[1]) !== norm(exam.name) || stamp(times[0]) !== exam.start ||
-      (stamp(times[1]) || null) !== exam.end || times.length > 2 ||
+      norm(cols[1]) !== norm(exam.name) ||
+      stamp(times[0]) !== exam.start ||
+      (stamp(times[1]) || null) !== exam.end ||
+      times.length > 2 ||
       [exam.durationMin, exam.status, exam.answer, exam.mode].some(
         (v, i) => norm(v) !== norm(cols[[3, idx, idx + 1, idx + 3][i]]),
       )
-    ) continue
-    const hiddenRow = timed && row.getAttribute('tabindex') === '-1' && row.getAttribute('aria-hidden') === 'true'
-    for (const node of row.cells[cols.length-1].querySelectorAll('a,button,input[type="button"],[role=button],span[onclick]')) {
+    )
+      continue
+    const hiddenRow =
+      timed && row.getAttribute('tabindex') === '-1' && row.getAttribute('aria-hidden') === 'true'
+    for (const node of row.cells[cols.length - 1].querySelectorAll(
+      'a,button,input[type="button"],[role=button],span[onclick]',
+    )) {
       if (!name.test(norm(node.innerText || node.value))) continue
       const hidden = node.closest('[aria-hidden="true"]')
       if (
-        !node.getClientRects().length || node.disabled || node.getAttribute('aria-disabled') === 'true' ||
-        node.classList.contains('disabled') || node.closest('[hidden],.visually-hidden') ||
+        !node.getClientRects().length ||
+        node.disabled ||
+        node.getAttribute('aria-disabled') === 'true' ||
+        node.classList.contains('disabled') ||
+        node.closest('[hidden],.visually-hidden') ||
         (hidden && !(hiddenRow && hidden === row && !row.parentElement.closest('[aria-hidden="true"]'))) ||
         getComputedStyle(node).visibility !== 'visible' ||
-        (node.checkVisibility && !node.checkVisibility({opacityProperty: true, visibilityProperty: true}))
-      ) continue
+        (node.checkVisibility && !node.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+      )
+        continue
       try {
         if (matchesLink(node, timed)) choices.push(node)
       } catch {

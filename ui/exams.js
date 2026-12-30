@@ -54,10 +54,21 @@ export function createExamUI({
     owner = ''
   const subject = (p) => ({ window_id: p.window_id, revision: p.revision })
   const formatTime = (s) => s?.replace('T', ' ').slice(0, 16) || '时间未公布'
+  const markLabel = (m) =>
+    m.position ? `第 ${m.position.section} 部分第 ${m.position.ordinal} 题` : `第 ${m.number} 题`
   const markHTML = (rows) =>
-    `<div class="exam-marks">${rows.map((m) => `<span class="${m.answered ? 'answered' : ''}" aria-label="第 ${m.number} 题${m.answered ? '已答' : '未答'}">${m.number}</span>`).join('')}</div>`
+    `<div class="exam-marks">${rows.map((m) => `<span class="${m.answered ? 'answered' : ''}" aria-label="${esc(markLabel(m))}${m.answered ? '已答' : '未答'}">${m.position ? m.position.section + '.' + m.position.ordinal : m.number}</span>`).join('')}</div>`
   const markSummary = (p) =>
-    p.complete_sheet === false ? '答题卡不完整，尚不能确认是否答完' : p.missing?.length ? `未答题号 · ${p.missing.join('、')}` : '答题卡显示所有题目均已作答'
+    p.complete_sheet === false
+      ? '答题卡不完整，尚不能确认是否答完'
+      : p.missing?.length
+        ? p.sheet?.some((m) => m.position)
+          ? `未答 · ${p.sheet
+              .filter((m) => !m.answered)
+              .map((m) => m.position.section + '.' + m.position.ordinal)
+              .join('、')}`
+          : `未答题号 · ${p.missing.join('、')}`
+        : '答题卡显示所有题目均已作答'
   function receipt(data) {
     const success = data.state === 'verified'
     modal(
@@ -272,7 +283,8 @@ export function createExamUI({
   }
   function details(r) {
     const openAllowed =
-      r.can_open !== false && available('prepare_exam_open') &&
+      r.can_open !== false &&
+      available('prepare_exam_open') &&
       !/未开始|已结束|已交卷|已提交|已完成|已批阅|待批阅|已截止/.test(r.status + ' ' + r.answer)
     modal(
       r.name,
@@ -341,7 +353,9 @@ export function createExamUI({
     } else if (q.kind === 'text') {
       control = `<textarea aria-label="题号 ${esc(q.id)} 的答案" placeholder="在这里作答" maxlength="16000">${esc(q.answer || '')}</textarea>`
     } else control = hint('本题控件需要在官方窗口中操作。')
-    return `<fieldset class="exam-question stack" data-question="${i}"><legend>${esc(title[q.kind])} · 题号 ${esc(q.id)}</legend><h3 class="details">${esc(q.stem)}</h3>
+    const mark = p.sheet?.find((m) => m.position?.question_id === q.id)
+    const prefix = mark ? esc(markLabel(mark)) + ' · ' : ''
+    return `<fieldset class="exam-question stack" data-question="${i}"><legend>${prefix}${esc(title[q.kind])} · 题号 ${esc(q.id)}</legend><h3 class="details">${esc(q.stem)}</h3>
       ${pictures(p, q, 'stem')}${q.has_media && !q.images?.length ? hint('本题含图片或音视频，请核对官方窗口中的完整题目。') : ''}${control}
       ${!q.answer_media && q.upload?.length && available('prepare_exam_image') ? btn('添加作答图片', () => photo(p, q), 'btn-outline', 'upload') : ''}</fieldset>`
   }

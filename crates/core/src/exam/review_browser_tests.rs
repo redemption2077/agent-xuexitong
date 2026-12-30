@@ -260,3 +260,133 @@ fn cover_consent_is_a_personal_step_even_when_start_is_visible() {
     set(&mut b, &wrong);
     assert_eq!(inspect(&mut b, url)["code"], "TARGET_CHANGED");
 }
+
+// REAL_REDACTED: desktop single-question and overview layouts use different
+// URL parameter names for the same record. The first heading is visually
+// displayed even though the whole H3 is excluded from the accessibility tree.
+// Synthetic text, counts and identifiers. No links, scripts or answers copied.
+const DESKTOP_QUESTION: &str = r#"<div id="fanyaMarking" class="FullfanyaMarking TiMu">
+<div id="tabMarkingLeft" class="marking_left_280"><div class="padlr24">
+<h2 class="h2_subject">离线试卷</h2><div class="mark_timeDiv">82' 09''</div>
+<div class="mark_info">题量: 3 满分: 4.0</div></div></div>
+<div class="marking_content"><div class="mark_table">
+<div class="whiteDiv questionLi singleQuesId ans-cc mainhet" data="71">
+<div class="noSplitBx"><div class="splitS-left"><h2 class="type_tit">一、单选题</h2>
+<h3 class="mark_name colorDeep" tabindex="0" aria-hidden="true">1.
+<span class="colorShallow">(单选题, 1 分)</span>
+<div class="stemText selectable-text" data="71">选出<b>示例</b>。<span hidden>不展示</span></div></h3></div>
+<div class="splitS-right"><form id="submitTest">
+<input type=hidden name="userId" value="101"><input type=hidden name="testUserRelationId" value="22">
+<input type=hidden name="typeName71" value="单选题"><input type=hidden name="answer71" value="C">
+<div class="stem_answer"><div class="answerBg singleoption" role="radio">
+<span class="num_option check_answer" data="C" qid="71">A</span><div class="answer_p">示例</div></div>
+<div class="answerBg singleoption" role="radio"><span class=num_option data="A" qid="71">B</span><div class=answer_p>其他</div></div></div>
+</form></div></div>
+<div class="nextDiv"><a class="jb_btn examQuestionNav" href="javascript:;">下一题</a></div></div></div></div>
+<div id=rightHeight><div id=topicNumberScroll>
+<ul class="topicNumber_list"><li class="current active" data-asq="71">1</li><li data-asq="72">2</li></ul>
+<ul class="topicNumber_list"><li data-asq="81">1</li></ul>
+</div></div></div>"#;
+const SINGLE_PATH: &str = "exam/test/reVersionTestStartNew?courseId=1&classId=2&tId=11&id=22";
+const PREVIEW_PATH: &str =
+    "mooc2/exam/preview?courseId=1&classId=2&examRelationId=11&examRelationAnswerId=22";
+
+#[test]
+#[ignore = "REAL_REDACTED: section numbering, different route aliases, and visual stem"]
+fn live_layouts_bind_question_sheet_header_and_attempt() {
+    let mut b = Browser::launch(false).unwrap();
+    set(&mut b, DESKTOP_QUESTION);
+    let data = inspect(&mut b, SINGLE_PATH);
+    let p = &data["page"];
+    assert_eq!(p["questions"][0]["kind"], "single");
+    assert_eq!(p["questions"][0]["stem"], "选出示例。");
+    assert_eq!(p["questions"][0]["answer"], "A");
+    assert_eq!(p["remaining"], "82' 09''");
+    assert_eq!(p["navigation"], json!(["next"]));
+    assert_eq!(p["total"], 3);
+    assert_eq!(p["sheet"][2]["number"], 3);
+    assert_eq!(
+        p["sheet"][2]["position"],
+        json!({"question_id":"81","section":2,"ordinal":1})
+    );
+    assert_eq!(p["sheet"][0]["answered"], true);
+    assert_eq!(data["identity"], r#"["11","22"]"#);
+    let preview = DESKTOP_QUESTION
+        .replace("data-asq=\"", "id=\"answerSheet")
+        .replace("id=\"tabMarkingLeft\"", "")
+        .replace("aria-hidden=\"true\"", "")
+        .replace("<div class=\"nextDiv\">", "<div>")
+        .replace("class=\"jb_btn examQuestionNav\"", "class=\"ordinary\"");
+    let header = "<div class='subNav top-subNav'><a class='subBack fl' href='javascript:;'>返回</a><div class='sub-button'><a class='completeBtn'>交卷</a></div></div>";
+    set(&mut b, &format!("{header}{preview}"));
+    let view = inspect(&mut b, PREVIEW_PATH);
+    assert_eq!(view["identity"], data["identity"]);
+    assert_eq!(view["page"]["navigation"], json!(["back"]));
+    assert_eq!(view["page"]["can_submit"], true);
+    assert_eq!(view["page"]["sheet"], p["sheet"]);
+}
+
+#[test]
+#[ignore = "SYNTHETIC: collisions, hidden headings and false navigation"]
+fn exam_layout_rejects_wrong_sheet_and_unrelated_navigation() {
+    let mut b = Browser::launch(false).unwrap();
+    for bad in [
+        DESKTOP_QUESTION.replace("data-asq=\"81\"", "data-asq=\"72\""),
+        DESKTOP_QUESTION.replace("data-asq=\"71\"", "data-asq=\"70\""),
+        DESKTOP_QUESTION.replace("题量: 3", "题量: 4"),
+        DESKTOP_QUESTION.replace("data-asq=\"81\">1", "data-asq=\"81\">2"),
+    ] {
+        set(&mut b, &bad);
+        assert_eq!(inspect(&mut b, SINGLE_PATH)["code"], "EXAM_STRUCTURE");
+    }
+    for bad in [
+        DESKTOP_QUESTION.replace("<h3 ", "<h3 hidden "),
+        DESKTOP_QUESTION.replace(
+            "class=\"stemText",
+            "style=\"display:none\" class=\"stemText",
+        ),
+    ] {
+        set(&mut b, &bad);
+        assert_eq!(
+            inspect(&mut b, SINGLE_PATH)["page"]["questions"][0]["kind"],
+            "unsupported"
+        );
+    }
+    set(
+        &mut b,
+        &DESKTOP_QUESTION.replace("class=\"nextDiv\"", "class=\"mark_name\""),
+    );
+    assert_eq!(
+        inspect(&mut b, SINGLE_PATH)["page"]["navigation"],
+        json!([])
+    );
+    set(
+        &mut b,
+        &DESKTOP_QUESTION.replace("value=\"22\"", "value=\"44\""),
+    );
+    assert_eq!(inspect(&mut b, SINGLE_PATH)["code"], "TARGET_CHANGED");
+}
+
+#[test]
+#[ignore = "Visible prompts observed during the real flow; synthetic markup, no challenge material"]
+fn entry_dialog_or_visible_verification_never_implies_started() {
+    let mut b = Browser::launch(false).unwrap();
+    for text in ["确认进入考试？", "请完成安全验证"] {
+        set(
+            &mut b,
+            &format!(
+                r#"<button>进入考试</button><div role="alertdialog" class="maskDiv">{text}<button>进入考试</button><button>取消</button></div>"#
+            ),
+        );
+        let page = inspect(&mut b, "exam/test/examcode/examnotes?examId=11");
+        assert_eq!(page["page"]["can_start"], false);
+        assert_eq!(page["page"]["phase"], "needs_user");
+        assert!(
+            string(&page["page"]["notice"]).contains(if text.contains("验证") {
+                "验证"
+            } else {
+                "确认"
+            })
+        );
+    }
+}

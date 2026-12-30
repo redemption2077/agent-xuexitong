@@ -319,6 +319,19 @@ impl<B: Engine> ExamTab<B> {
                 }
                 continue;
             }
+            if op == Operation::Start
+                && after.page.phase == Phase::NeedsUser
+                && action
+                    .as_ref()
+                    .is_ok_and(|response| response["result"] == "clicked")
+                && after.binding == before.binding
+                && !after.page.notice.is_empty()
+            {
+                return Ok(
+                    json!({"state":"accepted","phase":"needs_user","verified":false,
+                    "message":"已点击进入，官方页面仍需确认或验证。请在原窗口完成后重新读题，勿重复开考。"}),
+                );
+            }
             if matches!(
                 after.page.phase,
                 Phase::NeedsUser | Phase::Closed | Phase::Submitted

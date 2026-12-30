@@ -102,6 +102,7 @@ impl Practice {
                 .map(|(i, q)| Mark {
                     number: i + 1,
                     answered: q.answered(),
+                    position: None,
                 })
                 .collect();
             if let Some(i) = self.position {

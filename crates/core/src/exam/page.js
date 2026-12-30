@@ -10,14 +10,17 @@ async (request) => {
       .replace(/\s+/g, ' ')
       .trim()
   const txt = (el) => norm(el?.innerText ?? el?.textContent)
-  const visible = (el) =>
+  const rendered = (el) =>
     !!(
       el &&
       el.getClientRects().length &&
-      !el.closest('[hidden],[aria-hidden=true],template') &&
+      !el.closest('[hidden],template') &&
       getComputedStyle(el).visibility === 'visible' &&
       (!el.checkVisibility || el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
     )
+  const visible = (el) => rendered(el) && !el.closest('[aria-hidden=true]')
+  const singleRoute = location.pathname === '/exam-ans/exam/test/reVersionTestStartNew'
+  const overviewRoute = location.pathname === '/exam-ans/mooc2/exam/preview'
   const enabled = (el) =>
     visible(el) &&
     !el.disabled &&
@@ -32,7 +35,13 @@ async (request) => {
     )
   const get = (name) =>
     all(document, 'input[type=hidden]')
-      .filter((n) => outside(n) && (n.name === name || n.id === name))
+      .filter(
+        (n) =>
+          (n.name === name || n.id === name) &&
+          (outside(n) ||
+            (singleRoute &&
+              n.matches('.singleQuesId > .noSplitBx > .splitS-right > form#submitTest > input'))),
+      )
       .map((n) => n.value.trim())
       .filter(Boolean)
   const unique = (values) => {
@@ -42,9 +51,10 @@ async (request) => {
   const cover = location.pathname === '/exam-ans/exam/test/examcode/examnotes'
   const coverRows = () =>
     cover ? all(document, 'tr').filter((row) => outside(row) && visible(row) && row.cells.length === 2) : []
-  const coverNames = () => coverRows()
-    .filter((row) => /^考试名称[：:]?$/.test(txt(row.cells[0])))
-    .map((row) => txt(row.cells[1]))
+  const coverNames = () =>
+    coverRows()
+      .filter((row) => /^考试名称[：:]?$/.test(txt(row.cells[0])))
+      .map((row) => txt(row.cells[1]))
   function identity() {
     const url = new URL(location.href)
     const user = unique([
@@ -57,26 +67,32 @@ async (request) => {
     const expected = request.target
     if (expected?.course && expected?.exam) {
       const [course, group] = expected.course.split(':')
-      const values = (keys) => keys.flatMap((key) => [...get(key), ...url.searchParams.getAll(key)]).filter(Boolean)
+      const values = (keys) =>
+        keys.flatMap((key) => [...get(key), ...url.searchParams.getAll(key)]).filter(Boolean)
       if (
         values(['courseId', 'courseid']).some((v) => v !== course) ||
         values(['classId', 'clazzId', 'clazzid']).some((v) => v !== group) ||
-        values(['examId']).some((v) => v !== expected.exam)
-      ) return null
+        values(['examId', 'testPaperId', 'tId', 'examRelationId']).some((v) => v !== expected.exam)
+      )
+        return null
     }
     const paper = unique([
       ...get('testPaperId'),
       ...get('examId'),
       ...url.searchParams.getAll('tId'),
       ...url.searchParams.getAll('examId'),
+      ...url.searchParams.getAll('examRelationId'),
     ])
     const attempt = unique([
       ...get('testUserRelationId'),
       ...get('examAnswerId'),
       ...url.searchParams.getAll('examAnswerId'),
+      ...url.searchParams.getAll('examRelationAnswerId'),
+      ...(singleRoute ? url.searchParams.getAll('id') : []),
     ])
     const label = unique([
       txt(pick(document, '.examTitle,.exam-title,.paperTitle,.testPaperName,[data-exam-name]')),
+      txt(pick(document, '#fanyaMarking .padlr24 > .h2_subject')),
       ...coverNames(),
     ])
     if (
@@ -107,7 +123,15 @@ async (request) => {
     }
     return cover && !confirmed && /我已阅读|我承诺|阅读并同意/.test(txt(document.body).replace(/\s/g, ''))
   }
+  const coverPrompt = () => {
+    if (!cover) return ''
+    const content = txt(document.body)
+    if (/请完成安全验证|拖动滑块|请完成验证/.test(content)) return '请在官方窗口完成安全验证。'
+    if (/确认进入考试[？?]/.test(content)) return '请在官方窗口核对并确认进入考试。'
+    return ''
+  }
   const verification = () =>
+    !!coverPrompt() ||
     !!pick(
       document,
       '.verify-mask,iframe[src*="captcha"],.captcha:not([hidden]),.faceVerify,.face-verify,.verifyFace,.monitorTip,.verify-code,[data-requires-verification],input[name=verifyCode],input[name=examCode],input[name=captcha]',
@@ -121,8 +145,18 @@ async (request) => {
       'needVerify',
     ].some((k) => get(k).some((v) => !['0', 'false', '-1'].includes(v))) ||
     needsAcknowledgement()
-  const trustedButton = (node) => {
-    if (!enabled(node) || !outside(node)) return false
+  const trustedButton = (node, action) => {
+    // A desktop question owns its navigation strip, outside its title,
+    // answer form, annotations and rich content. Never promote inline links.
+    const nav =
+      singleRoute &&
+      ['next', 'previous'].includes(action) &&
+      node.matches(
+        '#fanyaMarking .marking_content .mark_table > .questionLi.singleQuesId > .nextDiv > a.examQuestionNav',
+      ) &&
+      !node.closest('.mark_name,.stemText,.stem_answer,form,.notice-content,[contenteditable=true]') &&
+      !node.parentElement.parentElement.parentElement.closest(nodes)
+    if (!enabled(node) || (!outside(node) && !nav)) return false
     const href = node.getAttribute('href')
     if (!href || href === '#' || /^javascript:\s*(?:void\s*\(\s*0\s*\))?\s*;?$/i.test(href)) return true
     try {
@@ -132,7 +166,8 @@ async (request) => {
       return false
     }
   }
-  const dialogSel = '[role=dialog],.modal,.popDiv,.popDivBox,.layui-layer,.alertDiv,.popConfirm,.dialog'
+  const dialogSel =
+    '[role=dialog],[role=alertdialog],.maskDiv,.modal,.popDiv,.popDivBox,.layui-layer,.alertDiv,.popConfirm,.dialog'
   const clickables = 'button,a,input[type=button],input[type=submit],[role=button],span[onclick],div[onclick]'
   const names = {
     start: ['开始考试', '进入考试', '继续考试', '开始答题', '继续答题'],
@@ -147,8 +182,12 @@ async (request) => {
   const findControl = (action, root = document) => {
     const a = all(root, clickables).filter(
       (el) =>
-        trustedButton(el) &&
-        names[action].includes(buttonLabel(el)) &&
+        trustedButton(el, action) &&
+        (names[action].includes(buttonLabel(el)) ||
+          (overviewRoute &&
+            action === 'back' &&
+            el.matches('.subNav.top-subNav > a.subBack') &&
+            buttonLabel(el) === '返回')) &&
         (root !== document || !el.closest(dialogSel)),
     )
     return a.length === 1 ? a[0] : null
@@ -160,11 +199,12 @@ async (request) => {
     txt(
       pick(
         document,
-        '#remainTime,.remainTime,#timeRemain,.countDown,.countdown,.timeCount,[data-countdown],#countDown',
+        '#fanyaMarking .padlr24 > .mark_timeDiv,#remainTime,.remainTime,#timeRemain,.countDown,.countdown,.timeCount,[data-countdown],#countDown',
       ),
     )
   const expired = () =>
     /^(?:剩余时间[：: ]*)?0{1,2}:00(?::00)?$/.test(readTimer()) ||
+    /^0+['′]\s*0{1,2}(?:''|[″"])/.test(readTimer()) ||
     get('timeOver').includes('true') ||
     get('remainTime').some((v) => v === '0')
   const blocked = () => !valid() || verification() || (!reviewRoute && expired()) || identity() !== binding
@@ -373,7 +413,29 @@ async (request) => {
           '',
       )
     if (!/^[0-9]{1,24}(?:\.\d{1,3})?$/.test(id)) return null
-    const title = pick(node, titleSelector)
+    const desktop =
+      !review && !childId && node.matches('.questionLi.singleQuesId') && (singleRoute || overviewRoute)
+    const heading =
+      desktop &&
+      node.querySelector(
+        singleRoute ? ':scope > .noSplitBx > .splitS-left > h3.mark_name' : ':scope > h3.mark_name',
+      )
+    // In the single-question layout the *rendered* heading is aria-hidden.
+    // Limit this exception to the visible stem and type in that exact heading.
+    const headingPart = (selector) => {
+      if (!heading || !rendered(heading) || heading.parentElement.closest('[aria-hidden=true]')) return null
+      const parts = all(heading, ':scope > ' + selector).filter(
+        (n) => rendered(n) && !n.matches('[aria-hidden=true]'),
+      )
+      return parts.length === 1 ? parts[0] : null
+    }
+    if (
+      desktop &&
+      singleRoute &&
+      all(node, 'form#submitTest > input[name=questionId]').some((n) => n.value !== id)
+    )
+      return null
+    const title = heading ? headingPart('.stemText') : pick(node, titleSelector)
     const stem =
       txt(title) ||
       (childId && node.matches('.clozeTextNewQuesItem,.clozeText')
@@ -383,6 +445,7 @@ async (request) => {
     const hidden = (prefix) => fields.find((n) => n.id === prefix + id || n.name === prefix + id)?.value
     const info = norm(
       node.getAttribute('typename') ||
+        txt(headingPart('.colorShallow')) ||
         txt(pick(node, '.colorShallow,.questionType')) ||
         (!review && (hidden('typeName') || hidden('type'))) ||
         '',
@@ -549,14 +612,19 @@ async (request) => {
   }
   function snapshot() {
     const totalText = txt(pick(document, '.questionCount,.question-count,.totalCount,[data-question-total]'))
-    const count = Number(
-      get('questionCount')[0] ||
-        get('totalNum')[0] ||
-        document.querySelector('[data-question-total]')?.dataset.questionTotal ||
-        totalText.match(/\d+/)?.[0] ||
-        0,
-    )
-    const total = Number.isInteger(count) && count > 0 && count <= 500 ? count : null
+    const info = txt(pick(document, '#fanyaMarking .padlr24 > .mark_info'))
+    const counts = [
+      ...get('questionCount'),
+      ...get('totalNum'),
+      document.querySelector('[data-question-total]')?.dataset.questionTotal,
+      totalText.match(/\d+/)?.[0],
+      info.match(/题量\s*[:：]\s*(\d+)/)?.[1],
+    ]
+      .filter(Boolean)
+      .map(Number)
+      .filter((n) => Number.isInteger(n) && n > 0 && n <= 500)
+    if (new Set(counts).size > 1) return null
+    const total = counts[0] ?? null
     const page = {
       phase: 'needs_user',
       notice: '请在官方窗口完成需要本人的操作。',
@@ -571,7 +639,9 @@ async (request) => {
       report: null,
     }
     const fields = new Map()
-    if (needsAcknowledgement()) page.notice = '请本人在官方页面阅读说明并确认。客户端不会代为同意或开考。'
+    if (coverPrompt()) page.notice = coverPrompt()
+    else if (needsAcknowledgement())
+      page.notice = '请本人在官方页面阅读说明并确认。客户端不会代为同意或开考。'
     else if (verification()) page.notice = '当前需要本人阅读、确认或完成平台验证。'
     else if (reviewRoute) {
       page.phase = 'submitted'
@@ -627,7 +697,34 @@ async (request) => {
           document,
           '.answerCard li[data],.answerSheet li[data],.answer-card [data],.answerCard li[data-index],.answerCard [data-question-number],.answerList li[data],#answerCard li[data],.cardList li[data]',
         ).filter((n) => outside(n))
-        if (sheetEls.length && sheetEls.length <= 500) {
+        const sections = all(document, '#rightHeight ul.topicNumber_list').filter(outside)
+        if (sections.length) {
+          if (sections.length > 500) return null
+          const ids = new Set()
+          for (const [index, group] of sections.entries()) {
+            const entries = all(group, ':scope > li')
+            if (!entries.length || entries.length + page.sheet.length > 500) return null
+            for (const [local, li] of entries.entries()) {
+              const key = li.getAttribute('data-asq') || li.id.match(/^answerSheet(\d+)$/)?.[1]
+              const ordinal = Number(txt(li).trim().match(/^\d+$/)?.[0])
+              if (!visible(li) || !/^\d{1,24}$/.test(key) || ids.has(key) || ordinal !== local + 1)
+                return null
+              ids.add(key)
+              page.sheet.push({
+                number: page.sheet.length + 1,
+                answered: li.classList.contains('active'),
+                position: { question_id: key, section: index + 1, ordinal },
+              })
+            }
+          }
+          if ((total && total !== ids.size) || page.questions.some((q) => !ids.has(q.id))) return null
+          if (
+            page.questions.length === ids.size &&
+            page.questions.some((q, i) => q.id !== page.sheet[i].position.question_id)
+          )
+            return null
+          // With no independent total we can show the observed rows, not certify a whole paper.
+        } else if (sheetEls.length && sheetEls.length <= 500) {
           const marks = sheetEls.map((n, i) => {
             const number = Number(n.dataset.questionNumber || txt(n).match(/^\d+$/)?.[0] || '')
             const state = (n.getAttribute('class') || '').split(/\s+/)

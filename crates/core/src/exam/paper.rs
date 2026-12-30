@@ -69,9 +69,17 @@ pub(super) struct Question {
     pub answer_media: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) struct Position {
+    pub question_id: String,
+    pub section: usize,
+    pub ordinal: usize,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Mark {
     pub number: usize,
     pub answered: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<Position>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Page {
@@ -280,6 +288,38 @@ impl Screen {
             "EXAM_STRUCTURE",
             "题目、分项或题图结构有误。",
         )?;
+        if p.sheet.iter().any(|mark| mark.position.is_some()) {
+            let mut seen = BTreeSet::new();
+            let (mut group, mut index) = (0, 0);
+            for item in &p.sheet {
+                let pos = item.position.as_ref().ok_or_else(unknown)?;
+                if pos.section == group + 1 {
+                    group += 1;
+                    index = 0
+                }
+                index += 1;
+                require(
+                    group > 0
+                        && pos.section == group
+                        && pos.ordinal == index
+                        && is_id(&pos.question_id)
+                        && seen.insert(&pos.question_id),
+                    "EXAM_STRUCTURE",
+                    "答题卡分区、题序或题号不一致。",
+                )?;
+            }
+            require(
+                p.questions.iter().all(|q| seen.contains(&q.id))
+                    && (p.questions.len() != p.sheet.len()
+                        || p.questions.iter().zip(&p.sheet).all(|(q, m)| {
+                            m.position
+                                .as_ref()
+                                .is_some_and(|pos| pos.question_id == q.id)
+                        })),
+                "EXAM_STRUCTURE",
+                "试题和答题卡对应关系已改变。",
+            )?;
+        }
         require(
             p.sheet.len() <= 500
                 && p.sheet.iter().enumerate().all(|(i, m)| m.number == i + 1)
@@ -305,7 +345,12 @@ impl Screen {
             let mut marks = p.sheet.clone();
             if p.questions.len() == marks.len() {
                 for (mark, q) in marks.iter_mut().zip(&p.questions) {
-                    if q.kind == Kind::Compound && !q.answered() {
+                    if (q.kind == Kind::Compound
+                        || (mark.position.is_some()
+                            && q.kind != Kind::Unsupported
+                            && !q.answer_media))
+                        && !q.answered()
+                    {
                         mark.answered = false;
                     }
                 }
@@ -320,6 +365,7 @@ impl Screen {
                 .map(|(i, q)| Mark {
                     number: i + 1,
                     answered: q.answered(),
+                    position: None,
                 })
                 .collect();
         }
@@ -343,6 +389,14 @@ impl Screen {
         );
         v["window_id"] = json!(self.window_id);
         v["exam_key"] = json!(self.key);
+        // Distinguish another attempt at the same paper without publishing
+        // the platform's relation, session or user identifiers.
+        if let Ok((paper, attempt)) = serde_json::from_str::<(String, String)>(&self.binding)
+            && is_id(&paper)
+            && is_id(&attempt)
+        {
+            v["attempt_ref"] = json!(fingerprint(&(scope, &self.key, &self.binding))?);
+        }
         v["name"] = json!(self.name);
         v["revision"] = json!(self.revision(scope)?);
         v["sheet"] = json!(self.marks());
