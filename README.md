@@ -16,7 +16,7 @@ Agent Xuexitong 是一个用 Rust 重写的开源第三方学习通客户端，�
 
 开发时参考了 [Samueli924/chaoxing](https://github.com/Samueli924/chaoxing) 等成熟 Python 项目的实现方式，包括如何读取任务点、处理章节测验和判断提交结果，再用 Rust 重新实现相关流程。具体参考范围、版本和许可证见[来源与致谢](THIRD_PARTY.md)。
 
-目前真实平台验证仍然不足。已有部分只读流程经过实际核对，作业提交、考试和课堂写入主要通过离线模拟测试。学校部署、页面版本和账号权限都可能影响结果。请保留官方客户端，用于身份核验和核对关键记录。详见[验证范围](docs/REVIEW.md)。本项目与超星及学校无隶属关系。
+本轮在真实学生账号上核对了指定课程的目录、本人任务和课堂记录，并在一份授权模拟卷上完成一次交卷与回看。交卷时自动回执曾不确定，后由官方记录独立核实。真实作业、现场签到和其他课堂写入仍未验证。学校部署、页面版本和账号权限都可能影响结果。请保留官方客户端，用于身份核验和核对关键记录。详见[真实验收报告](docs/qa/README.md)和[逐项矩阵](docs/qa/operations.csv)。本项目与超星及学校无隶属关系。
 
 ## 这一版适合做什么
 
@@ -111,7 +111,7 @@ MCP 初始化时提供[内置提示词](crates/core/src/instructions.txt)。区�
 | 课堂互动 | `classroom`、`buzz`、`pick`、`poll`、`rating` | 按课程查看活动，参与抢答，查看选人结果，投票、问卷和评分 |
 | 课堂内容 | `class-quiz`、`classroom-image`、`discussion`、`group-task` | 随堂练习与题图、课堂讨论与公开回复、分组任务填写与回查 |
 | 资源 | `materials`、`download`、`drive`、`inbox` | 课程资料、个人云盘和用户指定的待交文件 |
-| 独立考试 | `exams`、`exam-paper`、`prepare-exam-*` | 进场、开考、读题、翻页、暂存、答题卡核对、正式交卷和回查。依赖兼容的官方网页，尚未真实联调 |
+| 独立考试 | `exams`、`exam-paper`、`prepare-exam-*` | 仅一份桌面模拟卷实测，含官方界面辅助。整卷富文本改用单题操作，不能据此推断正式考试可用 |
 | 复习 | `grades`、`mistakes` | 作业成绩和错题 |
 | 浏览器 | `prepare-study`、`prepare-window`、`messages` | 桌面使用 Chromium，手机使用受限官方窗口。消息与会话还支持原生查询 |
 | 跨设备 | `devices`、`request-file`、`transfer-status`、`cancel-transfer` | 按请求提供文件、照片或与指定活动绑定的一次定位 |
