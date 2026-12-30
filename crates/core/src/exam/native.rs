@@ -32,6 +32,7 @@ pub(super) fn open(c: &Client<'_>, row: &Value) -> Result {
         id: id.clone(),
         owner: c.who.uid.clone(),
         review_only: row["review_only"] == true,
+        target: json!({"course":row["course_key"],"exam":row["_exam_id"]}),
         bound: None,
     })));
     let _guard = tab.0.lock().map_err(|_| busy())?;

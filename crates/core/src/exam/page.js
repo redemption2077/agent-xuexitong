@@ -48,6 +48,16 @@ async (request) => {
       ...url.searchParams.getAll('userId'),
       ...url.searchParams.getAll('uid'),
     ])
+    const expected = request.target
+    if (expected?.course && expected?.exam) {
+      const [course, group] = expected.course.split(':')
+      const values = (keys) => keys.flatMap((key) => [...get(key), ...url.searchParams.getAll(key)]).filter(Boolean)
+      if (
+        values(['courseId', 'courseid']).some((v) => v !== course) ||
+        values(['classId', 'clazzId', 'clazzid']).some((v) => v !== group) ||
+        values(['examId']).some((v) => v !== expected.exam)
+      ) return null
+    }
     const paper = unique([
       ...get('testPaperId'),
       ...get('examId'),

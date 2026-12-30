@@ -191,6 +191,7 @@ pub(crate) fn serve(
         id: id.into(),
         owner: c.who.uid.clone(),
         review_only: entry["review_only"] == true,
+        target: json!({"course":entry["course_key"],"exam":entry["_exam_id"]}),
         bound: None,
     };
     let mut heartbeat = Instant::now();

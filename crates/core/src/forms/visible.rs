@@ -1,12 +1,14 @@
 //! Read only published content. Never use hidden fields as a source of grading feedback.
 use super::*;
 
-fn concealed(node: ElementRef<'_>) -> bool {
+pub(crate) fn concealed(node: ElementRef<'_>) -> bool {
+    node.attr("aria-hidden") == Some("true") || concealed_except_aria(node)
+}
+pub(crate) fn concealed_except_aria(node: ElementRef<'_>) -> bool {
     if matches!(
         node.value().name(),
         "script" | "style" | "noscript" | "textarea" | "template" | "svg" | "object" | "embed"
     ) || node.attr("hidden").is_some()
-        || node.attr("aria-hidden") == Some("true")
         || node.value().classes().any(|s| {
             matches!(
                 s,

@@ -25,11 +25,13 @@ pub(super) struct ExamTab<B: Engine> {
     pub key: String,
     pub id: String,
     pub owner: String,
+    pub target: Value,
     pub review_only: bool,
     pub bound: Option<String>,
 }
 impl<B: Engine> ExamTab<B> {
-    fn evaluate(&mut self, input: Value) -> Result {
+    fn evaluate(&mut self, mut input: Value) -> Result {
+        input["target"] = self.target.clone();
         let r = self.browser.run_page(input)?;
         match r["code"].as_str() {
             Some("TARGET_CHANGED") => Err(err("TARGET_CHANGED", "试卷或账号已改变。")),

@@ -57,7 +57,7 @@ export function createExamUI({
   const markHTML = (rows) =>
     `<div class="exam-marks">${rows.map((m) => `<span class="${m.answered ? 'answered' : ''}" aria-label="第 ${m.number} 题${m.answered ? '已答' : '未答'}">${m.number}</span>`).join('')}</div>`
   const markSummary = (p) =>
-    p.missing?.length ? `未答题号 · ${p.missing.join('、')}` : '答题卡显示所有题目均已作答'
+    p.complete_sheet === false ? '答题卡不完整，尚不能确认是否答完' : p.missing?.length ? `未答题号 · ${p.missing.join('、')}` : '答题卡显示所有题目均已作答'
   function receipt(data) {
     const success = data.state === 'verified'
     modal(
@@ -272,12 +272,13 @@ export function createExamUI({
   }
   function details(r) {
     const openAllowed =
-      available('prepare_exam_open') &&
+      r.can_open !== false && available('prepare_exam_open') &&
       !/未开始|已结束|已交卷|已提交|已完成|已批阅|待批阅|已截止/.test(r.status + ' ' + r.answer)
     modal(
       r.name,
       `<div class="row wrap">${pill(r.status)}${pill(r.answer || '未公布', 'neutral')}</div>
       <p>${esc(formatTime(r.start))} 至 ${esc(formatTime(r.end))}</p>
+      ${r.course_key ? `<p>课程与班级 · ${esc(r.course_key)}</p>` : ''}
       <p>时长 · ${esc(r.durationMin)}　方式 · ${esc(r.mode)}　成绩 · ${esc(r.score || '未公布')}</p>
       <div class="row wrap">${available('exam_result') ? btn('核对成绩', () => resultDetails(r), 'btn-outline', 'sync') : ''}${reviewButton(r)}
       ${openAllowed ? btn('预览进入考试', () => preview('prepare_exam_open', { exam_key: r.exam_key }), 'btn', 'doc') : ''}</div>`,
@@ -298,8 +299,9 @@ export function createExamUI({
       .join('')
     return panel(
       '我的考试',
-      `<div class="list">${content || empty(result.unparsed ? '未能完整解析列表' : '暂无考试安排')}</div>` +
-        (result.unparsed ? hint('有 ' + result.unparsed + ' 条记录未能识别。') : ''),
+      `<div class="list">${content || empty(result.complete === false || result.unparsed ? '未能完整解析列表' : '暂无考试安排')}</div>` +
+        (result.unparsed ? hint('有 ' + result.unparsed + ' 条记录未能识别。') : '') +
+        (result.more_pages ? hint('官方列表还有分页，当前仅显示已读取的考试。') : ''),
       available('exam_paper')
         ? btn(
             '继续当前考试',

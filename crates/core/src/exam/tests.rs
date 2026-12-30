@@ -298,6 +298,7 @@ fn groups_recheck_saved_answers_and_report_partial_progress() {
             key: digest("case"),
             owner: "101".into(),
             review_only: false,
+            target: Value::Null,
             bound: None,
         };
         let rev = t.inspect().unwrap().revision("scope").unwrap();

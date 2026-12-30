@@ -85,6 +85,9 @@ impl Browser {
                 "--disable-extensions",
                 "--disable-component-update",
                 "--lang=zh-CN",
+                // On macOS --lang alone leaves Accept-Language in English,
+                // while the HTTP client and the official control labels use Chinese.
+                "--accept-lang=zh-CN,zh",
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

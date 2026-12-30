@@ -162,3 +162,53 @@ fn only_released_marking_is_returned_and_review_never_enters_an_exam() {
     assert!(blocked["page"]["report"].is_null());
     assert_eq!(blocked["page"]["questions"], json!([]));
 }
+
+#[test]
+#[ignore = "Private Chromium with a redacted list row and a local click counter"]
+fn real_redacted_entry_requires_the_same_transfer_and_visible_action() {
+    use crate::feeds::exam_list_tests::{LIST, single};
+    let script = format!(
+        "x=>((location)=>({ENTRY})(x))(new URL('https://mooc1-api.chaoxing.com/exam-ans/exam/test/examcode/examlist'))"
+    );
+    let mut b = Browser::launch(false).unwrap();
+    let row = single(LIST);
+    b.eval(
+        "()=>{window.n=0;window.go=()=>{window.n++};return true}",
+        Value::Null,
+    )
+    .unwrap();
+    for page in [
+        LIST.replace("examId%3D33", "examId%3D44"),
+        LIST.replace("clazzid=22", "clazzid=55"),
+        LIST.replace("', '0')", "', '1')"),
+        LIST.replace("进行中", "已结束"),
+        LIST.replace("<td>未交", "<td>已交"),
+        LIST.replace("<a class", "<a style='display:none' class"),
+        LIST.replace("go('", "other('"),
+        format!("{LIST}{LIST}"),
+    ] {
+        set(&mut b, &page);
+        assert_eq!(b.eval(&script, row.clone()).unwrap()["clicked"], false);
+    }
+    set(&mut b, &LIST.replace("剩余2小时", "剩余59分钟"));
+    assert_eq!(b.eval(&script, row).unwrap()["clicked"], true);
+    assert_eq!(b.eval("()=>window.n", Value::Null).unwrap(), 1);
+}
+
+#[test]
+#[ignore = "SYNTHETIC: the first opened page must still belong to the selected class and exam"]
+fn wrong_first_page_cannot_be_bound_to_the_list_target() {
+    let mut b = Browser::launch(false).unwrap();
+    let args = json!({"op":"inspect","exam":"样例练习","uid":"101","target":{"exam":"33","course":"11:22"}});
+    let path = "exam/test/examcode/examnotes";
+    let ok = "<input type=hidden id=examId value=33><input type=hidden id=classId value=22><input type=hidden id=courseId value=11><button>开始考试</button>";
+    set(&mut b, ok);
+    assert_eq!(
+        run(&mut b, path, args.clone())["page"]["phase"],
+        "instructions"
+    );
+    for id in ["11", "22", "33"] {
+        set(&mut b, &ok.replace(id, "55"));
+        assert_eq!(run(&mut b, path, args.clone())["code"], "TARGET_CHANGED");
+    }
+}
