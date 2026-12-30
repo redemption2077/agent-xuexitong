@@ -1,6 +1,10 @@
 // The GUI and the tools use the exact same revision-bound action protocol.
 export function createExamUI({
   call,
+  saveReview,
+  currentId,
+  stage,
+  pick,
   available,
   state,
   go,
@@ -25,6 +29,7 @@ export function createExamUI({
     judge: '判断题',
     text: '简答题',
     blanks: '填空题',
+    compound: '材料与小题',
     unsupported: '需本人处理',
   }
   const phase = {
@@ -36,13 +41,17 @@ export function createExamUI({
   }
   const actions = {
     exam_open: '确认进入',
+    exam_review_open: '确认回看',
+    exam_review_details: '确认查看详情',
+    exam_image_upload: '确认上传图片',
     exam_start: '确认开考',
     exam_page: '确认切页',
     exam_save: '确认暂存',
     exam_submit: '确认交卷',
   }
   let current = '',
-    dirty = false
+    dirty = false,
+    owner = ''
   const subject = (p) => ({ window_id: p.window_id, revision: p.revision })
   const formatTime = (s) => s?.replace('T', ' ').slice(0, 16) || '时间未公布'
   const markHTML = (rows) =>
@@ -75,6 +84,10 @@ export function createExamUI({
       (p.notice ? hint(p.notice, final ? '' : 'info') : '') +
       (p.direction ? `<p>${esc(nav[p.direction])}</p>` : '') +
       (p.exam?.start ? `<p>${esc(formatTime(p.exam.start))} 至 ${esc(formatTime(p.exam.end))}</p>` : '') +
+      (p.photo
+        ? `<section class="stack"><h3 class="details">题号 ${esc(p.question.id)} · ${esc(p.question.stem)}</h3>
+        <strong class="details">${esc(p.photo.name)}</strong><small>${p.photo.width} × ${p.photo.height} · ${Math.ceil(p.photo.bytes / 1024)} KiB</small></section>`
+        : '') +
       (p.questions || [])
         .map((q) => {
           const a = p.answers[q.id]
@@ -127,6 +140,136 @@ export function createExamUI({
         )}${btn(actions[data.action], confirm, final ? 'btn danger' : 'btn')}</footer>`,
     )
   }
+  async function resultDetails(r) {
+    const id = currentId()
+    const n = modal('考试记录', busy('正在核对本人交卷状态…'))
+    const record = await call('exam_result', { exam_key: r.exam_key })
+    if (n !== state.dialog || id !== currentId()) return
+    const states = { pending: '等待教师批阅', unreleased: '暂未公布成绩', unconfirmed: '暂未确认交卷' }
+    modal(
+      record.name,
+      `<div class="stack"><div class="row wrap">${pill(record.answer || record.status, record.submitted ? 'good' : 'neutral')}${pill(record.status, 'neutral')}</div>
+        <h2 class="details">${esc(record.score ?? states[record.state] ?? '暂未公布成绩')}</h2>
+        <small>${esc(formatTime(r.start))} 至 ${esc(formatTime(r.end))}</small>
+        ${record.submitted && !record.can_review ? hint('当前考试列表没有可核对的试卷回看入口。分数与试卷可分别开放。', 'info') : ''}
+        ${reviewButton(record)}</div>`,
+    )
+  }
+  function reviewButton(r) {
+    return r.can_review && available('prepare_exam_review')
+      ? btn('预览回看试卷', () => preview('prepare_exam_review', { exam_key: r.exam_key }), 'btn', 'doc')
+      : ''
+  }
+  function pictures(p, q, slot) {
+    if (!available('exam_image')) return ''
+    return (q.images || [])
+      .filter((im) => im.slot === slot)
+      .map((im) =>
+        btn(
+          im.name || '题图',
+          async (b) => {
+            const account = currentId()
+            const file = await call('exam_image', { ...subject(p), ref: im.ref })
+            if (!b.isConnected || account !== currentId() || current !== p.window_id) return
+            const image = document.createElement('img')
+            image.className = 'cl-image'
+            image.alt = im.name || '题图'
+            image.src = 'data:image/png;base64,' + file.base64
+            b.replaceWith(image)
+          },
+          'text',
+          'down',
+        ),
+      )
+      .join('')
+  }
+  async function photo(p, q) {
+    check(p)
+    const account = currentId()
+    let n = modal('添加作答图片', busy())
+    const availableFiles = await call('inbox')
+    if (n !== state.dialog || account !== currentId()) return
+    const isCurrent = () => n === state.dialog && p.window_id === current && account === currentId()
+    const select = (file) => {
+      if (!isCurrent()) return
+      check(p)
+      return preview('prepare_exam_image', { ...subject(p), question_id: q.id, file })
+    }
+    const images = availableFiles.files.filter((f) =>
+      q.upload.includes(/\.png$/i.test(f.name) ? 'image/png' : /\.jpe?g$/i.test(f.name) ? 'image/jpeg' : ''),
+    )
+    const items = images
+      .map((f) =>
+        item(
+          `<div class="grow"><strong class="details">${esc(f.name)}</strong><small>${Math.ceil(f.bytes / 1024)} KiB</small></div>`,
+          () => select(f.name),
+        ),
+      )
+      .join('')
+    const open = () =>
+      pick(async (f) => {
+        if (!isCurrent()) return
+        const staged = await stage(f)
+        if (isCurrent()) await select(staged.name)
+      }, 'photo')
+    n = modal(
+      '添加作答图片',
+      `<strong class="details">题号 ${esc(q.id)} · ${esc(q.stem)}</strong>
+        ${hint('选择一张本人图片。先存入本机待交目录，确认后才会交给官方页面。支持 ' + q.upload.map((m) => m.split('/')[1].toUpperCase()).join('、') + '，源文件最多 12 MiB。图片会校正方向、去除元数据，长边最多 4096 像素，重新编码后不超过 5 MiB。', 'info')}
+        <div class="list">${items || empty('待交目录没有可用图片')}</div>
+        <footer>${btn('从设备选择图片', open, 'btn', 'upload')}</footer>`,
+    )
+  }
+  function releasedQuestion(p, q) {
+    const f = q.feedback || {}
+    const collect =
+      q.review_material && saveReview && available('review_add')
+        ? btn('加入本机错题本', () => saveReview(q.review_material), 'text', 'review')
+        : ''
+    const row = (label, name) => {
+      const ims = pictures(p, q, name)
+      return f[name] || ims
+        ? `<section class="stack tight"><small>${label}</small><div class="details">${esc(f[name])}</div>${ims}</section>`
+        : ''
+    }
+    const choices = q.options
+      .map(
+        (o) => `<div class="details">${esc(o.text || o.label)}${pictures(p, q, 'option:' + o.label)}</div>`,
+      )
+      .join('')
+    const children = (q.children || []).map((child) => releasedQuestion(p, child)).join('')
+    return `<section class="exam-question stack"><div class="row between wrap"><small>${esc(title[q.kind] || '题目')} · 题号 ${esc(q.id)}</small>
+      ${f.score ? pill(f.score, 'neutral') : ''}</div><h3 class="details">${esc(q.stem)}</h3>${pictures(p, q, 'stem')}${choices}
+      ${row('我的作答', 'mine')}${row('参考答案', 'reference')}${row('答案解析', 'analysis')}${row('教师评语', 'comment')}${collect}${children}</section>`
+  }
+  function review(p) {
+    const r = p.report || {}
+    const detail =
+      r.can_review && available('prepare_exam_review')
+        ? btn(
+            '预览试卷详情',
+            () => preview('prepare_exam_review', { exam_key: p.exam_key, ...subject(p) }),
+            'btn',
+            'doc',
+          )
+        : ''
+    const result = available('exam_result')
+      ? btn('核对成绩', () => resultDetails(p), 'btn-outline', 'sync')
+      : ''
+    return panel(
+      '批阅记录',
+      `<div class="stack">
+      <h3 class="details">${esc(r.score || '本页暂未显示成绩')}</h3>${r.comment ? `<p class="details">${esc(r.comment)}</p>` : ''}
+      <div class="row wrap">${detail}${result}</div>
+      ${
+        p.questions.length
+          ? hint('仅展示当前页面已公布的内容。未显示的答案、解析和分项得分不作推断。', 'info') +
+            p.questions.map((q) => releasedQuestion(p, q)).join('')
+          : empty('当前页面没有显示试题。')
+      }</div>`,
+      p.questions.length ? pill('可见 ' + p.questions.length + ' 题', 'neutral') : '',
+    )
+  }
   function details(r) {
     const openAllowed =
       available('prepare_exam_open') &&
@@ -136,7 +279,8 @@ export function createExamUI({
       `<div class="row wrap">${pill(r.status)}${pill(r.answer || '未公布', 'neutral')}</div>
       <p>${esc(formatTime(r.start))} 至 ${esc(formatTime(r.end))}</p>
       <p>时长 · ${esc(r.durationMin)}　方式 · ${esc(r.mode)}　成绩 · ${esc(r.score || '未公布')}</p>
-      ${openAllowed ? btn('预览进入考试', () => preview('prepare_exam_open', { exam_key: r.exam_key }), 'btn', 'doc') : ''}`,
+      <div class="row wrap">${available('exam_result') ? btn('核对成绩', () => resultDetails(r), 'btn-outline', 'sync') : ''}${reviewButton(r)}
+      ${openAllowed ? btn('预览进入考试', () => preview('prepare_exam_open', { exam_key: r.exam_key }), 'btn', 'doc') : ''}</div>`,
     )
   }
   async function exams() {
@@ -170,15 +314,20 @@ export function createExamUI({
         : '',
     )
   }
-  function fields(q, i) {
+  function fields(q, i, p) {
+    if (q.kind === 'compound') {
+      return `<section class="exam-question stack"><small>材料 · 题号 ${esc(q.id)}</small><h3 class="details">${esc(q.stem)}</h3>${pictures(p, q, 'stem')}${q.children.map((child, j) => fields(child, i + '.' + j, p)).join('')}</section>`
+    }
     const picked = Array.isArray(q.answer) ? q.answer : [q.answer]
     let control = ''
-    if (['single', 'multiple', 'judge'].includes(q.kind)) {
+    if (q.answer_media)
+      control = hint('本题已有图片或其他附件，请在官方窗口核对。为保护原内容，已停用覆盖编辑。', 'info')
+    else if (['single', 'multiple', 'judge'].includes(q.kind)) {
       control = q.options
         .map(
           (o) => `<label class="exam-option">
           <input type="${q.kind === 'multiple' ? 'checkbox' : 'radio'}" name="answer-${i}" value="${esc(o.label)}" ${picked.includes(o.label) ? 'checked' : ''}>
-          ${q.kind !== 'judge' ? `<b>${esc(o.label)}</b>` : ''}<span class="details">${esc(o.text)}</span></label>`,
+          ${q.kind !== 'judge' ? `<b>${esc(o.label)}</b>` : ''}<span class="details">${esc(o.text)}</span></label>${pictures(p, q, 'option:' + o.label)}`,
         )
         .join('')
     } else if (q.kind === 'blanks') {
@@ -191,11 +340,14 @@ export function createExamUI({
       control = `<textarea aria-label="题号 ${esc(q.id)} 的答案" placeholder="在这里作答" maxlength="16000">${esc(q.answer || '')}</textarea>`
     } else control = hint('本题控件需要在官方窗口中操作。')
     return `<fieldset class="exam-question stack" data-question="${i}"><legend>${esc(title[q.kind])} · 题号 ${esc(q.id)}</legend><h3 class="details">${esc(q.stem)}</h3>
-      ${q.has_media ? hint('本题含图片或音视频，请核对官方窗口中的完整题目。') : ''}${control}</fieldset>`
+      ${pictures(p, q, 'stem')}${q.has_media && !q.images?.length ? hint('本题含图片或音视频，请核对官方窗口中的完整题目。') : ''}${control}
+      ${!q.answer_media && q.upload?.length && available('prepare_exam_image') ? btn('添加作答图片', () => photo(p, q), 'btn-outline', 'upload') : ''}</fieldset>`
   }
   function changes(p) {
     const answers = {}
-    p.questions.forEach((q, i) => {
+    function visit(q, i) {
+      if (q.kind === 'compound') return q.children.forEach((child, j) => visit(child, i + '.' + j))
+      if (q.answer_media) return
       const box = document.querySelector('[data-question="' + i + '"]')
       if (!box || q.kind === 'unsupported') return
       const selected = [...box.querySelectorAll('input:checked')].map((x) => x.value)
@@ -210,7 +362,8 @@ export function createExamUI({
       if (!answer || (Array.isArray(answer) && (!answer.length || !answer.every(Boolean))))
         throw new Error('请补全已修改的题目，或重新读取当前页面。')
       answers[q.id] = answer
-    })
+    }
+    p.questions.forEach(visit)
     return answers
   }
   function save(p) {
@@ -251,7 +404,7 @@ export function createExamUI({
         ),
       )
       .join('')
-    const form = p.questions.map(fields).join('')
+    const form = p.phase === 'answering' ? p.questions.map((q, i) => fields(q, i, p)).join('') : ''
     const score = p.complete_sheet
       ? markHTML(p.sheet) + `<small>${esc(markSummary(p))}</small>`
       : hint('本页没有完整答题卡。可切换整卷预览，或在官方窗口查看。', 'info')
@@ -268,7 +421,9 @@ export function createExamUI({
             ? `<div class="exam-layout"><section class="panel stack"><form class="stack" id="exam-form">${form || empty('请查看官方窗口')}</form>
           <div class="row wrap">${buttons}${available('prepare_exam_save') ? btn('预览暂存', () => save(p), 'btn', 'check') : ''}</div></section>
           ${panel('答题卡', `<div class="stack">${score}${p.can_submit && p.complete_sheet && available('prepare_exam_submit') ? btn('核对交卷', () => submit(p), 'btn-outline', 'work') : ''}</div>`, p.total ? pill('共 ' + p.total + ' 题', 'neutral') : '')}</div>`
-            : ''
+            : p.phase === 'submitted'
+              ? review(p)
+              : ''
         }
       </div>`
   }
@@ -279,11 +434,17 @@ export function createExamUI({
     if (e.target.id === 'exam-form') e.preventDefault()
   })
   const route = async () => {
+    if (owner !== currentId()) {
+      current = ''
+      owner = currentId()
+      dirty = false
+    }
     if (!current) return exams()
     const paper = await call('exam_paper', { window_id: current })
     return render(paper)
   }
   return {
+    details,
     route: async () => {
       try {
         return await route()

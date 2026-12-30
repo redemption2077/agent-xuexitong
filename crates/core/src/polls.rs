@@ -4,6 +4,19 @@ mod media;
 mod mine;
 mod page;
 mod question;
+mod student;
+/// A classroom topic uses the same explicitly visible static-image path
+/// allowlist and pixel limits as a classroom question.
+pub(crate) fn topic_images(topic: &Value) -> (Vec<Resource>, bool) {
+    let raw = json!({"content":first(topic,&["rtf_content","content"]),
+        "imgArray":topic["content_imgs"],"imgs":topic["contentImgs"],
+        "videos":topic["videos"],"recs":topic["recs"]});
+    let mut images = vec![];
+    match media::fragment(&raw, &mut images) {
+        Ok(parsed) => (images, parsed.missing),
+        Err(_) => (vec![], true),
+    }
+}
 #[cfg(test)]
 mod tests;
 
@@ -15,13 +28,30 @@ use crate::{
     courses::Course,
     dom,
     forms::Resource,
-    journal::{Preview, readback, receipt},
+    journal::{Preview, personal_readback, receipt},
     net::MOBILE,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Choices = BTreeMap<String, Vec<String>>;
+fn append_answers(
+    data: &Value,
+    choices: &Choices,
+    fields: &mut Vec<(String, String)>,
+) -> Result<()> {
+    for q in data["questions"].as_array().ok_or_else(unknown)? {
+        let k = string(&q["id"]);
+        let Some(answers) = choices.get(&k) else {
+            continue;
+        };
+        fields.push(("questionId".into(), k.clone()));
+        for a in answers {
+            fields.push((format!("answer{k}"), a.clone()));
+        }
+    }
+    Ok(())
+}
 struct Sheet {
     data: Value,
     fields: Vec<Value>,
@@ -154,9 +184,20 @@ impl Sheet {
         let previous = before.data["questions"].as_array()?;
         if current.len() != previous.len()
             || current.iter().zip(previous).any(|(a, b)| {
-                ["id", "type", "title", "options", "blanks", "images"]
-                    .iter()
-                    .any(|k| a[k] != b[k])
+                [
+                    "id",
+                    "type",
+                    "title",
+                    "options",
+                    "blanks",
+                    "images",
+                    "page",
+                    "required",
+                    "min_choices",
+                    "max_choices",
+                ]
+                .iter()
+                .any(|k| a[k] != b[k])
             })
         {
             return Some(false);
@@ -307,35 +348,20 @@ impl Client<'_> {
                 .form(&fields)
         } else {
             fields.insert(0, ("preventsubmit".into(), "1".into()));
-            for q in sheet.data["questions"].as_array().ok_or_else(unknown)? {
-                let k = string(&q["id"]);
-                let Some(answers) = choices.get(&k) else {
-                    continue;
-                };
-                fields.push(("questionId".into(), k.clone()));
-                for a in answers {
-                    fields.push((format!("answer{k}"), a.clone()));
-                }
-            }
+            append_answers(&sheet.data, &choices, &mut fields)?;
             self.http
                 .post(format!("{MOBILE}/v2/apis/studentQuestion/doQuestion"))
                 .form(&fields)
         };
+        crate::classroom::check_open(&sheet.data)?;
         self.begin_write()?;
         let reply = receipt(plan.single().send())?;
         let after = self.question_sheet(&c, &aid, quiz, false)?;
         let matched = after.matching(&sheet, &choices);
         let participated = after.data["participated"] == true;
-        let verified = participated && matched != Some(false) && reply != "rejected";
-        // A rejection plus a fresh personal record is contradictory. Do not invite a replay.
-        let reply = if participated && reply == "rejected" {
-            "uncertain"
-        } else {
-            reply
-        };
-        let mut r = readback(reply, verified);
+        let mut r = personal_readback(reply, participated, matched != Some(false));
         r["answers_matched"] = json!(matched);
-        if verified && matched.is_none() {
+        if r["verified"] == true && matched.is_none() {
             r["message"] = json!("平台已记录本人参与，未回显完整答案。")
         }
         Ok(r)
@@ -344,59 +370,77 @@ impl Client<'_> {
 
 impl Client<'_> {
     pub(crate) fn classroom_image(&self, q: crate::catalog::ClassroomImage) -> Result {
-        use base64::Engine as _;
-        use std::io::{Cursor, Read};
         let c = self.course(&q.course)?;
         let row = self.activity(&c, &q.activity_id, false)?;
-        let sheet = self.load_sheet(&c, &row, row["type_id"] == 42, false)?;
+        if row["type_id"] == 5 && !q.form {
+            return self.discussion_image(&c, &q.activity_id, &q.revision, &q.r#ref);
+        }
+        let sheet = if matches!(int(&row["type_id"]), Some(46 | 68)) || q.form {
+            self.load_class_form(&c, &row, false)?.0
+        } else {
+            self.load_sheet(&c, &row, row["type_id"] == 42, false)?
+        };
         match_revision(&sheet.data, &q.revision)?;
         let img = sheet
             .assets
             .into_iter()
             .find(|v| v.r#ref == q.r#ref && v.downloadable)
             .ok_or_else(|| err("NO_IMAGE", "无法核对该题图。"))?;
-        let stream = media::download(&self.http, &img.url)?;
-        let mut buffer = vec![];
-        stream
-            .body
-            .take(8 * 1024 * 1024 + 1)
-            .read_to_end(&mut buffer)?;
-        require(
-            buffer.len() <= 8 * 1024 * 1024,
-            "TOO_LARGE",
-            "题图超过大小限制。",
-        )?;
-        let mut reader = image::ImageReader::new(Cursor::new(buffer)).with_guessed_format()?;
-        require(
-            matches!(
-                reader.format(),
-                Some(image::ImageFormat::Png | image::ImageFormat::Jpeg)
-            ),
-            "BAD_FILE",
-            "题图暂仅支持 JPEG 或 PNG。",
-        )?;
-        let mut limits = image::Limits::default();
-        limits.max_alloc = Some(64 * 1024 * 1024);
-        limits.max_image_width = Some(6000);
-        limits.max_image_height = Some(6000);
-        reader.limits(limits);
-        let mut img = reader
-            .decode()
-            .map_err(|_| err("BAD_FILE", "题图暂仅支持 JPEG 或 PNG。"))?;
-        if img.width().max(img.height()) > 1600 {
-            img = img.thumbnail(1600, 1600);
-        }
-        let mut png = Cursor::new(Vec::new());
-        img.write_to(&mut png, image::ImageFormat::Png)
-            .map_err(|_| unknown())?;
-        require(
-            png.get_ref().len() <= 3 * 1024 * 1024,
-            "TOO_LARGE",
-            "题图过大。",
-        )?;
-        Ok(
-            json!({"mime":"image/png","width":img.width(),"height":img.height(),
-            "base64":base64::engine::general_purpose::STANDARD.encode(png.get_ref())}),
-        )
+        reencode_image(&self.http, &img.url)
     }
+}
+
+/// Shared by classroom and coursework. Never send cookies to external image hosts.
+pub(crate) fn reencode_image(http: &crate::net::Http, raw: &str) -> Result {
+    use std::io::Read;
+    let stream = media::download(http, raw)?;
+    let mut bytes = Vec::new();
+    stream
+        .body
+        .take(8 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    reencode_pixels(&bytes)
+}
+
+/// Return bounded PNG pixels only, without source metadata, URLs or embedded markup.
+pub(crate) fn reencode_pixels(bytes: &[u8]) -> Result {
+    use base64::Engine as _;
+    use std::io::Cursor;
+    require(
+        bytes.len() <= 8 * 1024 * 1024,
+        "TOO_LARGE",
+        "题图超过大小限制。",
+    )?;
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    require(
+        matches!(
+            reader.format(),
+            Some(image::ImageFormat::Png | image::ImageFormat::Jpeg)
+        ),
+        "BAD_FILE",
+        "题图暂仅支持 JPEG 或 PNG。",
+    )?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    limits.max_image_width = Some(6000);
+    limits.max_image_height = Some(6000);
+    reader.limits(limits);
+    let mut img = reader
+        .decode()
+        .map_err(|_| err("BAD_FILE", "题图暂仅支持 JPEG 或 PNG。"))?;
+    if img.width().max(img.height()) > 1600 {
+        img = img.thumbnail(1600, 1600);
+    }
+    let mut png = Cursor::new(Vec::new());
+    img.write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|_| unknown())?;
+    require(
+        png.get_ref().len() <= 3 * 1024 * 1024,
+        "TOO_LARGE",
+        "题图过大。",
+    )?;
+    Ok(
+        json!({"mime":"image/png","width":img.width(),"height":img.height(),
+            "base64":base64::engine::general_purpose::STANDARD.encode(png.get_ref())}),
+    )
 }

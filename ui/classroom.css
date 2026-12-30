@@ -746,3 +746,37 @@ dialog:has(#geo-map) .error {
     height: clamp(128px, 21dvh, 235px);
   }
 }
+.cl-form-page {
+  margin: 8px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--quiet);
+  font-size: 14px;
+}
+.cl-scale {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(104px, 100%), 1fr));
+  gap: 8px;
+}
+.cl-scale .cl-opt label {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  font-size: 14px;
+  padding: 12px 7px;
+  text-align: center;
+}
+@media (max-width: 680px) {
+  .cl-scale {
+    grid-template-columns: 1fr;
+  }
+  .cl-scale .cl-opt label {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 12px 14px;
+    text-align: left;
+  }
+}

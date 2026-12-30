@@ -1,5 +1,6 @@
 //! The LAN listener exposes only /link endpoints. The QR includes a one-time grant and
 //! the certificate for this specific private IP. The phone never receives operator credentials.
+pub(crate) mod delivery;
 use crate::{ACCOUNT_HEADER, Account, App, account_header, fault, ok, response};
 use axum::{
     Json, Router,
@@ -182,6 +183,7 @@ async fn receive(
 }
 pub fn routes(core: Core) -> Router {
     Router::new()
+        .merge(delivery::peer_routes())
         .route("/link/enroll", post(enroll))
         .route("/link/pending", post(pending))
         .route("/link/unpair", post(drop_device))

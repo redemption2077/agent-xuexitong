@@ -200,9 +200,104 @@ impl Identity {
     }
 }
 
+/// Aggregate only coverage signals, never the state of nested tasks or grades.
+/// Some readers return a continuation even on the final page (notably next_before).
+pub(crate) fn incomplete_read(tool: &str, data: &Value) -> bool {
+    let positive = |key: &str| data[key].as_u64().is_some_and(|n| n > 0);
+    let errors = match &data["errors"] {
+        Value::Array(rows) => !rows.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+        _ => false,
+    };
+    if errors
+        || data["complete"] == false
+        || data["partial"] == true
+        || data["truncated"] == true
+        || [
+            "next_offset",
+            "next_page",
+            "next_cursor",
+            "next_course_offset",
+        ]
+        .iter()
+        .any(|key| !data[*key].is_null() && data[*key] != "")
+    {
+        return true;
+    }
+    match tool {
+        "exams" => positive("unparsed"),
+        "messages" => positive("undecoded") || data["page_full"] == true,
+        "message_search" => {
+            positive("undecoded") || positive("full_pages") || data["list_complete"] == false
+        }
+        "chats" | "chat_group" => positive("skipped") || data["list_complete"] == false,
+        "inbox" => positive("skipped"),
+        "discussion" => data["replies_complete"] == false,
+        "agenda" => data["conflicts_truncated"] == true,
+        "live_class" => !data["metadata_error"].is_null(),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn aggregate_coverage_is_independent_of_student_outcomes() {
+        for (tool, result) in [
+            (
+                "message_search",
+                json!({"items":[],"errors":[{"reason":"NETWORK"}]}),
+            ),
+            ("message_search", json!({"list_complete":false})),
+            ("message_search", json!({"undecoded":1})),
+            ("message_search", json!({"full_pages":1})),
+            (
+                "messages",
+                json!({"page_full":true,"items":[],"next_before":42}),
+            ),
+            (
+                "classroom",
+                json!({"complete":true,"errors":[{"course":"11:21"}]}),
+            ),
+            ("exams", json!({"unparsed":1})),
+            ("discussion", json!({"replies_complete":false})),
+            ("brief", json!({"errors":{"notices":"NETWORK"}})),
+            ("chat_group", json!({"next_page":2})),
+            ("notice_inbox", json!({"next_cursor":"more"})),
+            ("cloud_notes", json!({"partial":true})),
+            ("materials", json!({"truncated":true})),
+            (
+                "agenda",
+                json!({"complete":true,"conflicts_truncated":true}),
+            ),
+        ] {
+            assert!(incomplete_read(tool, &result), "{tool}");
+        }
+        for (tool, result) in [
+            (
+                "messages",
+                json!({"next_before":42,"page_full":false,"undecoded":0}),
+            ),
+            (
+                "message_search",
+                json!({"list_complete":true,"errors":[],"full_pages":0}),
+            ),
+            (
+                "learning_records",
+                json!({"items":[{"complete":false}],"complete":true}),
+            ),
+            (
+                "classroom",
+                json!({"items":[{"participated":null}],"errors":[],"next_offset":null}),
+            ),
+            ("exams", json!({"unparsed":0,"items":[{"score":null}]})),
+            ("brief", json!({"errors":{}})),
+            ("activities", json!([])),
+        ] {
+            assert!(!incomplete_read(tool, &result), "{tool}");
+        }
+    }
     #[test]
     fn secrets_are_removed_recursively() {
         let v = public(

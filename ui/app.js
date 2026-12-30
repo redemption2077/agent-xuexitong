@@ -1,8 +1,31 @@
+import { createScanUI } from './scan.js'
+import { createDeliveryUI } from './delivery.js'
+import { createInboxUI } from './inbox.js'
+import { createReviewUI } from './review.js'
+import { createProfileUI } from './profile.js'
+import { createShareUI } from './share.js'
+import { createAppearanceUI } from './appearance.js'
+import { createSearchUI } from './search.js'
+import { createSnapshotUI } from './snapshot.js'
+import { createForumUI } from './forum.js'
+import { createCommunityUI } from './community.js'
+import { createInsightsUI } from './insights.js'
+import { createCloudUI } from './cloud.js'
+import { createEnrollmentUI } from './enrollment.js'
+import { createPlannerUI } from './planner.js'
+import { createNotesUI } from './notes.js'
+import { createStudyUI } from './study.js'
+import { createMessagesUI } from './messages.js'
+import { createWorkUI } from './work.js'
+import { createOfflineUI } from './offline.js'
+import { createLibraryUI } from './library.js'
+import { createLiveClassUI } from './liveclass.js'
+import { createNoticesUI } from './notices.js'
 import { positionRequest } from './map.js'
 import { createClassroomUI } from './classroom.js'
 import { createExamUI } from './exams.js'
 import { createAccountsUI } from './accounts.js'
-// Agent Xuexitong. No third-party scripts, analytics, fonts or persistent course cache.
+// Agent Xuexitong. UI assets are bundled locally. No remote scripts, analytics or fonts.
 const $ = (s) => document.querySelector(s)
 const app = $('#app'),
   sheet = $('#sheet')
@@ -12,6 +35,19 @@ const esc = (v) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   )
 const path = {
+  snapshot: 'M3 4h18v16H3zM6 8h12M6 12h5m1 4h6',
+  appearance: 'M12 3V21M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18ZM15 8h2m-2 4h3m-3 4h2',
+  review: 'M4 3h13v8M4 3v18h9M8 8h6M8 12h3M15 17l3 3 4-6',
+  forum: 'M4 3h16v13H9l-5 4v-4H3V4ZM7 8h9M7 12h5',
+  community: 'M11 8a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM2 20v-2a6 6 0 0 1 12 0v2m1-15a3 3 0 0 1 0 6m2 2q5 1 5 7',
+  insights: 'M4 19V9m6 10V5m6 14v-6m5 6V7M2 21h20',
+  cloud: 'M5 18h14a4 4 0 0 0 0-8 7 7 0 0 0-14-1 4.5 4.5 0 0 0 0 9Z',
+  offline: 'M12 3v11m-4-4 4 4 4-4M4 14v6h16v-6',
+  study: 'M3 4h18v14H3zM8 21h8m-6-7V8l5 3-5 3Z',
+  notes: 'M5 3h14v18H5zM3 8h4m-4 5h4m-4 5h4m3-10h6m-6 5h4',
+  liveclass: 'M3 6h12v12H3zM15 10l6-4v12l-6-4',
+  library: 'M3 4h4v16H3zM7 4h5v16H7zM13 5l4-1 4 15-4 1zM3 8h9',
+  enrollment: 'M3 5h12M3 11h8M3 17h8m6-6v9m-4-4.5h8',
   account: 'M15 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm-10 13a7 7 0 0 1 14 0',
   batch: 'M3 6l2 2 4-4m3 2h9M3 13l2 2 4-4m3 2h9M3 20l2 2 4-4m3 2h9',
   classroom: 'M3 4h18v12H3ZM8 21l4-5 4 5M7 9h2l2-2 2 5 2-3h2',
@@ -69,11 +105,25 @@ const heroArt = `<svg class="art" viewBox="0 0 460 172" fill="none" preserveAspe
  <path d="m379 42-61 113" stroke="white" stroke-width="2" opacity=".55"/>
 </svg>`
 const pages = {
+  review: '错题本',
+  profile: '个人资料',
+  appearance: '外观与阅读',
+  snapshot: '课程快照',
+  insights: '我的学情',
+  forum: '课程讨论区',
+  community: '学习小组',
   classroom: '课堂',
   home: '今天',
   exam: '考试',
   book: '我的课程',
-  cal: '课程表',
+  cal: '日程与课表',
+  enrollment: '课程管理',
+  cloud: '个人云盘',
+  offline: '离线资料',
+  notes: '笔记与收藏',
+  library: '图书馆',
+  liveclass: '直播与回放',
+  study: '学习窗口',
   work: '作业',
   bell: '通知',
   file: '文件',
@@ -196,6 +246,7 @@ async function api(path, data = null, headers = {}, image = false) {
     throw new Error('服务密钥无效，请重新连接。')
   }
   if (!r.ok) throw new Error(r.status === 413 ? '文件或请求过大。' : '请求未通过校验，请核对连接与操作范围。')
+  if (image === 'response') return r
   if (image && r.headers.get('Content-Type')?.startsWith('image/')) return r.blob()
   const result = await r.json()
   if (!result.ok) {
@@ -206,7 +257,8 @@ async function api(path, data = null, headers = {}, image = false) {
   }
   return result.data
 }
-const globalTool = (name) => name === 'accounts' || name.startsWith('account_') || name.startsWith('batch_')
+const globalTool = (name) =>
+  name === 'guide' || name === 'accounts' || name.startsWith('account_') || name.startsWith('batch_')
 const call = (tool, args = {}, accountId = currentId()) =>
   api('tool/' + tool, accountId && !globalTool(tool) ? { ...args, account_id: accountId } : args)
 const available = (name) => state.info.tools.some((t) => t.name === name)
@@ -308,40 +360,78 @@ function navigation(key, small = false) {
     `${small ? '' : 'navbtn'} ${selected ? 'selected' : ''}`,
   )
 }
+const studyPages = ['home', 'book', 'classroom', 'cal', 'work', 'exam', 'insights', 'bell', 'message']
+const resourcePages = ['notes', 'file', 'library', 'liveclass', 'forum', 'community', 'review', 'snapshot']
+const workspacePages = ['batch', 'devices', 'agent', 'grid', 'appearance']
+function visiblePage(k) {
+  if (k === 'snapshot') return available('snapshot_status') && Boolean(snapshotUI.page)
+  const requires = {
+    message: 'chats',
+    batch: 'batch_read',
+    cloud: 'drive',
+    offline: 'offline_files',
+    study: 'window_list',
+  }
+  return !requires[k] || available(requires[k])
+}
 function more() {
+  const groups = [
+    ['学习', ['exam', 'cal', 'insights', 'bell', 'message', 'enrollment', 'study']],
+    ['资源', [...resourcePages, 'cloud', 'offline']],
+    ['协作与工具', [...workspacePages, 'account']],
+  ]
   modal(
     '更多',
-    ['exam', 'cal', 'bell', 'file', 'message', 'devices', 'agent', 'grid', 'batch', 'account']
-      .filter((k) => k !== 'batch' || available('batch_read'))
-      .filter((k) => k !== 'message' || available('chats'))
-      .map((k) => navigation(k))
+    groups
+      .map(
+        ([label, keys]) =>
+          `<section class="hub-group"><h3>${esc(label)}</h3><div class="hub-grid">${keys
+            .filter(visiblePage)
+            .map((k) => navigation(k))
+            .join('')}</div></section>`,
+      )
       .join(''),
   )
 }
 function frame() {
   const account = state.info.status.data?.account,
     who = state.info.status.data?.account_name || account?.name || '未登录'
-  const main = ['home', 'book', 'classroom', 'cal', 'work', 'exam', 'bell', 'file', 'message'].filter(
-    (k) => k !== 'message' || available('chats'),
-  )
+  const offset = $('.nav-sections')?.scrollTop ?? 0
+  const group = (list) =>
+    list
+      .filter(visiblePage)
+      .map((k) => navigation(k))
+      .join('')
   app.innerHTML = `<div class="layout"><aside class="sidebar">${brand}
-    ${main.map((k) => navigation(k)).join('')}<div class="section-title">协作与工具</div>
-    ${available('batch_read') ? navigation('batch') : ''}
-    ${['devices', 'agent', 'grid'].map((k) => navigation(k)).join('')}
-    <div class="space"></div>${item(`<span class="avatar">${esc([...who][0])}</span><span class="grow"><b>${esc(who)}</b><small>管理账户<span> · ${esc(account?.name === who ? account.school || '已登录' : account?.name || '未登录')}</span></small></span>${icon('next')}`, () => go('account'), 'who')}</aside>
+    <nav class="nav-sections" aria-label="主导航">${group(studyPages)}<div class="section-title">资源</div>
+    ${group(resourcePages)}<div class="section-title">协作与工具</div>${group(workspacePages)}</nav>
+    ${item(`<span class="avatar">${esc([...who][0])}</span><span class="grow"><b>${esc(who)}</b><small>管理账户<span> · ${esc(account?.name === who ? account.school || '已登录' : account?.name || '未登录')}</span></small></span>${icon('next')}`, () => go('account'), 'who')}</aside>
     <div class="workspace"><header class="bar"><h1>${pages[state.page]}</h1>${state.info.read_only ? pill(state.info.demo ? '只读演示' : '只读') : state.info.demo ? pill('离线演示') : ''}<div class="grow"></div>
     <button class="avatar ac-mobile" aria-label="管理账户 · ${esc(who)}" data-act="${act(() => go('account'))}">${esc([...who][0])}</button>
-    <button class="search" aria-label="搜索课程" data-act="${act(searchDialog)}">${icon('search')}<span>搜索课程</span><kbd>⌘ K</kbd></button>
+    <button class="search" aria-label="全局搜索" data-act="${act(searchDialog)}">${icon('search')}<span>搜索</span><kbd>⌘ K</kbd></button>
+    ${scanUI.open && !state.info.read_only ? item(icon('scan') + '<span class="ac-sr">扫一扫</span>', () => scanUI.open(), 'square') : ''}
     <button class="square" aria-label="刷新" data-act="${act(refresh)}">${icon('sync')}</button></header>
     <main class="page" id="content">${busy()}</main></div>
     <nav class="mobile-nav">${['home', 'book', 'classroom', 'work', 'more'].map((k) => navigation(k, true)).join('')}</nav></div>`
+  const nav = $('.nav-sections')
+  nav.scrollTop = offset
+  const chosen = nav.querySelector('.selected')
+  if (
+    chosen &&
+    (chosen.offsetTop - nav.offsetTop < nav.scrollTop ||
+      chosen.offsetTop - nav.offsetTop + chosen.offsetHeight > nav.scrollTop + nav.clientHeight)
+  )
+    chosen.scrollIntoView({ block: 'nearest' })
 }
 async function refresh() {
   classroomUI.refresh()
+  messagesUI.refresh?.()
   state.courses = null
   await boot()
 }
 async function go(page) {
+  if (state.page === 'notes' && (await notesUI.guard?.(page)) === false) return
+  if (state.page === 'message' && (await messagesUI.guard?.(page)) === false) return
   if (accountsUI.guard(page) || examUI.guard(page) || classroomUI.guard(page)) return
   close()
   actions.clear()
@@ -349,19 +439,39 @@ async function go(page) {
   const request = ++state.seq
   window.scrollTo(0, 0)
   const signed = state.info.status.data?.stored_session
-  if (!signed && !['devices', 'account', 'batch', 'agent', 'grid'].includes(page)) return signIn()
+  if (
+    !signed &&
+    !['devices', 'account', 'batch', 'agent', 'grid', 'library', 'enrollment', 'file', 'appearance'].includes(
+      page,
+    )
+  )
+    return signIn()
   frame()
   try {
     const f = {
       home,
+      insights: insightsUI.page,
+      snapshot: snapshotUI.page,
+      appearance: appearanceUI.page,
+      profile: profileUI.page,
+      review: reviewUI.page,
+      forum: forumUI.page,
+      community: communityUI.page,
       book: coursesView,
-      cal: calendar,
+      cal: plannerUI.page,
+      enrollment: enrollmentUI.page,
+      notes: notesUI.page,
+      cloud: cloudUI.page,
+      offline: offlineUI.page,
+      library: libraryUI.page,
+      liveclass: liveClassUI.page,
+      study: studyUI.page,
       work: assignments,
       exam: examUI.route,
       classroom: classroomUI.route,
-      bell: notices,
+      bell: noticesUI.page,
       file: files,
-      message: chats,
+      message: messagesUI.page,
       devices,
       agent,
       grid: toolsView,
@@ -372,9 +482,22 @@ async function go(page) {
     if (request === state.seq) $('#content').innerHTML = html
   } catch (e) {
     if (request !== state.seq) return
+    const local = state.info?.status?.data?.stored_session
+      ? [
+          ['snapshot_status', '课程快照', 'snapshot'],
+          ['offline_files', '离线资料', 'offline'],
+          ['notes', '本机笔记', 'notes'],
+          ['planner_events', '本机日程', 'cal'],
+        ]
+          .filter(([tool, , route]) => page !== route && available(tool))
+          .map(([, label, route]) =>
+            btn(label, () => (route === 'cal' ? plannerUI.openLocal() : go(route)), 'btn-outline', route),
+          )
+          .join('')
+      : ''
     $('#content').innerHTML = panel(
       '暂时无法读取',
-      `<div class="stack">${hint(e.message, 'error')}<div class="row">${btn('重新读取', () => go(page), 'btn-outline', 'sync')}${btn('账户设置', () => go('account'), 'subtle')}</div></div>`,
+      `<div class="stack">${hint(e.message, 'error')}<div class="row wrap">${btn('重新读取', () => go(page), 'btn-outline', 'sync')}${btn('账户设置', () => go('account'), 'subtle')}</div>${local ? '<div class="row wrap">' + local + '</div>' : ''}</div>`,
     )
   }
 }
@@ -395,6 +518,8 @@ async function boot() {
   if (!secret) return unlock()
   try {
     state.info = await api('info')
+    await appearanceUI.restore?.()
+    if (!state.info.companion_only) void plannerUI.syncAlerts?.()
     sessionStorage.setItem('axxt_key', secret)
     if (state.info.companion_only && !state.info.demo && !state.info.read_only) return companionOnly()
     await go(state.page)
@@ -406,8 +531,12 @@ async function boot() {
 function signIn() {
   app.innerHTML = `<main class="center"><div class="panel entry stack">${brand}<h1>连接你的学习通</h1>
    ${accountsUI.signIn()}
+   ${scanUI.open && !state.info.read_only ? btn('扫一扫', () => scanUI.open(), 'btn-outline', 'scan') : ''}
+   ${btn('课程广场', () => go('enrollment'), 'btn-outline', 'book')}
+   ${available('inbox') ? btn('待交文件', () => go('file'), 'btn-outline', 'inbox') : ''}
+   ${btn('浏览公开图书', () => go('library'), 'btn-outline', 'library')}
    ${!state.info.read_only && state.info.local ? btn('作为辅助设备', companionOnly, 'btn-outline', 'phone') : ''}
-   ${btn('查看 Agent 接入方式', () => go('agent'), 'subtle', 'agent')}</div></main>`
+   <div class="row wrap">${btn('外观与阅读', () => go('appearance'), 'subtle', 'appearance')}${btn('Agent 接入', () => go('agent'), 'subtle', 'agent')}</div></div></main>`
 }
 
 function beijing(date = new Date()) {
@@ -456,34 +585,21 @@ function dueList(data, max = 5) {
   if (!data) return empty('暂时无法读取作业')
   const more = data.next_offset != null
   const errors = (data.errors || []).filter((e) => e.reason !== 'OPEN_FORM_REQUIRED')
+  const rows = [...data.items, ...(data.group_tasks || [])]
   return (
-    `<div class="list">${data.items.slice(0, max).map(due).join('') || empty(data.complete ? '暂无待交作业' : '当前批次没有查到待交作业')}</div>` +
+    `<div class="list">${rows.slice(0, max).map(due).join('') || empty(data.complete ? '暂无待交作业' : '当前批次没有查到待交作业')}</div>` +
     (errors.length || more
       ? `<p class="bottom-note">${more ? '还有课程未读取。' : ''}${errors.length ? esc(errors.length) + ' 项需核对。' : ''}</p>`
       : '')
   )
 }
 function noticeList(rows) {
-  if (!rows.length) return empty('没有符合条件的通知')
-  return `<div class="list">${rows
-    .map((n) =>
-      item(
-        `<div class="row">${n.unread ? '<span class="unread"></span>' : ''}<h3 class="trunc">${esc(n.title || '无标题')}</h3></div>
-   <p class="trunc">${esc(n.body || '查看通知')}</p><small>${esc(n.sender)} · ${esc(n.time)}</small>`,
-        () =>
-          modal(
-            n.title || '通知',
-            `<small>${esc(n.sender)} · ${esc(n.time)}</small><p class="details">${esc(n.body)}</p>${(n.attachments || []).map((a) => line('file', a.title || '附件', a.kind, () => showResult('附件', a))).join('')}`,
-          ),
-        'notice',
-      ),
-    )
-    .join('')}</div>`
+  return noticesUI.list?.(rows) ?? empty('没有符合条件的通知')
 }
 function shortcuts() {
   return `<div class="quick">${[
-    ['cal', '查课表', () => go('cal')],
-    ['work', '查成绩', () => tool('grades')],
+    ['cal', '查课表', () => plannerUI.openWeek()],
+    ['insights', '查成绩', () => go('insights')],
     ['stats', '看进度', () => progress()],
     ['doc', '考试安排', () => go('exam')],
   ]
@@ -492,6 +608,7 @@ function shortcuts() {
 }
 async function home() {
   const r = await call('brief', { limit: 10 })
+  const reminders = (await plannerUI.home?.()) || ''
   const now = beijing()
   const welcome =
     now.hour < 6
@@ -506,18 +623,20 @@ async function home() {
   const who = state.info.status.data?.account?.name || '同学'
   const facts = []
   if (r.today) facts.push(`今天 ${r.today.lessons.length} 节课`)
-  if (r.homework) facts.push(`${r.homework.items.length} 份作业待处理`)
+  if (r.homework)
+    facts.push(`${r.homework.items.length + (r.homework.group_tasks?.length || 0)} 份作业待处理`)
   if (r.notices) facts.push(`${r.notices.length === 5 ? '5+' : r.notices.length} 条未读通知`)
   const errors = Object.keys(r.errors || {}).map(
     (k) => ({ today: '课表', notices: '通知', homework: '作业' })[k] || k,
   )
   return `<div class="deck"><div class="hero"><div><small>${esc(now.label)}</small><h1 class="trunc">${welcome}，${esc(who)}</h1><p>${facts.length ? facts.map((f) => '<span>' + esc(f) + '</span>').join('') : '请刷新以查看最新课程'}</p></div>${heroArt}</div>
   ${errors.length ? hint('暂时没查到' + errors.join('、') + '，以下是已读取的内容。') : ''}
+  ${reminders}
   <div class="cols"><div class="deck">
   ${panel(
     '今日课表',
     r.today ? classes(r.today.lessons) : empty('课表暂时不可用'),
-    next('整周课表', () => go('cal')),
+    next('整周课表', () => plannerUI.openWeek()),
   )}
   ${panel('常用功能', shortcuts())}</div>
   <div class="deck side">
@@ -549,41 +668,75 @@ function courseCards(rows) {
     .join('')}</div>`
 }
 async function coursesView() {
-  const rows = await courseList()
+  const rows = (await courseList()).filter((c) => !c.archived)
   return `<div class="deck"><div class="row between course-head"><span class="quiet">共 ${rows.length} 门课程</span>
-   <div class="row">${btn('查看进度', progress, 'btn-outline', 'stats')}${available('set_term') ? btn('选择本学期', () => selectTerm(rows), 'btn-outline', 'check') : ''}</div></div>
+   <div class="row wrap">${btn('课程管理', () => go('enrollment'), 'btn-outline', 'enrollment')}${available('window_list') ? btn('学习窗口', () => go('study'), 'btn-outline', 'study') : ''}${btn('查看进度', progress, 'btn-outline', 'stats')}${available('set_term') ? btn('选择本学期', () => selectTerm(state.courses), 'btn-outline', 'check') : ''}</div></div>
    ${rows.length ? courseCards(rows) : empty('账号下没有课程')}</div>`
 }
 function courseCard(c) {
   const list = [
     ['work', '课程作业', 'homework'],
+    ['work', '学习任务', 'study_plans', () => workUI.studyPlans(c)],
     ['book', '章节与任务点', 'chapters'],
+    ['stats', '课程图谱', 'course_graph', () => workUI.courseGraph(c)],
     ['file', '课程资料', 'materials'],
     ['bell', '课程公告', 'announcements'],
-    ['cal', '课堂活动', 'activities'],
+    ['classroom', '课堂活动', 'activities'],
     ['stats', '作业成绩', 'grades'],
+    ['insights', '课程学情', 'course_insights', () => insightsUI.forCourse(c)],
+    ['forum', '课程讨论区', 'course_forum', () => forumUI.forCourse(c)],
     ['doc', '错题集', 'mistakes'],
-    ['next', '打开课程窗口', 'prepare_window'],
+    ['review', '本机错题本', 'review_set', () => reviewUI.forCourse(c)],
+    ['work', 'AI 实践', 'ai_practice', () => workUI.aiPractice(c)],
+    ['liveclass', '直播与回放', 'live_classes', () => liveClassUI.forCourse(c)],
+    ['notes', '课程笔记与收藏', 'notes', () => notesUI.forCourse(c)],
+    ['enrollment', '课程信息与管理', 'course_info', () => enrollmentUI.details(c)],
+    ['study', '官方课程页', 'prepare_window', () => studyUI.courseWindow(c)],
   ]
   modal(
     c.name,
-    `<p class="quiet">${esc(c.teacher)} · ${esc(c.key)}</p><div class="list">${list
+    `<p class="quiet">${esc(c.teacher)} · ${esc(c.key)}</p>${context.shareAction({ kind: 'course', course: c.key })}<div class="list">${list
       .filter(([, , v]) => available(v))
-      .map(([ic, t, name], i) => line(ic, t, '', () => courseSection(c, name, t), i))
+      .map(([ic, t, name, fn], i) => line(ic, t, '', fn || (() => courseSection(c, name, t)), i))
       .join('')}</div>`,
+  )
+}
+async function openMaterial(key, folder, id) {
+  const d = modal('核对课程资料', busy())
+  const course = (await courseList()).find((c) => c.key === key)
+  if (!course) throw new Error('请重新核对课程。')
+  const r = await call('materials', { course: key, folder })
+  if (d !== state.dialog) return
+  const matches = r.items.filter((f) => f.id === id && f.folder === folder && !f.open_folder)
+  if (matches.length !== 1) throw new Error('资料已变化，请重新查找。')
+  return materialOptions(course, matches[0])
+}
+function materialOptions(c, file) {
+  const request = { course: c.key, folder: file.folder || '', file_id: file.id }
+  const download = () => offlineUI.download('download', request)
+  const share = context.shareAction({ kind: 'material', ...request })
+  if (!share && available('download')) return download()
+  modal(
+    file.name,
+    btn(c.name, () => courseSection(c, 'materials', '课程资料', { folder: request.folder }), 'text', 'back') +
+      '<p class="details">' +
+      esc(file.name) +
+      '</p><div class="row wrap">' +
+      share +
+      (available('download')
+        ? btn('下载到离线资料', download, 'btn', 'down')
+        : hint('当前服务只读，不能保存下载。')) +
+      '</div>',
   )
 }
 async function courseSection(c, name, title, more = {}) {
   if (name === 'activities') return classroomUI.forCourse(c)
+  if (['homework', 'grades', 'mistakes'].includes(name)) return workUI.courseSection(c, name, title, more)
   const n = modal(title, busy())
   const data = await call(name, { course: c.key, ...more })
   if (n !== state.dialog) return
   let html
-  if (name === 'homework')
-    html = data.items
-      .map((w, i) => line('doc', w.title, w.status, () => showWork({ ...w, course: c }), i))
-      .join('')
-  else if (name === 'materials')
+  if (name === 'materials')
     html = data.items
       .map((f, i) =>
         line(
@@ -591,9 +744,7 @@ async function courseSection(c, name, title, more = {}) {
           f.name,
           f.open_folder ? '文件夹' : '下载到运行主机',
           () =>
-            f.open_folder
-              ? courseSection(c, name, title, { folder: f.open_folder })
-              : follow('download', { course: c.key, folder: f.folder, file_id: f.id }, '下载结果'),
+            f.open_folder ? courseSection(c, name, title, { folder: f.open_folder }) : materialOptions(c, f),
           i,
         ),
       )
@@ -610,71 +761,31 @@ async function courseSection(c, name, title, more = {}) {
         ),
       )
       .join('')
-  else if (name === 'announcements')
-    html = data
-      .map(
-        (a) => `<div class="notice"><h3>${esc(a.label)}</h3><p class="details">${esc(a.content)}</p></div>`,
-      )
-      .join('')
+  else if (name === 'announcements') html = noticesUI.announcement(c, data)
   else return showResult(title, data)
   modal(
     title,
     btn(c.name, () => courseCard(c), 'text', 'back') +
-      `<div class="list">${html || empty('没有相关内容')}</div>`,
+      (data.warning ? hint(data.warning) : '') +
+      `<div class="list">${html || (data.warning ? '' : empty(data.empty === true ? '暂无章节' : '没有相关内容'))}</div>`,
   )
 }
-async function showTasks(c, ch) {
-  const n = modal(ch.title, busy())
-  const base = { course: c.key, chapter_id: ch.chapter_id }
-  const data = await call('tasks', base)
-  if (n !== state.dialog) return
-  const names = { passed: '已完成', pending: '待完成', optional: '选学', unknown: '待核实' }
-  modal(
-    ch.title,
-    `<div class="list">${
-      data.items
-        .map((t, i) =>
-          line(
-            'doc',
-            t.name,
-            t.kind + ' · ' + (names[t.state] || t.state),
-            () => {
-              const args = { ...base, job_id: t.job_id }
-              if (t.state !== 'pending') return showResult(t.name, t)
-              if (t.kind === 'quiz')
-                return modal(
-                  t.name,
-                  hint('打开测验可能记录开始时间。') + btn('打开测验', () => openQuestions('quiz', args)),
-                )
-              if (available('prepare_study')) return follow('prepare_study', args, '学习窗口')
-              return showResult(t.name, t)
-            },
-            i,
-          ),
-        )
-        .join('') || empty('暂无任务点')
-    }</div>`,
-  )
+function showTasks(c, ch) {
+  return studyUI.showTasks(c, ch)
 }
 async function searchDialog(name = '') {
-  if (typeof name !== 'string') name = ''
-  const n = modal('搜索课程', busy())
+  return searchUI.open(name)
+}
+async function selectMaterials() {
+  const d = modal('选择课程资料', busy())
   const rows = await courseList()
-  if (n !== state.dialog) return
-  sheet.querySelector('.body').innerHTML =
-    `<input type="search" placeholder="课程名称、教师或班号" aria-label="课程名称、教师或班号" id="find"><div class="list" id="matches"></div>`
-  const input = $('#find')
-  input.value = name
-  input.oninput = () => {
-    const q = input.value.toLowerCase()
-    $('#matches').innerHTML =
-      rows
-        .filter((c) => (c.name + c.key + c.teacher).toLowerCase().includes(q))
-        .map((c, i) => line('book', c.name, c.teacher + ' · ' + c.key, () => courseCard(c), i))
-        .join('') || empty('未找到课程')
-  }
-  input.oninput()
-  input.focus()
+  if (d !== state.dialog) return
+  return modal(
+    '选择课程资料',
+    rows
+      .map((c, i) => line('book', c.name, c.teacher, () => courseSection(c, 'materials', '课程资料'), i))
+      .join('') || empty('暂无课程'),
+  )
 }
 async function selectTerm(rows) {
   const n = modal('本学期范围', busy())
@@ -694,15 +805,8 @@ async function selectTerm(rows) {
     )}`,
   )
 }
-async function progress(offset = 0) {
-  if (typeof offset !== 'number') offset = 0
-  const n = modal('任务点进度', busy())
-  const p = await call('progress', { offset })
-  if (n !== state.dialog) return
-  modal(
-    '任务点进度',
-    `<div class="list">${p.items.map((r, i) => line('book', r.course.name, r.progress ? `已完成 ${r.progress.finished} / ${r.progress.total}` : '进度未知', () => courseSection(r.course, 'chapters', '课程章节'), i)).join('')}</div>${p.next_offset != null ? btn('下一批', () => progress(p.next_offset), 'btn-outline') : ''}`,
-  )
+function progress(offset = 0) {
+  return studyUI.progress(typeof offset === 'number' ? offset : 0)
 }
 async function calendar() {
   const w = await call('schedule', { week: state.tab })
@@ -716,20 +820,22 @@ async function calendar() {
     state.tab = n
     return go('cal')
   }
-  return `<div class="deck"><div class="row between wrap"><div class="row">${w.week > 1 ? btn('上周', () => switchWeek(w.week - 1), 'btn-outline', 'back') : ''}${btn('第 ' + w.week + ' 周', () => switchWeek(0), 'subtle')}${w.week < 36 ? btn('下周', () => switchWeek(w.week + 1), 'btn-outline', 'next') : ''}</div>${available('export_calendar') ? btn('导出日历', () => follow('export_calendar', {}, '日历文件'), 'btn-outline', 'down') : ''}</div>${days || empty('本周没有排课')}</div>`
+  return `<div class="deck"><div class="row between wrap"><div class="row">${w.week > 1 ? btn('上周', () => switchWeek(w.week - 1), 'btn-outline', 'back') : ''}${btn('第 ' + w.week + ' 周', () => switchWeek(0), 'subtle')}${w.week < (w.max_week || 36) ? btn('下周', () => switchWeek(w.week + 1), 'btn-outline', 'next') : ''}</div>${available('export_calendar') ? btn('导出日历', () => offlineUI.download('export_calendar', {}), 'btn-outline', 'down') : ''}</div>${days || empty('本周没有排课')}</div>`
 }
-async function notices() {
-  const data = await call('notices', { limit: 50 })
-  return panel('近期通知', noticeList(data), pill('最近 50 条', 'neutral'))
+function openGroupTask(course, row) {
+  return classroomUI.openActivity({
+    course,
+    id: row.activity_id,
+    title: row.title,
+    type_id: 35,
+    category: 'groups',
+    type_name: row.grouped ? '分组任务' : '课堂任务',
+    status: row.status,
+  })
 }
 function showWork(row) {
-  const args = { course: row.course.key, work_id: row.work_id }
-  modal(
-    row.title,
-    `<p>${esc(row.course.name)} · ${esc(row.status)} · #${esc(row.work_id)}</p>
-    ${row.deadline ? `<p class="quiet">截止于 ${esc(row.deadline.replace('T', ' '))}${row.year_estimated ? '（年份推算）' : ''}</p>` : ''}
-    ${available('assignment') ? btn('只看作业要求', () => openQuestions('assignment', args), 'btn-outline', 'doc') + hint('打开作答页后，平台可能记录开始时间。') + btn('进入作答页', () => openQuestions('assignment', { ...args, open_form: true })) : empty('只读服务未启用作答页')}`,
-  )
+  if (row?.activity_id && !row?.work_id) return openGroupTask(row.course, row)
+  return workUI.showWork(row)
 }
 async function assignments(offset = 0) {
   const r = await call('deadlines', { offset })
@@ -748,75 +854,9 @@ async function loadAssignments(offset) {
   const html = await assignments(offset)
   if (n === state.seq) $('#content').innerHTML = html
 }
-async function openQuestions(type, args) {
-  const n = modal('读取题目', busy())
-  try {
-    const form = await call(type, args)
-    if (n !== state.dialog) return
-    const base = { ...args }
-    delete base.open_form
-    const quiz = type === 'quiz'
-    const can = form.writable && available(quiz ? 'prepare_quiz' : 'prepare_homework')
-    const body = form.questions
-      .map((q, i) => {
-        let field = ''
-        if (can) {
-          if (q.type === 2)
-            field = Array.from(
-              { length: q.blanks },
-              (_, j) =>
-                `<input data-part="${i}" aria-label="第 ${i + 1} 题第 ${j + 1} 空" placeholder="第 ${j + 1} 空">`,
-            ).join('')
-          else if (q.type <= 3)
-            field = `<input data-answer="${i}" aria-label="第 ${i + 1} 题答案" placeholder="${['选项字母，例如 B', '选项字母，例如 AC', '', '对 或 错'][q.type]}">`
-          else
-            field = `<textarea data-answer="${i}" aria-label="第 ${i + 1} 题答案" placeholder="填写答案"></textarea>`
-        }
-        return `<div class="stack tight"><small>第 ${i + 1} 题 · ${esc(q.kind)}</small><h3 class="details">${esc(q.stem)}</h3>${q.options.map((x) => `<p>${esc(x)}</p>`).join('')}${field}</div>`
-      })
-      .join('')
-    const resources = form.resources
-      .map((a) =>
-        a.downloadable && !quiz
-          ? btn(
-              a.name,
-              () => follow('assignment_file', { ...args, ref: a.ref }, '下载结果'),
-              'btn-outline',
-              'down',
-            )
-          : esc(a.name),
-      )
-      .join('')
-    modal(
-      form.title,
-      body +
-        resources +
-        (form.issues || []).map((x) => hint(x)).join('') +
-        (can
-          ? `<footer>${quiz ? '' : btn('预览草稿', () => prepare('draft'), 'btn-outline')}${btn('预览提交', () => prepare('submit'))}</footer>`
-          : ''),
-    )
-    async function prepare(mode) {
-      const answers = {}
-      form.questions.forEach(
-        (q, i) =>
-          (answers[q.id] =
-            q.type === 2
-              ? [...sheet.querySelectorAll('[data-part="' + i + '"]')].map((e) => e.value)
-              : sheet.querySelector('[data-answer="' + i + '"]').value),
-      )
-      const data = await call(quiz ? 'prepare_quiz' : 'prepare_homework', {
-        ...base,
-        answers,
-        ...(quiz ? {} : { mode }),
-      })
-      showResult('确认内容', data)
-    }
-  } catch (e) {
-    if (n === state.dialog) modal('无法查看', hint(e.message, 'error'))
-  }
+function openQuestions(type, args) {
+  return workUI.openQuestions(type, args)
 }
-
 const fileHeader = (name) => ({
   'X-Axxt-File': btoa(String.fromCharCode(...new TextEncoder().encode(name)))
     .replaceAll('+', '-')
@@ -841,61 +881,20 @@ function pick(upload, kind = 'file') {
 }
 async function files() {
   const data = await call('inbox')
-  const controls = [
-    ['file', '课程资料', () => searchDialog()],
-    ['inbox', '个人云盘', () => drive()],
-    ['doc', '下载资料', () => tool('download')],
-  ]
-  const rows = data.files
-    .map((f, i) => line('doc', f.name, Math.ceil(f.bytes / 1024) + ' KiB', () => showResult('已暂存', f), i))
-    .join('')
-  const stage = () =>
-    pick(async (f) => {
-      const data = await api('stage', f, fileHeader(f.name))
-      toast('已暂存 ' + data.name)
-      await go('file')
-    })
+  const controls = !state.info.status.data?.stored_session
+    ? []
+    : [
+        ['file', '课程资料', () => selectMaterials()],
+        ['cloud', '个人云盘', () => go('cloud')],
+        ['offline', '离线资料', () => go('offline')],
+      ]
   return `<div class="deck"><div class="grid">${controls
     .filter((_, i) => i !== 2 || available('download'))
     .map(([ic, t, fn], i) =>
       item(`<div class="row">${badge(ic, i)}<h2 class="grow">${t}</h2>${icon('next')}</div>`, fn, 'course'),
     )
     .join('')}</div>
-    ${panel('待交文件', `<p class="quiet">你主动选择和手机回传的副本，只保存在当前运行主机。每份最多 50 MiB。</p><div class="list notice">${rows || empty('暂时没有文件')}</div>`, state.info.read_only ? '' : btn('添加文件', stage, 'btn', 'upload'))}</div>`
-}
-async function drive(folder = '') {
-  const n = modal('个人云盘', busy())
-  const r = await call('drive', { folder })
-  if (n !== state.dialog) return
-  modal(
-    '个人云盘',
-    `<div class="list">${r.items.map((f, i) => line(f.kind === 'folder' ? 'file' : 'doc', f.name, f.size || '文件夹', () => (f.kind === 'folder' ? drive(f.id) : follow('drive_download', { file_id: f.id, folder }, '下载结果')), i)).join('') || empty('目录为空')}</div>`,
-  )
-}
-async function chats() {
-  const data = await call('chats')
-  const rows = data.items
-    .map((c, i) =>
-      line(
-        'message',
-        c.name,
-        (c.group ? '群聊' : '私聊') + ' · ' + (c.unread || 0) + ' 条未读',
-        () => chat(c),
-        i,
-      ),
-    )
-    .join('')
-  return panel('会话', `<div class="list">${rows || empty('暂无会话')}</div>`)
-}
-async function chat(c) {
-  const n = modal(c.name, busy())
-  const r = await call('messages', { chat_id: c.id })
-  if (n !== state.dialog) return
-  modal(
-    c.name,
-    `<div class="list">${r.items.map((m) => `<div class="notice"><small>${m.mine ? '我' : esc(m.sender_id)}</small><p class="details">${esc(m.text || m.cards.map((c) => c.title).join(' · ') || '非文本消息')}</p></div>`).join('') || empty('没有新消息')}</div>
-     ${available('prepare_message') ? btn('准备消息', () => tool('prepare_message', { chat_id: c.id }), 'btn', 'message') : ''}`,
-  )
+    ${await inboxUI.panel(data)}</div>`
 }
 const labels = {
   scores: '依次填写各项整数分数',
@@ -975,7 +974,7 @@ const inputNames = {
 function tool(name, preset = {}) {
   const t = state.info.tools.find((v) => v.name === name)
   if (!t) return toast('此运行环境未提供该操作。')
-  if (globalTool(name)) return go(name.startsWith('batch_') ? 'batch' : 'account')
+  if (name !== 'guide' && globalTool(name)) return go(name.startsWith('batch_') ? 'batch' : 'account')
   if (name === 'login_qr' || name === 'login_poll') return accountsUI.login()
   if (name === 'logout') return accountsUI.logout()
   const fields = Object.entries(t.schema.properties).filter(([key]) => key !== 'account_id')
@@ -990,7 +989,7 @@ function tool(name, preset = {}) {
     else if (v.enum || k === 'kind')
       body += `<label>${label}<select ${attr}>${(v.enum || ['file', 'photo']).map((x) => `<option value="${esc(x)}" ${x === value ? 'selected' : ''}>${esc(k === 'direction' && x === 'next' ? '下一题' : inputNames[x] || x)}</option>`).join('')}</select></label>`
     else if (v.type === 'string' || v.type === 'integer')
-      body += `<label>${label}<input ${attr} type="${v.type === 'integer' ? 'number' : k === 'code' || k === 'qr_link' ? 'password' : 'text'}" value="${esc(value)}" autocomplete="off"></label>`
+      body += `<label>${label}<input ${attr} type="${v.type === 'integer' ? 'number' : k === 'code' || k === 'scan_ref' || k === 'qr_link' || (k === 'text' && ['scan', 'scan_matches', 'scan_invitation', 'prepare_scan_join', 'prepare_scan_lesson'].includes(name)) ? 'password' : 'text'}" value="${esc(value)}" autocomplete="off"></label>`
     else
       body += `<label>${label} · JSON<textarea ${attr}>${esc(typeof value === 'string' ? value : JSON.stringify(value))}</textarea></label>`
   }
@@ -1054,8 +1053,8 @@ function agent() {
   return `<div class="deck">
   ${panel(
     '连接自己的 AI Agent',
-    `<div class="stack"><p>把 MCP 服务加到你常用的 Agent。当前运行环境暴露 ${count} 个工具，客户端与 Agent 共用已登录的账号。</p>
-    <h3>本机 · stdio</h3><pre>[mcp_servers.xuexitong]\ncommand = "axxt"\nargs = ["mcp"]\n\n[mcp_servers.xuexitong.tools.ax_confirm]\napproval_mode = "prompt"</pre><p class="quiet">请将 axxt 替换为部署主机上的绝对路径。只读接入可设置 args = ["mcp", "--read-only"]。</p>
+    `<div class="stack"><p>把 MCP 服务加到你常用的 Agent。当前运行环境提供 ${count} 个操作，客户端与 Agent 共用已登录的账号。</p>
+    <h3>本机 · stdio</h3><pre>[mcp_servers.xuexitong]\ncommand = "axxt"\nargs = ["mcp"]\n\n[mcp_servers.xuexitong.tools.ax_confirm]\napproval_mode = "prompt"\n\n[mcp_servers.xuexitong.tools.ax_batch_confirm]\napproval_mode = "prompt"</pre><p class="quiet">请将 axxt 替换为部署主机上的绝对路径。只读接入可设置 args = ["mcp", "--read-only"]。</p><p class="quiet">工具较多时，在参数中加 <code>--compact</code>。用 <code>ax_guide</code> 按关键词找操作和参数，确认仍走单独入口。若宿主按工具设置权限，改用精简接入后请同时检查五个分类入口的权限。</p>
     ${state.info.embedded ? '' : `<h3>远程 · Streamable HTTP</h3><pre>${esc(location.origin)}/mcp</pre><p class="quiet">常驻服务用 axxt serve 启动。在主机终端运行 axxt access-key，作为 Bearer 密钥单独配置。外网访问需通过 HTTPS。</p>`}
     </div>`,
     pill('MCP'),
@@ -1117,10 +1116,12 @@ async function connected() {
   } catch (e) {
     body = hint(e.message, 'error')
   }
-  return panel(
-    '辅助设备',
-    `<div class="stack"><p class="details">${esc(r.name)} · ${esc(r.url)}</p>${body}<div class="row between">${btn('刷新请求', refresh, 'btn-outline', 'sync')}${btn('解除连接', forget, 'text')}</div></div>`,
-    pill('已配对', 'good'),
+  return (
+    panel(
+      '辅助设备',
+      `<div class="stack"><p class="details">${esc(r.name)} · ${esc(r.url)}</p>${body}<div class="row between">${btn('刷新请求', refresh, 'btn-outline', 'sync')}${btn('解除连接', forget, 'text')}</div></div>`,
+      pill('已配对', 'good'),
+    ) + (await deliveryUI.phone())
   )
 }
 function forget() {
@@ -1220,7 +1221,7 @@ function addDevice() {
   }
   modal(
     '配对辅助设备',
-    `<p class="quiet">配对端只能接收文件请求、回传本人选中的文件，无法操作课程或读取登录信息。</p>
+    `<p class="quiet">配对后可以双向传文件，或为指定活动回传一次定位。辅助设备无法操作课程或读取登录信息。</p>
    ${state.info.pair_host ? `<p class="details">${esc(state.info.pair_host)}</p>` : `<label>本机局域网地址与端口<input id="lan-ip" value="${esc(state.info.lan_hint || '')}" placeholder="192.168.1.20:6177"></label><small>生成后在此地址启用独立 HTTPS 配对服务，随主程序退出而停止。</small>`}
    ${btn('生成配对码', create, 'btn', 'scan')}`,
   )
@@ -1307,76 +1308,104 @@ async function devices() {
     .join('')
   return `<div class="deck">
    ${panel('已配对设备', `<div class="list">${list || empty('配对手机后，可向它请求一份文件或照片。')}</div>`, available('request_file') ? btn('添加设备', addDevice, 'btn', 'add') : '')}
+   ${!state.info.read_only ? await deliveryUI.host() : ''}
    ${requests.length ? panel('近期设备请求', `<div class="list">${history}</div>`, btn('刷新', refresh, 'text', 'sync')) : ''}
    ${!state.info.read_only && state.info.local && !state.info.demo ? (await connected()) + btn('仅作为辅助设备使用', companionOnly, 'btn-outline', 'phone') : ''}
   </div>`
 }
-const classroomUI = createClassroomUI({
+const context = {
   $,
-  act,
-  api,
-  call,
-  available,
+  app,
+  sheet,
   state,
-  go,
-  modal,
-  close,
   esc,
+  act,
   btn,
   item,
-  badge,
-  pill,
+  next,
+  line,
   hint,
-  busy,
   empty,
   panel,
-  toast,
-  courseList,
+  badge,
+  pill,
+  busy,
   icon,
+  pretty,
+  modal,
+  close,
+  toast,
+  explain,
+  call,
+  api,
+  available,
+  follow,
+  review,
+  showResult,
+  go,
+  refresh,
+  currentId,
+  courseList,
+  courseCard,
+  courseCards,
+  courseSection,
   pick,
   fileHeader,
-  follow,
-})
-const accountsUI = createAccountsUI({
-  $,
-  api,
-  call,
-  available,
-  state,
-  go,
-  modal,
-  close,
-  esc,
-  btn,
-  item,
-  badge,
-  pill,
-  hint,
-  busy,
-  empty,
-  panel,
-  toast,
-  icon,
-  follow,
-  currentId,
-})
-const examUI = createExamUI({
-  call,
-  available,
-  state,
-  go,
-  modal,
-  close,
-  esc,
-  btn,
-  item,
-  badge,
-  pill,
-  hint,
-  busy,
-  empty,
-  panel,
-  pretty,
-  toast,
-})
+  tool,
+  showTasks,
+  openQuestions,
+  showWork,
+  beijing,
+  calendar,
+  stage: (file) => api('stage', file, fileHeader(file.name)),
+  alertSettings: () => plannerUI.alertSettings(),
+  syncAlerts: () => plannerUI.syncAlerts(),
+  clearAlerts: () => plannerUI.clearAlerts(),
+  offlineDownload: (...a) => offlineUI.download(...a),
+  openActivity: (activity) => classroomUI.openActivity(activity),
+  examDetails: (exam) => examUI.details(exam),
+  openNotice: (notice) => noticesUI.open(notice),
+  openNote: (id) => notesUI.openById(id),
+  openOffline: (id) => offlineUI.openById(id),
+  openDriveFolder: (folder) => cloudUI.openFolder(folder),
+  openChat: (chatId) => messagesUI.openById(chatId),
+  materialsItem: openMaterial,
+  openGroup: (c, row) => openGroupTask(c, row),
+  saveReview: (material) => reviewUI.saveQuestion(material),
+  stageNotes: (...args) => shareUI.stage(...args),
+  shareAction: (...args) => shareUI.action?.(...args) || '',
+  scanBook: (id) => libraryUI.details(id),
+  scanClass: (row, fileOrText) => classroomUI.fromScan(row, fileOrText),
+  scanJoin: (plan) => enrollmentUI.reviewScan(plan),
+  liveDetail: (...a) => liveClassUI.detail(...a),
+  sharedLesson: (...a) => liveClassUI.sharedLesson(...a),
+  studyTask: (...a) => studyUI.studyTask(...a),
+  courseWindow: (...a) => studyUI.courseWindow(...a),
+}
+const reviewUI = createReviewUI(context)
+const appearanceUI = createAppearanceUI(context)
+const searchUI = createSearchUI(context)
+const snapshotUI = createSnapshotUI(context)
+const profileUI = createProfileUI(context)
+const shareUI = createShareUI(context)
+const insightsUI = createInsightsUI(context)
+const forumUI = createForumUI(context)
+const communityUI = createCommunityUI(context)
+const deliveryUI = createDeliveryUI(context)
+const scanUI = createScanUI(context)
+const inboxUI = createInboxUI(context)
+const classroomUI = createClassroomUI(context)
+const accountsUI = createAccountsUI(context)
+const examUI = createExamUI(context)
+const cloudUI = createCloudUI(context)
+const enrollmentUI = createEnrollmentUI(context)
+const plannerUI = createPlannerUI(context)
+const notesUI = createNotesUI(context)
+const studyUI = createStudyUI(context)
+const messagesUI = createMessagesUI(context)
+const workUI = createWorkUI(context)
+const offlineUI = createOfflineUI(context)
+const libraryUI = createLibraryUI(context)
+const liveClassUI = createLiveClassUI(context)
+const noticesUI = createNoticesUI(context)
 boot()

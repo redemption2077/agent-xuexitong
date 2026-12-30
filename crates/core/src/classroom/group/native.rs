@@ -20,12 +20,21 @@ impl Target {
         let text = data["text"].as_str().ok_or_else(bad)?;
         let steps: &[&str] = match data["op"].as_str() {
             Some("open") if text.is_empty() => &["open"],
-            Some("fill" | "submit") if data["answer_page"] == true => {
+            Some("join") if text.is_empty() => &["join_inspect", "join"],
+            Some("create") if text.is_empty() => {
+                &["create_inspect", "create_begin", "create_fill", "create"]
+            }
+            Some("draft" | "fill" | "submit") if data["answer_page"] == true => {
                 plain_input(text, 3000)?;
-                if data["op"] == "fill" {
-                    &["inspect", "fill", "check"]
-                } else {
-                    &["inspect", "fill", "check", "click"]
+                match (data["op"].as_str(), data["file"].is_null()) {
+                    (Some("draft"), true) => &["inspect", "fill", "check", "draft"],
+                    (Some("fill"), true) => &["inspect", "fill", "check"],
+                    (Some("fill"), false) => &["inspect", "fill", "check", "attach", "file_check"],
+                    (Some("submit"), true) => &["inspect", "fill", "check", "click"],
+                    (Some("submit"), false) => {
+                        &["inspect", "fill", "check", "attach", "file_check", "click"]
+                    }
+                    _ => return Err(bad()),
                 }
             }
             _ => return Err(bad()),
@@ -37,15 +46,20 @@ impl Target {
             "STALE",
             "任务地址、操作或有效期不符，请重新核对。",
         )?;
+        // The bridge remembers fingerprints, not file bytes or the answer.
+        let mut allowed = Vec::new();
+        for step in steps {
+            if *step == "attach" {
+                for piece in attachment::parts(data) {
+                    allowed.push(fingerprint(&controller::part(c, data, url, piece))?);
+                }
+            }
+            allowed.push(fingerprint(&controller::input(c, data, url, step))?);
+        }
         Ok(Self {
             url: expected.into(),
             deadline,
-            // Bind every allowed step to the exact account, task, membership and
-            // confirmed text without keeping that text in the window registry.
-            steps: steps
-                .iter()
-                .map(|step| fingerprint(&controller::input(c, data, url, step)))
-                .collect::<Result<_>>()?,
+            steps: allowed,
             next: 0,
         })
     }
@@ -366,6 +380,65 @@ mod tests {
             }
             let state=browser.eval("()=>[document.querySelector('textarea').value,window.count,!!window.fake,location.href]",Value::Null).unwrap();
             assert_eq!(state, json!([data["text"], 1, false, "about:blank"]));
+        }
+    }
+
+    #[test]
+    fn approved_mobile_steps_cover_file_draft_and_membership_without_replays() {
+        for (op, activity, choice, expected) in [
+            ("draft", "68", "", "draft_saved"),
+            ("submit", "68", "", "submitted"),
+            ("join", "72", "水彩组", "joined"),
+            ("create", "72", "晨曦组", "created"),
+        ] {
+            let (app, wire) = Core::simulated().unwrap();
+            let client = Client::connect(&app, false).unwrap();
+            let course = client.course("11:21").unwrap();
+            let snapshot = client.group_snapshot(&course, activity).unwrap();
+            let mut b = snapshot.data;
+            b["group_id"] = json!(snapshot.group_id);
+            b["op"] = json!(op);
+            b["text"] = json!(if choice.is_empty() {
+                "本人作答"
+            } else {
+                ""
+            });
+            b["deadline"] = json!(now() + 90);
+            if !choice.is_empty() {
+                b["team"] = team::target(&b, op, choice).unwrap();
+            }
+            if op == "submit" {
+                let document = vec![b'A'; crate::storage::BRIDGE_BLOCK * 2 + 1];
+                crate::storage::store(
+                    &app.paths().inbox().unwrap(),
+                    "作答.txt",
+                    document.as_slice(),
+                    document.len() as u64,
+                    None,
+                )
+                .unwrap();
+                b["file"] = attachment::describe(&client, "作答.txt").unwrap();
+                b = attachment::materialize(&client, &b).unwrap();
+                assert_eq!(attachment::parts(&b).len(), 3);
+            }
+            let url = client.group_url(&b).unwrap();
+            let mut target = Target::new(&client, &b, &url).unwrap();
+            let result = controller::run(&client, &b, &url, |input| {
+                let mut wrong = input.clone();
+                wrong["script"] = json!("unreviewed");
+                assert!(target.script(&wrong).is_err());
+                target.script(&input)?;
+                if !matches!(
+                    input["op"].as_str(),
+                    Some("inspect" | "join_inspect" | "create_inspect")
+                ) {
+                    assert!(target.script(&input).is_err());
+                }
+                wire.demo_group_button(&input)
+            })
+            .unwrap();
+            assert_eq!(result["phase"], expected);
+            assert_eq!(wire.writes.load(SeqCst), 1);
         }
     }
 }

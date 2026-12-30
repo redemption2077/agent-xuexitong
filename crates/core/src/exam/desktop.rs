@@ -20,6 +20,8 @@ use std::{
 use url::Url;
 
 const LIMIT: u64 = 2 * 1024 * 1024;
+// Only a command may contain a base64-encoded 5 MiB photo. Replies retain the smaller cap.
+const COMMAND_LIMIT: u64 = 8 * 1024 * 1024;
 impl Engine for &mut Browser {
     fn run_page(&mut self, input: Value) -> Result {
         self.eval(super::controller::DRIVER, input)
@@ -66,20 +68,20 @@ impl Drop for Cleanup {
     }
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(socket: &UnixStream) -> Result<T> {
+fn read_json<T: serde::de::DeserializeOwned>(socket: &UnixStream, limit: u64) -> Result<T> {
     let mut bytes = vec![];
-    socket.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    socket.take(limit + 1).read_to_end(&mut bytes)?;
     require(
-        bytes.len() as u64 <= LIMIT,
+        bytes.len() as u64 <= limit,
         "TOO_LARGE",
         "试卷内容过大，请直接核对官方窗口。",
     )?;
     serde_json::from_slice(&bytes).map_err(|_| err("EXAM_IO", "未能取得考试窗口响应。"))
 }
-fn send(socket: &mut UnixStream, data: &impl Serialize) -> Result<()> {
+fn send(socket: &mut UnixStream, data: &impl Serialize, limit: u64) -> Result<()> {
     let body = serde_json::to_vec(data).map_err(|_| bad())?;
     require(
-        body.len() as u64 <= LIMIT,
+        body.len() as u64 <= limit,
         "TOO_LARGE",
         "试卷或答案超出大小限制。",
     )?;
@@ -103,8 +105,8 @@ fn rpc(c: &Client<'_>, key: &str, cmd: &Call) -> Result {
     let mut stream = UnixStream::connect(socket_path(c, key)?).map_err(|_| no_window())?;
     stream.set_read_timeout(Some(Duration::from_secs(160)))?;
     stream.set_write_timeout(Some(Duration::from_secs(4)))?;
-    send(&mut stream, cmd)?;
-    let mut reply: Value = read_json(&stream)?;
+    send(&mut stream, cmd, COMMAND_LIMIT)?;
+    let mut reply: Value = read_json(&stream, LIMIT)?;
     if reply["ok"] != true {
         return Err(match reply["code"].as_str() {
             Some("STALE") => err("STALE", "考试页面已变化。"),
@@ -188,6 +190,7 @@ pub(crate) fn serve(
         key: string(&entry["exam_key"]),
         id: id.into(),
         owner: c.who.uid.clone(),
+        review_only: entry["review_only"] == true,
         bound: None,
     };
     let mut heartbeat = Instant::now();
@@ -233,14 +236,14 @@ pub(crate) fn serve(
             Ok((mut socket, _)) => {
                 socket.set_read_timeout(Some(Duration::from_secs(3)))?;
                 socket.set_write_timeout(Some(Duration::from_secs(3)))?;
-                let reply = match read_json::<Call>(&socket).and_then(|op| {
+                let reply = match read_json::<Call>(&socket, COMMAND_LIMIT).and_then(|op| {
                     c.verify_generation()?;
                     tab.handle(&c.scope, op)
                 }) {
                     Ok(value) => json!({"ok":true,"value":value}),
                     Err(e) => json!({"ok":false,"code":e.code}),
                 };
-                let _ = send(&mut socket, &reply);
+                let _ = send(&mut socket, &reply, LIMIT);
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(65))
@@ -381,3 +384,6 @@ mod tests {
         assert_eq!(b.eval(&script, args).unwrap()["page"]["phase"], "closed");
     }
 }
+#[cfg(test)]
+#[path = "review_browser_tests.rs"]
+mod review_browser_tests;

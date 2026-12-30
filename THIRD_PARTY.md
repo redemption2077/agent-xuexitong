@@ -54,3 +54,14 @@
 ## 工具链
 
 MCP 使用 [官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。HTTP、HTML、SQLite 和移动端桥接等直接依赖见各 crate 的 Cargo.toml，完整版本见 [Cargo.lock](Cargo.lock)。这些依赖具有各自的许可证。Apple、Android 和浏览器系统组件不随源码再分发。
+
+## 学生客户端扩展
+
+各模块的文档列出所依据的学生手册、公开页面、协议参考项目与可核对的版本。上游各自保留原作者与许可证。仓库顶层 MIT 许可仅适用于本项目原创部分。
+
+- [课程与公开课程广场](docs/ENROLLMENT.md)、[学习窗口](docs/STUDY.md)、[学习任务及课程图谱](docs/LEARNING_PLANS.md)、[直播、同步课堂与速课](docs/LIVECLASS.md)、[课堂表单](docs/CLASS_FORMS.md)、[扫码](docs/SCAN.md)。
+- [作业和互评](docs/COURSEWORK.md)、[考试](docs/EXAMS.md)、[本机错题本](docs/REVIEW_SET.md)、[学情](docs/INSIGHTS.md)。
+- [课程讨论区](docs/FORUM.md)、[学习小组](docs/COMMUNITY.md)、[消息](docs/MESSAGES.md)、[通知](docs/NOTICES.md)。
+- [云盘](docs/CLOUD.md)、[笔记](docs/NOTES.md)、[摘录](docs/SHARE.md)、[离线阅读](docs/OFFLINE.md)、[图书和讲座](docs/LIBRARY.md)。
+
+内置 Mozilla [PDF.js 6.5.438](https://github.com/mozilla/pdf.js) 的浏览器脚本和 worker，遵循 [Apache-2.0](licenses/pdfjs.txt)。文件来源和版本校验见离线阅读文档。ZIP 与 XML 读取使用 zip-rs 和 roxmltree，许可证汇总在 [Rust 依赖清单](licenses/RUST-DEPENDENCIES.txt)。课程广场离线演示中的无声介绍短片由 [本地绘制脚本](scripts/render-demo-trailer.cjs) 生成。

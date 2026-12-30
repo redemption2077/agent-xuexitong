@@ -1,5 +1,19 @@
 //! Offline teaching lab. All responses are synthetic; this wire cannot connect to a host.
 mod classroom;
+mod cloud;
+mod community;
+mod coursework;
+mod enrollment;
+mod enrollment_public;
+mod forum;
+mod insights;
+mod library;
+mod liveclass;
+mod notes;
+mod notices;
+mod plans;
+mod profile;
+mod study;
 use crate::{
     Core,
     common::*,
@@ -30,6 +44,8 @@ pub(crate) struct Campus {
     name: String,
     profiles: Mutex<HashMap<String, Arc<Campus>>>,
     pub submitted: AtomicBool,
+    pub study_passed: AtomicBool,
+    forum: forum::Lab,
     pub writes: AtomicUsize,
     pub change: AtomicBool,
     pub timeout: AtomicBool,
@@ -37,7 +53,15 @@ pub(crate) struct Campus {
     pub bad_feed: AtomicBool,
     pub wrong_id: AtomicBool,
     pub classroom: classroom::Lab,
+    im: crate::messages::demo::Model,
+    cloud: cloud::Lab,
+    pub enrollment: Mutex<enrollment::Lab>,
+    pub profile: Mutex<profile::Lab>,
+    notes: notes::Lab,
+    community: community::Lab,
+    notices: notices::Lab,
     quiz: AtomicBool,
+    coursework: coursework::Lab,
 }
 impl Campus {
     fn new(dir: Arc<tempfile::TempDir>, root: PathBuf, uid: u32, name: String) -> Self {
@@ -48,6 +72,8 @@ impl Campus {
             name,
             profiles: Mutex::new(HashMap::new()),
             submitted: false.into(),
+            study_passed: false.into(),
+            forum: forum::Lab::default(),
             writes: 0.into(),
             change: false.into(),
             timeout: false.into(),
@@ -55,7 +81,15 @@ impl Campus {
             bad_feed: false.into(),
             wrong_id: false.into(),
             classroom: classroom::Lab::default(),
+            im: crate::messages::demo::Model::default(),
+            cloud: cloud::Lab::default(),
+            enrollment: Mutex::default(),
+            profile: Mutex::default(),
+            notes: notes::Lab::default(),
+            community: community::Lab::default(),
+            notices: notices::Lab::default(),
             quiz: false.into(),
+            coursework: coursework::Lab::default(),
         }
     }
     fn seed(&self, core: &Core) -> Result<()> {
@@ -126,26 +160,6 @@ fn redirect(location: &str) -> Result<Stream> {
     );
     Ok(reply)
 }
-fn form(quiz: bool, changed: bool) -> String {
-    let q = if changed {
-        "题目已经改变"
-    } else {
-        "下列哪一种颜色属于冷色？"
-    };
-    let action = if quiz { "?jobid=task2" } else { "" };
-    format!(
-        r#"<form id="form1" action="/mooc-ans/work/addStudentWorkNewWeb{action}">
-    <input type="hidden" id="enc_work" value="demo-opaque">
-    <input type="hidden" id="totalQuestionNum" value="two">
-    <input type="hidden" id="workAnswerId" value="9">
-    <div class="questionLi" data="41"><h3 class="mark_name">{q}</h3>
-    <input type="hidden" id="answertype41" value="0">
-    <ul class="qtDetail"><li>A. 橙色</li><li>B. 蓝色</li></ul></div>
-    <div class="questionLi" data="42"><h3 class="mark_name">用两句话描述你会如何搭配画面中的冷暖色。</h3>
-    <input type="hidden" id="answertype42" value="4"></div>
-    <script>imageUrl = ServerHost.uploadDomain + "/ueditorupload/upload?t=demo"</script></form>"#
-    )
-}
 fn timetable() -> Value {
     let day = crate::schedule::beijing().date();
     let monday = day
@@ -162,6 +176,9 @@ fn timetable() -> Value {
             {"name":"高等数学","teacherName":"陈老师","location":"教学楼 105","dayOfWeek":day.weekday().number_from_monday(),"beginNumber":4,"length":2}]}})
 }
 impl Wire for Campus {
+    fn demo_im_step(&self, input: &Value) -> Result {
+        self.im.step(self, self.uid, input)
+    }
     fn for_account(&self, id: &str) -> Result<Override> {
         if matches!(id, "" | "primary") {
             return Ok(None);
@@ -197,8 +214,78 @@ impl Wire for Campus {
     fn demo_group_button(&self, input: &Value) -> Result {
         self.classroom.group_button(self, input)
     }
+    fn demo_notice_action(&self, input: &Value) -> Result {
+        self.notices.step(self, input)
+    }
     fn exchange(&self, req: Request) -> Result<Stream> {
         let url = req.url();
+        if forum::handles(&req) {
+            return self.forum.exchange(self, &req);
+        }
+        if matches!(
+            url.host_str(),
+            Some("photo.chaoxing.com" | "useryd.chaoxing.com")
+        ) || (url.host_str() == Some("learn.chaoxing.com")
+            && matches!(
+                url.path(),
+                "/apis/user/updateUser"
+                    | "/apis/user/uploadhead"
+                    | "/apis/user/getUserRights"
+                    | "/apis/user/updateUserRights"
+            ))
+        {
+            return self.profile.lock().map_err(|_| bad())?.exchange(self, req);
+        }
+        if matches!(
+            (url.host_str(), url.path()),
+            (Some("stat2-ans.chaoxing.com"), "/study-knowledge/index")
+                | (Some("mobilelearn.chaoxing.com"), "/v2/apis/active/getData")
+                | (
+                    Some("mooc2-ans.chaoxing.com"),
+                    "/mooc2-ans/coursetopic/topicdetailsmiddle"
+                )
+                | (Some("task.chaoxing.com"), _)
+        ) {
+            return plans::exchange(self, &req);
+        }
+        if url.host_str() == Some("stat2-ans.chaoxing.com") {
+            return insights::exchange(self, &req);
+        }
+        if matches!(
+            url.host_str(),
+            Some(
+                "a1-vip6.easemob.com"
+                    | "a3-vip6.easemob.com"
+                    | "im.chaoxing.com"
+                    | "contactsyd.chaoxing.com"
+                    | "structureyd.chaoxing.com"
+            )
+        ) || url.path() == "/apis/user/getUserImToken"
+            || url.path().starts_with("/apis/im/")
+        {
+            return self.im.exchange(self, self.uid, &req);
+        }
+        if matches!(
+            url.host_str(),
+            Some("www.xueyinonline.com" | "xxk.chaoxing.com")
+        ) {
+            return enrollment_public::lookup(&req);
+        }
+        if url.host_str() == Some("book.chaoxing.com") {
+            return library::exchange(&req);
+        }
+        if url.host_str() == Some("ssvideo.superlib.com") {
+            return library::lectures(&req);
+        }
+        if matches!(
+            url.host_str(),
+            Some("groupyd.chaoxing.com" | "groupyd2.chaoxing.com")
+        ) {
+            return self.community.exchange(self, &req);
+        }
+        if url.host_str() == Some("noteyd.chaoxing.com") {
+            return self.notes.exchange(self, &req);
+        }
         let path = url.path();
         let arg = |k: &str| {
             url.query_pairs()
@@ -206,54 +293,42 @@ impl Wire for Campus {
                 .map(|(_, v)| v.into_owned())
                 .unwrap_or_default()
         };
-        let course = arg("courseId");
         let today = crate::schedule::beijing().date();
         let tomorrow = today.next_day().unwrap();
         let reply=match path{
-            "/mooc/accountManage"=>format!("<div id='uid'>{}</div><span id='messageName'>{}</span><ul id='messageFid'><li>示例学院</li></ul>",if self.wrong_id.load(SeqCst){999}else{self.uid},self.name),
-            "/mooc2-ans/visit/courselistdata"=>["色彩与构成","现代文学选读","高等数学","计算机基础","设计史","大学英语"].iter().zip(["林老师","沈老师","陈老师","胡老师","李老师","张老师"]).enumerate().map(|(i,(name,teacher))|format!(r#"<a href="/visit/stucoursemiddle?courseid={}&clazzid={}&cpi=300"><span class="course-name" title="{name}"></span><p class="line2 color3" title="{teacher}"></p></a>"#,11+i,21+i)).collect(),
+            "/mooc/accountManage"=>profile::page(self),
+            "/mooc2-ans/visit/courselistdata"|"/mooc2-ans/mycourse/stu-job-info"|"/mycourse/backclazzdata"|"/addcourse/pcqrcodemiddleview"|
+            "/mooc-ans/teachingClassPhoneManage/phone/participateCls"|"/mycourse/moveTop"|"/mycourse/leftSlip"|
+            "/mycourse/batchMove"|"/mycourse/createCataLog"|"/mycourse/cataLogReName"=>
+                return self.enrollment.lock().map_err(|_|bad())?.exchange(self,&req),
             "/visit/stucoursemiddle"=>r#"<input id="workEnc" value="demo"><input id="enc" value="demo"><input id="openc" value="demo">"#.into(),
             "/pc/curriculum/getMyLessons"=>timetable().to_string(),
             "/pc/notice/getNoticeList" if self.bad_feed.load(SeqCst)=>return Err(unknown()),
-            "/pc/notice/getNoticeList"=>json!({"status":true,"notices":{"lastPage":true,"list":[
-                {"title":"写生课地点调整","isread":"0","content":"本周写生课改在艺术楼 301，请自备水彩纸。","createrName":"林老师","sendTime":format!("{today} 09:40")},
-                {"title":"读书会选篇已发布","isread":"0","content":"请在课程资料中查看讨论篇目。","createrName":"沈老师","sendTime":format!("{today} 08:30")},
-                {"title":"期末复习提纲","isread":"1","content":"复习提纲已上传。","createrName":"陈老师","sendTime":format!("{today} 08:10")}]}}).to_string(),
+            "/pc/notice/getNoticeList"=>return self.notices.list(self,&req),
+            "/download/downloadFileV2" if arg("demo")=="notice"=>return Ok(notices::Lab::file()),
             "/mooc2-ans/mycourse/coursenotices"=>r#"<ul class=course-details><li><span class=label>课程公告：</span><div class=right-box>本周请准备一份小组练习。</div></li></ul>"#.into(),
             "/mooc2-ans/wrongque/page"=>format!(r#"<input id="stuId" value="{}">"#,self.uid),
             "/mooc2-ans/wrongque/data"=>r#"<div class="wrong-item"><b class="type">判断</b><p class="stem">蓝色通常属于冷色。</p><span class="answer">对</span></div>"#.into(),
             "/exam-ans/exam/test/examcode/examlist"=>{
                 let done=self.root.join("demo-exam-completed").is_file();
                 let response=if done{"已交卷"}else{"未答"};
-                format!(r#"<table><tr class="dataTr"><td>1</td><td>色彩基础 · 单元练习</td><td>{today} 00:00 至 {tomorrow} 23:59</td><td>60</td><td>进行中</td><td>{response}</td><td>—</td><td>在线</td></tr></table>"#)
+                let review=if done{"<button>查看试卷</button>"}else{""};
+                let grade=crate::storage::read_private(&self.root.join("demo-exam-completed"),64).ok()
+                    .and_then(|bytes|String::from_utf8(bytes).ok()).unwrap_or_else(||"—".into());
+                let grade=html_escape::encode_text(&grade);
+                format!(r#"<table><tr class="dataTr"><td>1</td><td>色彩基础 · 单元练习</td><td>{today} 00:00 至 {tomorrow} 23:59</td><td>60</td><td>进行中</td><td>{response}</td><td>{grade}</td><td>在线</td><td>{review}</td></tr></table>"#)
             },
-            "/mooc2/work/list"=>{
-                let status=if self.submitted.load(SeqCst) && course=="11" {"待批阅"}else{"未交"};
-                let (name,wid)=match course.as_str(){"11"=>("冷暖色对比练习","81"),"12"=>("短篇小说读书札记","82"),"13"=>("函数与极限 · 第三次作业","83"),_=>return Ok(stream("<p>暂无作业</p>"))};
-                format!(r#"<ul><li onclick="goTask(this);" data="/mooc2/work/{}?workId={wid}&amp;answerId=9&amp;courseId={course}&amp;classId={}"><p class="overHidden2 fl">{name}</p><p class="status fl">{status}</p></li></ul>"#,if course=="11"{"dowork"}else{"task"},arg("classId"))
-            }
-            "/mooc2/work/task"=>format!("作业详情 课程作业 题量：1 满分：100 作答时间：{today} 08:00 至 {} 20:00",if arg("workId")=="82"{today}else{tomorrow}),
-            "/mooc2/work/dowork"=>form(false,self.change.load(SeqCst)),
-            "/mooc2-ans/mycourse/studentcourse"=>r#"<p>已完成任务点：6 / 10</p><div class="chapter_item" id="cur101"><span class="chapterNumber">1</span><span class="articlename">色彩基础</span></div>"#.into(),
-            "/mooc-ans/knowledge/cards"=>format!("mArg={};",json!({"defaults":{"knowledgeid":"101","courseid":arg("courseid"),"clazzId":arg("clazzid")},"attachments":[
-                {"jobid":"task1","type":"video","job":true,"attDuration":380,"property":{"name":"光与色彩"}},
-                {"jobid":"task2","type":"work","job":true,"isPassed":self.quiz.load(SeqCst),"property":{"name":"单元练习","workid":"22"}}]})),
-            "/mooc-ans/api/work"=>return redirect("/mooc-ans/work/doHomeWorkNew?workId=22&workAnswerId=9"),
-            "/mooc-ans/work/doHomeWorkNew"=>form(true,self.change.load(SeqCst)),
-            "/mooc-ans/work/addStudentWorkNewWeb"=>{
-                self.writes.fetch_add(1,SeqCst);
-                let body=req.body().and_then(|r|r.as_bytes()).ok_or_else(unknown)?;
-                let f=url::form_urlencoded::parse(body).collect::<std::collections::BTreeMap<_,_>>();
-                require(f.contains_key("answer41")&&f.contains_key("answer42")&&f.contains_key("pyFlag"),"BAD_FORM","缺少必需的作答字段。")?;
-                if !self.unconfirmed.load(SeqCst){match f["pyFlag"].as_ref(){"3"=>self.submitted.store(true,SeqCst),""=>self.quiz.store(true,SeqCst),"1"=>{},_=>return Err(bad())}}
-                if self.timeout.load(SeqCst){return Err(err("NETWORK","模拟请求超时。"));}
-                "success".into()
-            }
-            "/upload-ans/ueditorupload/attachment"|"/upload-ans/ueditorupload/upload"=>json!({"state":"SUCCESS","url":"/demo/uploaded.pdf"}).to_string(),
+            "/mooc2/work/list"|"/mooc2/work/task"|"/mooc2/work/dowork"|"/mooc2/work/view"|"/mooc2/work/eval-list"|
+            "/mooc-ans/api/work"|"/mooc-ans/work/doHomeWorkNew"|"/mooc-ans/work/view"|"/mooc-ans/work/addStudentWorkNewWeb"|
+            "/mooc-ans/work/task-list"|"/mooc-ans/work/phone/eval-list"|"/mooc-ans/work/phone/evalMark"|
+            "/mooc-ans/work/phone/evalMark-submit"|"/download/work-notes"=>return self.coursework.request(self,&req),
+            "/mooc2-ans/mycourse/studentcourse"=>self.study_tree(&arg("courseid")),
+            "/mooc-ans/knowledge/cards"=>self.study_cards(arg)?,
+            "/ananas/live/liveinfo"=>self.live_detail(&req)?,
+            "/upload-ans/ueditorupload/attachment"|"/upload-ans/ueditorupload/upload"=>json!({"state":"SUCCESS","url":"https://d0.cldisk.com/download/demo-uploaded"}).to_string(),
             "/mooc2-ans/coursedata/stu-datalist"=>r#"<dt onclick="toOpen('课程讲义.txt','txt',87,'x', 'x','x',1,1,'x','demo',false)">"#.into(),
-            "/pcuserpan/index"=>format!(r#"const encstr = "abc"; const rootdir = "5"; const currentPuid = "{}";"#,self.uid),
-            "/opt/listres"=>json!({"totalCount":2,"list":[{"id":92,"name":"现场.jpg","isfile":1,"filesize":80,"objectId":"class-photo"}, {"id":91,"name":"练习.txt","isfile":1,"filesize":5,"encryptedId":"mock"}]}).to_string(),
-            "/download/downloadFileV2"|"/coursedata/downloadData"=>"hello".into(),
+            "/coursedata/downloadData"=>"hello".into(),
+            _ if url.host_str()==Some("pan-yz.chaoxing.com") && !matches!(path,"/api/token/uservalid"|"/upload") => return self.cloud.exchange(self, req),
             _=>return self.classroom.exchange(self,&req)
         };
         Ok(stream(reply))

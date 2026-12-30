@@ -24,7 +24,7 @@ mkdir -p "$app/licenses"
 cp licenses/*.txt "$app/licenses/"
 swift apps/apple/Icon.swift ios "$app"
 xcrun --sdk "$sdk" swiftc -swift-version 5 -parse-as-library -file-prefix-map "$HOME=/build" -O -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" -target "$target" \
-  -import-objc-header apps/ios/Bridge.h apps/ios/App.swift apps/ios/ExamPane.swift apps/apple/Position.swift "$target_dir/$rust/release/libaxxt_mobile.a" \
+  -import-objc-header apps/ios/Bridge.h apps/ios/App.swift apps/ios/SignInPane.swift apps/ios/ExamPane.swift apps/ios/OfficialPage.swift apps/apple/Position.swift apps/apple/OfflineFiles.swift apps/apple/LocalAlerts.swift -framework UserNotifications "$target_dir/$rust/release/libaxxt_mobile.a" \
   -framework Security -framework SystemConfiguration -framework UIKit -framework CoreLocation -framework WebKit -o "$app/AgentXuexitong"
 xcrun strip -S -x "$app/AgentXuexitong"
 if [ "$mode" = simulator ]; then

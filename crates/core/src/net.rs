@@ -17,6 +17,9 @@ use std::{
     time::Duration,
 };
 use url::Url;
+pub(crate) mod im;
+mod profile;
+mod public;
 
 pub(crate) const AUTH: &str = "https://passport2.chaoxing.com";
 pub(crate) const BASE: &str = "https://i.chaoxing.com/base";
@@ -34,12 +37,21 @@ const APP: &[&str] = &[
     "mooc2-ans.chaoxing.com",
     "kb.chaoxing.com",
     "mobilelearn.chaoxing.com",
+    "task.chaoxing.com",
     "groupweb.chaoxing.com",
+    "groupyd.chaoxing.com",
+    "groupyd2.chaoxing.com",
     "notice.chaoxing.com",
+    "noteyd.chaoxing.com",
+    "stat2-ans.chaoxing.com",
     "learn.chaoxing.com",
+    "useryd.chaoxing.com",
     "pan-yz.cldisk.com",
     "pan-yz.chaoxing.com",
     "fe.chaoxing.com",
+    "im.chaoxing.com",
+    "contactsyd.chaoxing.com",
+    "structureyd.chaoxing.com",
 ];
 const CDN: &[&str] = &[
     ".cldisk.com",
@@ -65,6 +77,7 @@ pub(crate) fn safe(raw: &str, cdn: bool) -> Result<Url> {
         || !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
+        || !profile::allowed(&url, cdn)
         || !(APP.contains(&host) || (cdn && CDN.iter().any(|s| host.ends_with(s))))
     {
         return Err(invalid_url());
@@ -164,6 +177,9 @@ pub(crate) struct Stream {
 }
 /// Tests and the built-in demo replace the entire wire. They cannot fall through to the network.
 pub(crate) trait Wire: Send + Sync {
+    fn demo_im_step(&self, _input: &serde_json::Value) -> Result {
+        Err(unknown())
+    }
     // A demo profile may own an independent simulated campus. No alternative transport
     // means this wire handles the request itself, never that networking is enabled.
     fn for_account(&self, _id: &str) -> Result<Override> {
@@ -174,6 +190,9 @@ pub(crate) trait Wire: Send + Sync {
     }
     // Simulate the visible group editor, without inventing an HTTP submission route.
     fn demo_group_button(&self, _input: &serde_json::Value) -> Result {
+        Err(unknown())
+    }
+    fn demo_notice_action(&self, _input: &serde_json::Value) -> Result {
         Err(unknown())
     }
     fn exchange(&self, req: Request) -> Result<Stream>;
@@ -249,6 +268,9 @@ impl Http {
     pub fn get(&self, url: impl AsRef<str>) -> Plan<'_> {
         self.plan(self.client.get(url.as_ref()))
     }
+    pub fn head(&self, url: impl AsRef<str>) -> Plan<'_> {
+        self.plan(self.client.head(url.as_ref())).single()
+    }
     pub fn post(&self, url: impl AsRef<str>) -> Plan<'_> {
         self.plan(self.client.post(url.as_ref()))
     }
@@ -257,6 +279,7 @@ impl Http {
             Regex::new(r"(?i)antispider|showverify|/captcha\b|/verifycode").unwrap()
         });
         let url = safe(req.url().as_str(), cdn)?;
+        self.own_request(&req, login)?;
         let host = url.host_str().ok_or_else(invalid_url)?;
         if CHALLENGE.is_match(url.path()) {
             return Err(blocked());
@@ -365,6 +388,16 @@ impl Plan<'_> {
         for _ in 0..6 {
             let url = req.url().clone();
             let get = req.method() == reqwest::Method::GET;
+            // Only validators for a bounded GET download may survive a CDN redirect.
+            // Each destination is checked again; cookies and other headers are not copied.
+            let partial = if cdn && get {
+                req.headers()
+                    .get(header::RANGE)
+                    .cloned()
+                    .zip(req.headers().get(header::IF_RANGE).cloned())
+            } else {
+                None
+            };
             if cdn {
                 *req.timeout_mut() = Some(Duration::from_secs(90));
             }
@@ -386,6 +419,10 @@ impl Plan<'_> {
                     .get(url)
                     .header("Accept-Encoding", "identity")
                     .build()?;
+                if let Some((range, validator)) = partial {
+                    req.headers_mut().insert(header::RANGE, range);
+                    req.headers_mut().insert(header::IF_RANGE, validator);
+                }
                 continue;
             }
             if !(200..=299).contains(&res.status) {

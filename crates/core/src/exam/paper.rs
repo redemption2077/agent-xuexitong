@@ -19,6 +19,7 @@ pub(super) enum Kind {
     Judge,
     Blanks,
     Text,
+    Compound,
     Unsupported,
 }
 
@@ -26,6 +27,22 @@ pub(super) enum Kind {
 pub(super) struct Choice {
     pub label: String,
     pub text: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub(super) struct Feedback {
+    pub mine: String,
+    pub reference: String,
+    pub analysis: String,
+    pub score: String,
+    pub comment: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub(super) struct Report {
+    pub score: String,
+    pub comment: String,
+    pub can_review: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Question {
@@ -40,6 +57,16 @@ pub(super) struct Question {
     pub answer: Option<Answer>,
     #[serde(default)]
     pub has_media: bool,
+    #[serde(default)]
+    pub images: Vec<media::Asset>,
+    #[serde(default)]
+    pub children: Vec<Question>,
+    #[serde(default)]
+    pub feedback: Option<Feedback>,
+    #[serde(default)]
+    pub upload: Vec<String>,
+    #[serde(default)]
+    pub answer_media: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Mark {
@@ -67,6 +94,24 @@ pub(super) struct Page {
     pub total: Option<usize>,
     #[serde(default)]
     pub busy: bool,
+    #[serde(default)]
+    pub report: Option<Report>,
+}
+impl Page {
+    pub fn all_items(&self) -> impl Iterator<Item = &Question> {
+        self.questions
+            .iter()
+            .flat_map(|q| std::iter::once(q).chain(q.children.iter()))
+    }
+    pub fn items_mut(&mut self) -> impl Iterator<Item = &mut Question> {
+        self.questions.iter_mut().flat_map(|q| {
+            if q.children.is_empty() {
+                std::slice::from_mut(q).iter_mut()
+            } else {
+                q.children.iter_mut()
+            }
+        })
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Screen {
@@ -84,6 +129,11 @@ fn invalid_answer() -> Problem {
 }
 impl Question {
     fn normalize(&self, a: &Answer) -> Result<Answer> {
+        require(
+            !self.answer_media,
+            "UNKNOWN_WIDGET",
+            "本题已有图片或录音，请在原窗口核对，以免覆盖。",
+        )?;
         let values = match a {
             Answer::Text(s) => vec![s.trim().to_string()],
             Answer::Parts(v) => v.iter().map(|s| s.trim().to_owned()).collect(),
@@ -156,14 +206,37 @@ impl Question {
                 Ok(Answer::Parts(values))
             }
             Kind::Text if matches!(a, Answer::Text(_)) => Ok(Answer::Text(first.clone())),
+            Kind::Compound => Err(err("BAD_ANSWER", "请按小题编号逐项作答。")),
             Kind::Unsupported => Err(err("UNKNOWN_WIDGET", "此题需要在官方页面作答。")),
             _ => Err(invalid_answer()),
         }
     }
     pub fn answered(&self) -> bool {
+        if self.kind == Kind::Compound {
+            return !self.children.is_empty() && self.children.iter().all(Self::answered);
+        }
         self.answer
             .as_ref()
             .is_some_and(|a| self.normalize(a).is_ok())
+    }
+}
+impl Question {
+    pub fn show(&self) -> Result {
+        let mut out = json!(self);
+        out["images"] = json!(
+            self.images
+                .iter()
+                .enumerate()
+                .map(|(n, v)| { Ok(json!({"slot":v.slot,"name":v.name,"ref":v.key(&self.id,n)?})) })
+                .collect::<Result<Vec<_>>>()?
+        );
+        out["children"] = Value::Array(
+            self.children
+                .iter()
+                .map(Self::show)
+                .collect::<Result<Vec<_>>>()?,
+        );
+        Ok(out)
     }
 }
 impl Screen {
@@ -187,6 +260,27 @@ impl Screen {
             "题号重复或缺失，请在官方页面检查。",
         )?;
         require(
+            p.all_items().count() <= 1000
+                && p.all_items().map(|q| q.images.len()).sum::<usize>() <= 200
+                && p.questions.iter().all(|q| {
+                    (q.kind == Kind::Compound) != q.children.is_empty()
+                        && q.children.len() <= 100
+                        && q.children.iter().enumerate().all(|(i, child)| {
+                            child.children.is_empty()
+                                && child.kind != Kind::Compound
+                                && child.id == format!("{}.{}", q.id, i + 1)
+                        })
+                })
+                && p.all_items().all(|q| {
+                    q.images.iter().all(|i| {
+                        i.source.len() <= 16384 && i.name.len() <= 512 && i.slot.len() <= 48
+                    }) && (p.phase == Phase::Submitted || q.feedback.is_none())
+                })
+                && (p.phase == Phase::Submitted || p.report.is_none()),
+            "EXAM_STRUCTURE",
+            "题目、分项或题图结构有误。",
+        )?;
+        require(
             p.sheet.len() <= 500
                 && p.sheet.iter().enumerate().all(|(i, m)| m.number == i + 1)
                 && p.total.is_none_or(|n| {
@@ -208,7 +302,15 @@ impl Screen {
     fn marks(&self) -> Vec<Mark> {
         let p = &self.page;
         if !p.sheet.is_empty() {
-            return p.sheet.clone();
+            let mut marks = p.sheet.clone();
+            if p.questions.len() == marks.len() {
+                for (mark, q) in marks.iter_mut().zip(&p.questions) {
+                    if q.kind == Kind::Compound && !q.answered() {
+                        mark.answered = false;
+                    }
+                }
+            }
+            return marks;
         }
         if p.total == Some(p.questions.len()) {
             return p
@@ -230,7 +332,15 @@ impl Screen {
             .collect()
     }
     pub fn show(&self, scope: &str) -> Result {
+        self.verify()?;
         let mut v = json!(self.page);
+        v["questions"] = Value::Array(
+            self.page
+                .questions
+                .iter()
+                .map(Question::show)
+                .collect::<Result<Vec<_>>>()?,
+        );
         v["window_id"] = json!(self.window_id);
         v["exam_key"] = json!(self.key);
         v["name"] = json!(self.name);
@@ -252,6 +362,14 @@ impl Screen {
         )?;
         let p = &self.page;
         require(!p.busy, "EXAM_BUSY", "平台正在保存或切页，请稍后读取。")?;
+        if op == Operation::Review {
+            require(
+                p.phase == Phase::Submitted && p.report.as_ref().is_some_and(|r| r.can_review),
+                "REVIEW_UNAVAILABLE",
+                "官方页面没有唯一可用的试卷回看入口。",
+            )?;
+            return Ok(op);
+        }
         if op == Operation::Start {
             require(
                 p.phase == Phase::Instructions && p.can_start,
@@ -266,7 +384,21 @@ impl Screen {
             "当前窗口不在可作答阶段。",
         )?;
         match &op {
-            Operation::Start => unreachable!(),
+            Operation::Start | Operation::Review => unreachable!(),
+            Operation::Image(photo) => {
+                let q = p
+                    .all_items()
+                    .find(|q| q.id == photo.question_id)
+                    .ok_or_else(|| err("QUESTION_MISSING", "题号不在当前页。"))?;
+                require(
+                    q.kind == Kind::Text
+                        && !q.answer_media
+                        && q.upload.contains(&photo.mime)
+                        && (1..=media::PHOTO_LIMIT).contains(&photo.bytes),
+                    "UPLOAD_UNAVAILABLE",
+                    "此题没有可核对的空白图片上传控件，或格式不符。",
+                )?;
+            }
             Operation::Page(direction) => require(
                 p.navigation.contains(direction),
                 "NO_PAGE",
@@ -281,8 +413,7 @@ impl Screen {
                 let mut normalized = Answers::new();
                 for (id, answer) in answers {
                     let q = p
-                        .questions
-                        .iter()
+                        .all_items()
                         .find(|q| q.id == *id)
                         .ok_or_else(|| err("QUESTION_MISSING", "题号不在当前页。"))?;
                     require(
@@ -316,6 +447,23 @@ impl Screen {
     pub fn review(&self, op: &Operation) -> Result {
         let mut data = json!({"exam":self.name,"operation":op.kind().1,"remaining":self.page.remaining,"window_id":self.window_id});
         match op {
+            Operation::Review => {
+                data["notice"] = json!("只打开已交考试的试卷详情。可见范围由平台决定。");
+            }
+            Operation::Image(photo) => {
+                data["photo"] = json!(photo);
+                let q = self
+                    .page
+                    .all_items()
+                    .find(|q| q.id == photo.question_id)
+                    .ok_or_else(bad)?;
+                data["question"] = q.show()?;
+                data["notice"] = json!(if photo.resized {
+                    "图片已缩小到预览标明的尺寸并去除元数据。确认后交给官方页面，可能立即上传并暂存，不会点击交卷。"
+                } else {
+                    "将去除元数据并按原格式重新编码的图片交给官方页面，可能立即上传并暂存，不会点击交卷。"
+                });
+            }
             Operation::Start => {
                 data["notice"] = json!("确认后将开始计时。");
             }
@@ -325,12 +473,12 @@ impl Screen {
             }
             Operation::Save(answers) => {
                 data["answers"] = json!(answers);
-                data["questions"] = json!(
+                data["questions"] = Value::Array(
                     self.page
-                        .questions
-                        .iter()
+                        .all_items()
                         .filter(|q| answers.contains_key(&q.id))
-                        .collect::<Vec<_>>()
+                        .map(Question::show)
+                        .collect::<Result<Vec<_>>>()?,
                 );
                 data["notice"] = json!("填写并尝试暂存。不会点击交卷。");
             }
@@ -341,8 +489,8 @@ impl Screen {
                 data["sheet"] = json!(self.marks());
                 data["visible_answers"] = json!(
                     self.page
-                        .questions
-                        .iter()
+                        .all_items()
+                        .filter(|q| q.children.is_empty())
                         .map(|q| (&q.id, &q.answer))
                         .collect::<std::collections::BTreeMap<_, _>>()
                 );

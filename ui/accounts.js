@@ -1,3 +1,5 @@
+import { createBatchPlanner } from './batch-planner.js'
+
 // The selected host account and the account pinned to this page may differ
 // (another tab or the CLI can switch the host while this page is open).
 export function createAccountsUI({
@@ -22,6 +24,7 @@ export function createAccountsUI({
   icon,
   follow,
   currentId,
+  clearAlerts,
 }) {
   const can = (name) => !state.info.read_only && available(name)
   const sheet = $('#sheet')
@@ -74,9 +77,10 @@ export function createAccountsUI({
 
   // Recreate the entire document on identity changes. This also disposes
   // pending callbacks, QR blobs, unsaved forms and all per-feature caches.
-  function restart(id, page = 'account') {
+  async function restart(id, page = 'account') {
     leaving = true
     $('#app').inert = sheet.inert = true
+    if (id !== currentId()) await clearAlerts?.()
     history.replaceState({ axxtReturn: { id, page } }, '', location.pathname)
     location.reload()
   }
@@ -129,7 +133,7 @@ export function createAccountsUI({
     modal(
       '移除账号',
       nameplate(a) +
-        '<p>将移除这条未登录的本机账号记录。含待交文件或下载的账号无法移除。</p>' +
+        '<p>将移除这条未登录的本机账号记录。含课程快照、本机笔记、错题本、日程、书架、待交文件或下载等数据的账号无法移除。</p>' +
         footer(
           cancel(),
           btn(
@@ -149,7 +153,7 @@ export function createAccountsUI({
     modal(
       '退出登录',
       nameplate(a) +
-        '<p>清除此账号在本机的登录会话、课程范围、收藏地点、设备配对和操作记录。保留账号名称、身份绑定、待交文件与下载。其他账号不受影响。</p>' +
+        '<p>清除此账号在本机的登录会话、课程范围、收藏地点、设备配对和操作记录。保留账号名称、身份绑定、课程快照、本机笔记与收藏、错题本、日程、书架、待交文件与下载。其他账号不受影响。</p>' +
         footer(
           cancel(),
           btn(
@@ -157,6 +161,7 @@ export function createAccountsUI({
             () =>
               exclusive(async () => {
                 await call('logout', {}, a.id)
+                if (a.id === currentId()) await clearAlerts?.()
                 restart(currentId())
               }),
             'btn danger',
@@ -165,12 +170,74 @@ export function createAccountsUI({
     )
   }
   function loginButton(a) {
-    return btn(state.info.demo ? '模拟登录' : '扫码登录', () => login(a), 'btn', 'scan')
+    return (
+      btn(state.info.demo ? '模拟登录' : '扫码登录', () => login(a), 'btn', 'scan') +
+      (state.info.local && !state.info.demo ? btn('网页登录', () => authOptions(a), 'btn-outline') : '')
+    )
   }
-  async function login(a = account()) {
-    if (!can('login_qr') || a.stored_session || (a.id === currentId() && credentialWarning()))
+  function authOptions(a) {
+    const renew = Boolean(a.stored_session)
+    if (!can('login_qr') || a.error || (a.id === currentId() && credentialWarning())) return
+    modal(
+      renew ? '重新登录' : '网页登录',
+      nameplate(a) +
+        (renew
+          ? hint(
+              '只接受相同的账号和学校。成功后旧的待确认操作会过期，保留操作记录、文件和设备配对。取消或失败会保留原登录。',
+            )
+          : '') +
+        (state.info.local && !state.info.demo
+          ? '<p>在独立的超星登录页完成验证。只在官方页面输入密码或验证码，勿发给 Agent。</p>'
+          : '') +
+        '<div class="row wrap">' +
+        (state.info.local && !state.info.demo
+          ? btn('打开官方登录页', () => browserLogin(a), 'btn', 'next')
+          : '') +
+        (renew
+          ? btn(state.info.demo ? '模拟续登' : '扫码重新登录', () => login(a, true), 'btn-outline', 'scan')
+          : '') +
+        cancel() +
+        '</div>',
+    )
+  }
+  async function browserLogin(a) {
+    if (!state.info.local || state.info.demo || !can('login_qr')) return
+    const n = modal(
+      '请在官方窗口登录',
+      nameplate(a) +
+        busy('等待身份核对，最长五分钟…') +
+        hint('关闭本提示不会关闭登录窗口。如需取消，请关闭官方登录窗口。'),
+    )
+    try {
+      const result = await api(
+        'login/browser',
+        { renew: Boolean(a.stored_session) },
+        { 'X-Axxt-Account': a.id },
+      )
+      if (result.account_id !== a.id || result.status !== 'verified')
+        throw new Error('未能确认登录身份，请刷新账号列表。')
+      if (n !== state.dialog) return toast('已完成登录，请刷新账号列表。')
+      restart(currentId(), state.page === 'account' ? 'account' : 'home')
+    } catch (e) {
+      if (n === state.dialog)
+        modal(
+          '登录未完成',
+          hint(e.message, 'error') +
+            footer(
+              cancel(),
+              btn('返回登录', () => authOptions(a)),
+            ),
+        )
+    }
+  }
+  async function login(a = account(), renew = false) {
+    if (
+      !can('login_qr') ||
+      Boolean(a.stored_session) !== renew ||
+      (a.id === currentId() && credentialWarning())
+    )
       return go('account')
-    const title = (state.info.demo ? '模拟登录' : '扫码登录') + ' · ' + a.name
+    const title = (state.info.demo ? '模拟登录' : renew ? '扫码重新登录' : '扫码登录') + ' · ' + a.name
     const n = modal(title, busy(state.info.demo ? '正在模拟登录…' : '正在获取二维码…'))
     const active = () => n === state.dialog && sheet.open
     const success = (result) => {
@@ -186,24 +253,46 @@ export function createAccountsUI({
         hint(e.message, 'error') +
           footer(
             btn('管理账号', () => go('account'), 'btn-outline'),
-            retry ? btn('重新登录', () => login(a)) : '',
+            retry ? btn('重新登录', () => login(a, renew)) : '',
           ),
       )
     }
     try {
-      const v = await call('login_qr', {}, a.id)
+      const v = await call('login_qr', { renew }, a.id)
       if (!active()) return
       if (v.status === 'verified') return success(v)
-      const blob = await api('qr', null, a.id ? { 'X-Axxt-Account': a.id } : {}, true)
+      const challenge = v.challenge
+      const blob = await api(
+        'qr',
+        null,
+        {
+          ...(challenge ? { 'X-Axxt-Challenge': challenge } : {}),
+          ...(a.id ? { 'X-Axxt-Account': a.id } : {}),
+        },
+        true,
+      )
       if (!active()) return
       const url = URL.createObjectURL(blob)
       sheet.addEventListener('close', () => URL.revokeObjectURL(url), { once: true })
       sheet.querySelector('.body').innerHTML =
-        `<img class="qr" src="${esc(url)}" alt="学习通登录二维码"><p id="qr-state" class="quiet">请用本人学习通扫码确认。已绑定的账号只能用原身份登录。请勿转发二维码。</p>`
+        `<img class="qr" src="${esc(url)}" alt="学习通登录二维码"><p id="qr-state" class="quiet">请用本人学习通扫码确认。已绑定的账号只能用原身份登录。请勿转发二维码。</p>` +
+        (challenge && can('login_cancel')
+          ? btn(
+              '取消本次扫码',
+              async () => {
+                await call('login_cancel', { challenge }, a.id)
+                if (active()) {
+                  close()
+                  toast('已取消扫码')
+                }
+              },
+              'btn-outline',
+            )
+          : '')
       const poll = async () => {
         if (!active()) return
         try {
-          const r = await call('login_poll', {}, a.id)
+          const r = await call('login_poll', challenge ? { challenge } : {}, a.id)
           if (!active()) return
           if (r.status === 'verified') return success(r)
           if (r.status === 'confirm_on_phone') $('#qr-state').textContent = '请在学习通上确认登录。'
@@ -236,7 +325,10 @@ export function createAccountsUI({
           '账号管理',
           nameplate(a) +
             changes +
-            (signOut ? btn('退出登录', () => logout(a), 'btn-outline', 'exit') : '') +
+            (signOut
+              ? btn('重新登录', () => authOptions(a), 'btn-outline', 'sync') +
+                btn('退出登录', () => logout(a), 'btn-outline', 'exit')
+              : '') +
             (removable ? btn('移除账号', () => remove(a), 'btn-outline ac-remove') : ''),
         ),
       'subtle ac-manage',
@@ -281,7 +373,7 @@ export function createAccountsUI({
         ${credentials ? `<p>会话文件 · ${label(credentials.session)}</p>${credentials.session === credentials.mode ? '' : note('新登录使用' + (credentials.mode === 'aes_256_gcm' ? ' AES-256-GCM 加密' : '本机私有文件，未加密'))}` : ''}
         ${note('登录状态取自本机记录，在线核对可检查会话是否仍有效。')}
       </div>
-      <div class="row wrap">${ctx?.stored_session && available('profile') ? btn('在线核对', verifySession, 'btn-outline', 'person') : ''}
+      <div class="row wrap">${ctx?.stored_session && available('profile') ? btn('在线核对', verifySession, 'btn-outline', 'person') + btn('个人资料', () => go('profile'), 'btn-outline', 'account') : ''}
       ${available('doctor') ? btn('诊断信息', () => follow('doctor', {}, '诊断信息'), 'subtle', 'grid') : ''}</div>
       ${note([state.info.os, state.info.version].filter(Boolean).join(' · '))}</div>`,
     )
@@ -303,7 +395,7 @@ export function createAccountsUI({
       ? item(
           badge('batch', 3) +
             `<div class="grow"><h2>批量操作</h2>
-      ${note(state.info.read_only ? '按账号查询课程、课堂和考勤' : '多账号查询、签到和投票')}</div>` +
+      ${note(state.info.read_only ? '按账号编排常用查询' : '跨账号查询、保存模板和逐项提交')}</div>` +
             icon('next'),
           () => go('batch'),
           'ac-batch-link panel row',
@@ -372,7 +464,7 @@ export function createAccountsUI({
           ? 'neutral'
           : 'warn',
     )
-  const label = (key) => modes.find((m) => m.key === key)?.label || key
+  const label = (key) => modes.find((m) => m.key === key)?.label || designer.title(key)
   const writeEnabled = () => ['batch_prepare', 'batch_confirm', 'batch_cancel', 'batch_status'].every(can)
   const choices = () =>
     modes.filter((m) => available(m.key) && (!m.detail || (writeEnabled() && available(m.detail))))
@@ -417,7 +509,10 @@ export function createAccountsUI({
       <div class="ac-actions">${btn('管理账号', () => go('account'), 'subtle')}${gated(batch.mode.first, begin, 'ac-begin').replace('disabled ', selected ? '' : 'disabled ')}</div></div>`,
       `<span class="pill" id="ac-count">已选 ${selected}</span>`,
     )
-    return `<div class="ac-layout ac-choice deck">${panel('选择操作', `<div class="stack">${sections}</div>`)}${select}</div>`
+    return (
+      designer.launcher() +
+      `<div class="ac-layout ac-choice deck">${panel('选择操作', `<div class="stack">${sections}</div>`)}${select}</div>`
+    )
   }
   function selection() {
     const ids = document.querySelectorAll('[data-participant]:checked')
@@ -877,7 +972,7 @@ export function createAccountsUI({
         return identityPanel(
           batch.entries[i],
           `<p class="details">${esc(p.target)}</p>
-        <div class="ac-summary stack">${preview(p)}</div>${note('平台身份 · ' + p.account)}
+        <div class="ac-summary stack">${batch.custom ? designer.preview(p) : preview(p)}</div>${note('平台身份 · ' + p.account)}
         <label class="ac-option"><input data-ack type="checkbox" autocomplete="off">已核对第 ${i + 1} 项的账号、目标和内容</label>`,
         )
       })
@@ -889,7 +984,8 @@ export function createAccountsUI({
       rows +
       `<div class="panel stack ac-approval"><strong id="ac-reviewed">已核对 0 / ${data.items.length} 项</strong>
       ${footer(
-        btn('取消批次', () => finish(false), 'btn-outline'),
+        btn('取消批次', () => finish(false), 'btn-outline') +
+          (batch.custom ? btn('取消并修改', () => finish(false, 'compose'), 'btn-outline') : ''),
         gated('确认执行 ' + data.items.length + ' 项', () => finish(true), 'ac-confirm') +
           btn('核对批次状态', checkReceipt).replace('<button ', '<button hidden id="ac-expiry" '),
       )}</div>`
@@ -899,7 +995,7 @@ export function createAccountsUI({
     if (data.batch_id !== batch.receipt.batch_id) throw new Error('回执和预览的批次编号不一致，已停止。')
     validateRows(
       data,
-      batch.entries.map((e) => ({ account_id: e.a.id, tool: batch.mode.key })),
+      batch.entries.map((e) => ({ account_id: e.a.id, tool: e.tool || batch.mode.key })),
     )
   }
   function finish(confirm, destination) {
@@ -909,6 +1005,7 @@ export function createAccountsUI({
       if ($('#ac-confirm').disabled) return
     }
     const { batch_id, target } = batch.receipt
+    if (batch.custom && destination !== 'compose') designer.clearContent()
     clearTimeout(expiryTimer)
     // Never offer a second send if the response was lost.
     return run(confirm ? '正在执行，请勿重复操作…' : '正在取消批次…', async () => {
@@ -919,6 +1016,10 @@ export function createAccountsUI({
           confirm ? { batch_id, target } : { batch_id },
         )
         validateReceipt(data)
+        if (destination === 'compose' && data.status === 'cancelled') {
+          batch.receipt = null
+          return 'compose'
+        }
         batch.receipt = data
         return 'report'
       } catch (e) {
@@ -926,7 +1027,8 @@ export function createAccountsUI({
         return 'interrupted'
       }
     }).then(() => {
-      if (destination && batch?.receipt.status === 'cancelled') return go(destination)
+      if (destination && destination !== 'compose' && batch?.receipt?.status === 'cancelled')
+        return go(destination)
     })
   }
 
@@ -964,19 +1066,21 @@ export function createAccountsUI({
     return (
       step('查询结果', '本次查询不会提交任何操作。') +
       `<div class="ac-reports">${rows}</div>` +
-      footer('', btn('新建批次', startOver))
+      footer(btn('编辑查询清单', designer.fromQuick, 'btn-outline'), btn('新建批次', startOver))
     )
   }
   function receiptRows(data, accounts) {
     return data.items
       .map((r) => {
         const a = accounts.find((a) => a.id === r.account_id)
-        const e = batch?.entries?.find((e) => e.a.id === r.account_id)
+        const e = batch?.entries?.[r.index]
         const info = r.result?.message || r.error?.message || r.error?.code || ''
         const target =
           r.result?.target ||
           r.preview?.target ||
-          (data === batch?.receipt && e?.target ? describe(e.target) : '')
+          (data === batch?.receipt && e?.a.id === r.account_id
+            ? e.caption || (e.target ? describe(e.target) : '')
+            : '')
         return `<div class="ac-receipt stack tight">
         <div class="row between wrap"><h3>${esc(a?.name || r.account_id)} · ${esc(label(r.tool))}</h3>${status(r.status)}</div>
         ${target ? note(target) : ''}${info ? `<p class="details">${esc(info)}</p>` : ''}</div>`
@@ -1069,6 +1173,40 @@ export function createAccountsUI({
         btn('刷新记录', historyView, 'btn-outline', 'sync'),
     )
   }
+  const designer = createBatchPlanner({
+    $,
+    sheet,
+    state,
+    esc,
+    note,
+    hint,
+    empty,
+    btn,
+    item,
+    icon,
+    pill,
+    busy,
+    modal,
+    close,
+    toast,
+    panel,
+    footer,
+    available,
+    can,
+    writeEnabled,
+    ready,
+    run,
+    redraw,
+    call,
+    batchCall,
+    validateRows,
+    status,
+    readPreview: preview,
+    signFields,
+    startOver,
+    go,
+    getBatch: () => batch,
+  })
   async function batchView() {
     if (!batch) {
       const seq = state.seq
@@ -1080,6 +1218,7 @@ export function createAccountsUI({
     const phase = batch.phase
     const draw = {
       choose,
+      compose: designer.render,
       pick: pickTargets,
       fill,
       review,
@@ -1098,6 +1237,7 @@ export function createAccountsUI({
   function guard(page) {
     if (locked || leaving) return true
     if (!batch || batch.redrawing) return false
+    if (designer.guard(page)) return true
     if (page === 'batch') {
       if (['fill', 'review'].includes(batch.phase)) {
         toast('请先完成当前填写或取消预览。')

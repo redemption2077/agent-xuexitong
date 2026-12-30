@@ -1,0 +1,236 @@
+.lc-page {
+  max-width: 1120px;
+  margin-inline: auto;
+}
+.lc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(245px, 29%);
+  gap: 20px;
+  align-items: start;
+}
+.lc-grid > * {
+  min-width: 0;
+}
+.lc-select {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  position: relative;
+  max-width: 100%;
+  flex: 0 1 365px;
+}
+.lc-select .ic {
+  position: absolute;
+  left: 14px;
+  color: var(--blue);
+  pointer-events: none;
+}
+.lc-select select {
+  padding-left: 43px;
+  border-color: var(--line);
+  font-weight: 550;
+  text-overflow: ellipsis;
+}
+.lc-board .hint {
+  margin-bottom: 14px;
+}
+.lc-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.lc-head h2 {
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+.lc-head small {
+  display: block;
+  margin-top: 3px;
+}
+.lc-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  margin-inline: -3px;
+  gap: 5px;
+  padding-bottom: 13px;
+}
+.lc-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--quiet);
+  border-radius: 9px;
+  min-height: 36px;
+  padding: 7px 12px;
+  font-weight: 550;
+}
+.lc-tabs button span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.lc-tabs button[aria-pressed='true'],
+.lc-tabs button:hover {
+  color: var(--blue);
+  background: var(--tint);
+}
+.lc-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  gap: 14px;
+  padding: 19px 2px;
+  border-top: 1px solid var(--line);
+}
+.lc-row:hover {
+  background: #f8faff;
+}
+.lc-row:last-child {
+  padding-bottom: 6px;
+}
+.lc-row strong,
+.lc-row small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.lc-row strong {
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.lc-row small {
+  margin-top: 3px;
+}
+.lc-row > .ic {
+  color: var(--quiet);
+  width: 15px;
+}
+.lc-progress {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 8px;
+  width: min(245px, 100%);
+}
+.lc-progress progress {
+  flex: 1;
+  appearance: none;
+  height: 6px;
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  background: var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  accent-color: var(--blue);
+}
+.lc-progress progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.lc-progress progress::-webkit-progress-value {
+  border-radius: 10px;
+  background: var(--blue);
+}
+.lc-progress small {
+  flex-shrink: 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.lc-summary h2 {
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+.lc-summary .lc-progress {
+  width: 100%;
+}
+.lc-facts {
+  display: grid;
+  gap: 11px;
+  margin: 0;
+}
+.lc-facts > div {
+  display: grid;
+  grid-template-columns: minmax(72px, 25%) minmax(0, 1fr);
+  gap: 12px;
+}
+.lc-facts dt {
+  color: var(--quiet);
+}
+.lc-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.lc-docs {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+}
+.lc-docs h3 {
+  margin-bottom: 8px;
+}
+.lc-nav {
+  margin-top: 15px;
+  justify-content: flex-end;
+}
+@media (max-width: 950px) {
+  .lc-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+}
+@media (max-width: 550px) {
+  .lc-select {
+    flex-basis: 100%;
+  }
+  .lc-page > .row {
+    gap: 6px;
+  }
+  .lc-tabs {
+    gap: 3px;
+  }
+  .lc-tabs button {
+    padding-inline: 8px;
+  }
+  .lc-row {
+    gap: 9px;
+    padding-block: 16px;
+  }
+  .lc-row > .ic {
+    display: none;
+  }
+  .lc-row .pill {
+    padding-inline: 7px;
+  }
+  .lc-row strong {
+    font-size: 14px;
+  }
+  .lc-progress {
+    gap: 6px;
+  }
+}
+
+.lc-course-bar .lc-select {
+  flex: 1 1 0;
+  max-width: 365px;
+}
+.lc-course-bar .btn {
+  flex-shrink: 0;
+}
+@media (max-width: 430px) {
+  .lc-course-bar .btn {
+    padding-inline: 10px;
+  }
+  .lc-course-bar .lc-select select {
+    padding-left: 33px;
+  }
+  .lc-course-bar .lc-select .ic {
+    width: 16px;
+    left: 10px;
+  }
+}
+.lc-zone {
+  display: inline-block;
+  white-space: nowrap;
+  padding-left: 3px;
+}

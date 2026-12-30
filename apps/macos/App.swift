@@ -10,6 +10,8 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     private var root: URL?
     private var smoke = false
     private let position = CurrentPosition()
+    private let offline = OfflineFiles()
+    private let alerts = LocalAlerts()
 
     static func main() {
         let application = NSApplication.shared
@@ -44,9 +46,14 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         position.install(configuration)
+        offline.install(configuration)
+        let demo = smoke || args.contains("--demo")
+        if !demo { alerts.install(configuration) }
         configuration.applicationNameForUserAgent = "AgentXuexitong/0.2"
         web = WKWebView(frame: window.contentView!.bounds, configuration: configuration)
         position.browser = web
+        offline.browser = web
+        alerts.browser = web
         web.navigationDelegate = self
         web.uiDelegate = self
         web.autoresizingMask = [.width, .height]
@@ -74,6 +81,8 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
                 }
                 self.root = url
                 self.position.origin = url
+                self.offline.origin = url
+                if !demo { self.alerts.origin = url }
                 self.web.load(URLRequest(url: url))
                 if self.smoke { self.verify(0) }
             }
@@ -106,6 +115,17 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
+           action.targetFrame?.isMainFrame == true, action.request.httpMethod == "GET",
+           let book = action.request.url, let local = root,
+           action.sourceFrame.securityOrigin.host == local.host,
+           action.sourceFrame.securityOrigin.port == local.port,
+           action.sourceFrame.securityOrigin.protocol == local.scheme,
+           book.absoluteString.range(of: #"^https://(?:book[.]chaoxing[.]com/ebook/read_[0-9a-f]{41}[.]html|ssvideo[.]superlib[.]com/pc/video/play[?]sid=[0-9]{10}&d=[0-9a-f]{32})$"#, options: .regularExpression) != nil {
+            decisionHandler(.cancel)
+            NSWorkspace.shared.open(book)
+            return
+        }
         guard let dest = action.request.url, let root,
               dest.host == root.host, dest.port == root.port, dest.scheme == root.scheme,
               dest.user == nil, dest.password == nil else { decisionHandler(.cancel); return }

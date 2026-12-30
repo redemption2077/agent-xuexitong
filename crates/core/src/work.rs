@@ -1,4 +1,10 @@
 //! Read paths are not allowed to follow an assignment link into a timed attempt.
+mod links;
+mod peer;
+mod practice;
+pub(crate) use practice::ai_practice_url;
+mod graph;
+mod plans;
 use crate::{
     auth::Client,
     catalog::View,
@@ -51,7 +57,8 @@ impl Work {
 }
 fn check_url(link: &Url, c: &Course, expected: &str) -> Result<()> {
     static PATH: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^/(?:mooc-ans/)?mooc2/work/(?:task|preview|view|dowork)$").unwrap()
+        Regex::new(r"^/(?:mooc-ans/)?mooc2/work/(?:task|preview|view|dowork|prompt|eval-list)$")
+            .unwrap()
     });
     require(
         link.host_str() == Some("mooc1.chaoxing.com") && PATH.is_match(link.path()),
@@ -63,6 +70,9 @@ fn check_url(link: &Url, c: &Course, expected: &str) -> Result<()> {
         ("classid", &c.class),
         ("clazzid", &c.class),
         ("workid", expected),
+        ("workrelationid", expected),
+        ("_classid", &c.class),
+        ("cpi", &c.cpi),
     ] {
         let v = dom::param(link, key)?;
         require(
@@ -73,8 +83,52 @@ fn check_url(link: &Url, c: &Course, expected: &str) -> Result<()> {
     }
     Ok(())
 }
+#[derive(Serialize, Debug)]
+struct GroupAssignment {
+    activity_id: String,
+    title: String,
+    status: String,
+    grouped: bool,
+}
+impl GroupAssignment {
+    fn finished(&self) -> bool {
+        matches!(
+            self.status.as_str(),
+            "已完成" | "已提交" | "待批阅" | "已批阅" | "已批改" | "已交"
+        )
+    }
+}
+/// The task list can include links to a group activity. Only take its public
+/// locator, then resolve the activity again against this class on every open.
+fn group_link(url: &Url, c: &Course) -> Result<Option<(String, bool)>> {
+    if url.host_str() != Some("mobilelearn.chaoxing.com") {
+        return Ok(None);
+    }
+    let mismatch = || err("TARGET_CHANGED", "分组任务与课程或班级不匹配。");
+    let aid = dom::param(url, "activeid")?
+        .filter(|s| is_id(s) && s != "0")
+        .ok_or_else(mismatch)?;
+    let fid = dom::param(url, "fid")?
+        .filter(|s| is_id(s))
+        .ok_or_else(mismatch)?;
+    let grouped = url.path().contains("/stu/");
+    let mode = json!({"grouped":grouped, "new_editor":url.path().contains("/renwuNew/"),"answer_page":url.path().contains("ForAnswer")});
+    let canonical = crate::classroom::group::task_page(&mode, c, &aid, &fid)?;
+    if url.path() != canonical.path()
+        || dom::param(url, "courseid")?.as_ref() != Some(&c.id)
+        || dom::param(url, "classid")?.as_ref() != Some(&c.class)
+        || dom::param(url, "clazzid")?.is_some_and(|v| v != c.class)
+        || dom::param(url, "cpi")?.is_some_and(|v| v != c.cpi)
+        || dom::param(url, "workid")?.is_some()
+    {
+        return Err(mismatch());
+    }
+    Ok(Some((aid, grouped)))
+}
 struct Page {
     items: Vec<Work>,
+    groups: Vec<GroupAssignment>,
+    peers: Vec<Work>,
     count: Option<usize>,
     pages: usize,
 }
@@ -100,7 +154,14 @@ fn parse_page(raw: &str, c: &Course) -> Result<Page> {
         .max(1);
     require(pages <= 50, "PAGE_LIMIT", "课程作业页数过多。")?;
     let mut items = vec![];
-    for task in doc.select(&sel("li[data][onclick*='goTask']")) {
+    let mut peers = vec![];
+    let mut groups = vec![];
+    for task in doc.select(&sel(
+        "li[data][onclick*='goTask'],li[data*='/work/'],li[data*='%2Fwork%2F']",
+    )) {
+        if !crate::forms::visible::shown(task) {
+            continue;
+        }
         let href = attr(task, "data");
         let decoded;
         let lower = href.to_ascii_lowercase();
@@ -113,13 +174,6 @@ fn parse_page(raw: &str, c: &Course) -> Result<Page> {
             href
         };
         let url = join(MOOC, href, false)?;
-        if url.path().ends_with("/work/eval-list") {
-            continue;
-        }
-        let work_id = dom::param(&url, "workid")?
-            .filter(|s| is_id(s))
-            .ok_or_else(unknown)?;
-        check_url(&url, c, &work_id)?;
         let title = task
             .select(&sel("p.overHidden2.fl"))
             .next()
@@ -131,7 +185,22 @@ fn parse_page(raw: &str, c: &Course) -> Result<Page> {
             .next()
             .map(text)
             .ok_or_else(unknown)?;
-        items.push(Work {
+        if let Some((activity_id, grouped)) = group_link(&url, c)? {
+            groups.push(GroupAssignment {
+                activity_id,
+                title,
+                status,
+                grouped,
+            });
+            continue;
+        }
+        let peer = url.path().ends_with("/work/eval-list");
+        let work_id = dom::param(&url, "workid")?
+            .filter(|s| is_id(s))
+            .ok_or_else(unknown)?;
+        check_url(&url, c, &work_id)?;
+        links::check_record(&url, &url)?;
+        (if peer { &mut peers } else { &mut items }).push(Work {
             work_id,
             url,
             title,
@@ -139,6 +208,8 @@ fn parse_page(raw: &str, c: &Course) -> Result<Page> {
         });
     }
     if items.is_empty()
+        && groups.is_empty()
+        && peers.is_empty()
         && count != Some(0)
         && !["暂无作业", "暂无相关作业", "暂无任何作业", "没有作业"]
             .iter()
@@ -148,6 +219,8 @@ fn parse_page(raw: &str, c: &Course) -> Result<Page> {
     }
     Ok(Page {
         items,
+        groups,
+        peers,
         count,
         pages,
     })
@@ -185,7 +258,7 @@ pub(crate) fn detail(raw: &str) -> Value {
     }
     d
 }
-fn due_time(s: &str, today: Date) -> (Option<PrimitiveDateTime>, bool) {
+pub(crate) fn due_time(s: &str, today: Date) -> (Option<PrimitiveDateTime>, bool) {
     fn parse(s: &str) -> Option<PrimitiveDateTime> {
         parse_time(s)
     }
@@ -205,6 +278,9 @@ impl Client<'_> {
         }
     }
     pub fn work_list(&self, c: &Course) -> Result<Vec<Work>> {
+        Ok(self.work_index(c)?.items)
+    }
+    fn work_index(&self, c: &Course) -> Result<Page> {
         let fields = dom::fields(&self.course_page(c)?);
         let work_enc = dom::field(&fields, "workEnc")
             .map_err(|_| err("NO_WORK_ACCESS", "课程没有提供可用的作业入口。"))?;
@@ -242,20 +318,40 @@ impl Client<'_> {
         for i in 2..=start.pages {
             let next = load(i)?;
             require(
-                !next.items.is_empty(),
+                !next.items.is_empty() || !next.peers.is_empty() || !next.groups.is_empty(),
                 "INCOMPLETE_LIST",
                 "未能读取后续作业页。",
             )?;
             start.items.extend(next.items);
+            start.groups.extend(next.groups);
+            start.peers.extend(next.peers);
         }
         let mut ids = BTreeSet::new();
         require(
             start.items.iter().all(|r| ids.insert(&r.work_id))
-                && start.count.is_none_or(|n| n == start.items.len()),
+                && start.count.is_none_or(|n| {
+                    n == start.items.len() + start.groups.len()
+                        || n == start.items.len() + start.peers.len() + start.groups.len()
+                }),
             "INCOMPLETE_LIST",
             "作业数目或唯一性无法核对。",
         )?;
-        Ok(start.items)
+        ids.clear();
+        require(
+            start.peers.iter().all(|r| ids.insert(&r.work_id)),
+            "INCOMPLETE_LIST",
+            "互评记录出现重复编号。",
+        )?;
+        let mut group_ids = BTreeSet::new();
+        require(
+            start
+                .groups
+                .iter()
+                .all(|g| group_ids.insert(&g.activity_id)),
+            "INCOMPLETE_LIST",
+            "分组任务出现重复编号。",
+        )?;
+        Ok(start)
     }
     pub fn work(&self, c: &Course, wanted: &str) -> Result<Work> {
         id(wanted)?;
@@ -268,6 +364,12 @@ impl Client<'_> {
         let mut target = item.url.clone();
         for _ in 0..4 {
             check_url(&target, c, &item.work_id)?;
+            links::check_record(&item.url, &target)?;
+            require(
+                !target.path().ends_with("/eval-list"),
+                "TARGET_CHANGED",
+                "不能把互评入口当作本人作答页。",
+            )?;
             require(
                 open || !target.path().ends_with("/dowork"),
                 "OPEN_FORM_REQUIRED",
@@ -275,6 +377,10 @@ impl Client<'_> {
             )?;
             let r = self.http.get(target.as_str()).single().send()?;
             if r.status == 200 {
+                if let Some(next) = links::next(&r, c, item, open)? {
+                    target = next;
+                    continue;
+                }
                 return Ok(r);
             }
             let next = r
@@ -288,11 +394,15 @@ impl Client<'_> {
     }
     pub fn homework(&self, s: &str, pending: bool) -> Result {
         let c = self.course(s)?;
-        let mut rows = self.work_list(&c)?;
+        let mut page = self.work_index(&c)?;
         if pending {
-            rows.retain(|r| !r.finished());
+            page.items.retain(|r| !r.finished());
+            page.groups.retain(|r| !r.finished());
+            page.peers
+                .retain(|r| !matches!(r.status.as_str(), "已互评" | "已完成" | "已互評"));
         }
-        Ok(json!({"course":c,"items":rows}))
+        let items=page.items.iter().map(|row|json!({"title":row.title,"work_id":row.work_id,"status":row.status,"active":row.active(),"finished":row.finished()})).collect::<Vec<_>>();
+        Ok(json!({"course":c,"items":items,"peer_reviews":page.peers,"group_tasks":page.groups}))
     }
     pub fn deadlines(&self, selector: &str, offset: usize, limit: usize) -> Result {
         let list = if selector.is_empty() {
@@ -302,12 +412,13 @@ impl Client<'_> {
         };
         let mut rows = Vec::new();
         let mut errors = vec![];
+        let mut group_tasks = vec![];
         let today = beijing().date();
         for (idx, c) in list.iter().skip(offset).take(limit).enumerate() {
             if idx > 0 {
                 self.pause(350);
             }
-            let works = match self.work_list(c) {
+            let page = match self.work_index(c) {
                 Ok(rows) => rows,
                 Err(e) if e.fatal() => return Err(e),
                 Err(e) => {
@@ -315,7 +426,12 @@ impl Client<'_> {
                     continue;
                 }
             };
-            for item in works.into_iter().filter(|r| !r.finished()) {
+            for group in page.groups.into_iter().filter(|g| !g.finished()) {
+                let mut row = json!(group);
+                row["course"] = json!(c);
+                group_tasks.push(row);
+            }
+            for item in page.items.into_iter().filter(|r| !r.finished()) {
                 let result = if rows.len() >= 40 {
                     Err(err("DETAIL_LIMIT", "本次最多核对 40 份作业的时间。"))
                 } else {
@@ -344,7 +460,7 @@ impl Client<'_> {
         });
         let end = offset.saturating_add(limit);
         Ok(
-            json!({"items":rows,"errors":errors,"total_courses":list.len(),"next_offset":(end<list.len()).then_some(end),"complete":errors.is_empty()&&offset==0&&end>=list.len()}),
+            json!({"items":rows,"group_tasks":group_tasks,"errors":errors,"total_courses":list.len(),"next_offset":(end<list.len()).then_some(end),"complete":errors.is_empty()&&offset==0&&end>=list.len()}),
         )
     }
     pub fn grades(&self, s: &str, offset: usize, limit: usize) -> Result {
@@ -360,8 +476,8 @@ impl Client<'_> {
                 self.pause(250);
             }
             let page = self.work_page(&c, item, false)?;
-            let d = detail(page.text()?);
-            rows.push(json!({"work_id":item.work_id,"title":item.title,"status":item.status,"score":d["score"],"maximum":d["full_score"]}));
+            let d = crate::forms::visible::details(&Html::parse_document(page.text()?));
+            rows.push(json!({"work_id":item.work_id,"title":item.title,"status":item.status,"score":d["score"],"maximum":d["full_score"],"comment":d["comment"]}));
         }
         let end = offset.saturating_add(limit);
         Ok(json!({"items":rows,"next_offset":(end<items.len()).then_some(end)}))
@@ -404,6 +520,31 @@ mod tests {
         }
         assert!(parse_page("<div>错误</div>", &c).is_err());
         assert!(parse_page("暂无作业", &c).unwrap().items.is_empty());
+    }
+    #[test]
+    fn group_entries_never_turn_into_individual_assignments() {
+        let c = Course {
+            key: "11:21".into(),
+            id: "11".into(),
+            class: "21".into(),
+            cpi: "300".into(),
+            name: "示例".into(),
+            teacher: String::new(),
+        };
+        let page = r#"<ul><li onclick="goTask(this)" data="https://mobilelearn.chaoxing.com/page/renwuNew/stu/taskDetailStuAndAnsDetail_new?activeId=68&amp;classId=21&amp;courseId=11&amp;fid=102&amp;returnType=3&amp;timetable=1"><p class="fl overHidden2">小组海报</p><p class="fl status">已完成</p></li><li onclick="goTask(this)" data="/mooc2/work/task?workId=80&amp;classId=21&amp;courseId=11"><p class="fl overHidden2">个人任务</p><p class="status fl">未交</p></li></ul>"#;
+        let result = parse_page(page, &c).unwrap();
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.groups.len(), 1);
+        assert_eq!(result.groups[0].activity_id, "68");
+        assert!(result.groups[0].finished());
+        for wrong in [
+            page.replace("classId=21", "classId=22"),
+            page.replace("=68", "=68&amp;activeId=9"),
+            page.replace("/stu/", "/teacher/"),
+            page.replace("courseId=11", "courseId=17"),
+        ] {
+            assert!(parse_page(&wrong, &c).is_err());
+        }
     }
     #[test]
     fn estimated_year() {

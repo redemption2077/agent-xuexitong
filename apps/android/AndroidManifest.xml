@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.axxt.client" android:versionCode="3" android:versionName="0.2.0-alpha.3">
+    package="org.axxt.client" android:versionCode="4" android:versionName="0.2.0-alpha.4">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-feature android:name="android.hardware.location" android:required="false"/>
@@ -12,6 +13,7 @@
         android:networkSecurityConfig="@xml/network" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <provider android:name=".CaptureProvider" android:authorities="org.axxt.client.capture"
             android:exported="false" android:grantUriPermissions="true"/>
+        <receiver android:name=".LocalAlerts$Delivery" android:exported="false"/>
         <activity android:name=".MainActivity" android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>

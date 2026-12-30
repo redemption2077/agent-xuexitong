@@ -193,6 +193,17 @@ impl Browser {
     }
     pub fn goto(&mut self, target: &str) -> Result<()> {
         let url = net::safe(target, false)?;
+        self.goto_validated(&url, false)
+    }
+    // Only the canonical student classroom and player paths. Keep this out of
+    // the HTTP client, download hosts and general browser navigation.
+    pub(crate) fn goto_shared_lesson(&mut self, url: &Url) -> Result<()> {
+        crate::liveclass::shared_url(url.as_str())
+            .filter(|(_, canonical)| canonical == url)
+            .ok_or_else(net::invalid_url)?;
+        self.goto_validated(url, true)
+    }
+    fn goto_validated(&mut self, url: &Url, exact: bool) -> Result<()> {
         let reply = self.cdp("Page.navigate", json!({"url":url.as_str()}))?;
         if reply["errorText"].is_string() {
             return Err(browser_error());
@@ -209,6 +220,9 @@ impl Browser {
                 let landed = Url::parse(&string(&v["url"])).map_err(|_| browser_error())?;
                 if landed.scheme() != "https" || landed.port().is_some() {
                     return Err(browser_error());
+                }
+                if exact && &landed != url {
+                    return Err(net::invalid_url());
                 }
                 if landed.host_str() == url.host_str()
                     || (url.host_str() == Some("mooc1.chaoxing.com")
@@ -302,11 +316,14 @@ impl Browser {
 }
 impl Core {
     pub fn browser_login(&self) -> Result {
+        self.browser_sign_in(false)
+    }
+    pub fn browser_sign_in(&self, renew: bool) -> Result {
         if self.account_id().is_empty() {
-            return self.account_core("")?.browser_login();
+            return self.account_core("")?.browser_sign_in(renew);
         }
         let _guard = self.lock_account()?;
-        self.ensure_no_session()?;
+        let replacing = self.login_scope(renew)?;
         self.paths.check_credential_write()?;
         require(!self.is_demo(), "DEMO_ONLY", "演示模式不连接真实登录页。")?;
         let mut browser = Browser::launch(true)?;
@@ -340,7 +357,7 @@ impl Core {
             }
             let user_agent = string(&browser.eval("()=>navigator.userAgent", Value::Null)?);
             let http = Http::new(&rows, &user_agent, None)?;
-            match self.save_login(&http, None, &user_agent) {
+            match self.finish_login(&http, None, &user_agent, replacing.as_deref()) {
                 Err(e) if matches!(e.code, "LOGIN_REQUIRED" | "ACCOUNT_UNVERIFIED") => continue,
                 other => return other,
             }

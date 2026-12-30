@@ -51,6 +51,38 @@ fn flag(v: &Value) -> Result<Option<bool>> {
     }
 }
 
+// A scale is still a single choice. Preserve each real option name, including
+// non-numeric names. Never manufacture intermediate points or reverse labels.
+fn scale(title: &str, options: &[Value]) -> bool {
+    if !(3..=11).contains(&options.len())
+        || ![
+            "满意", "程度", "认同", "评价", "打分", "评分", "掌握", "熟悉",
+        ]
+        .iter()
+        .any(|word| title.contains(word))
+    {
+        return false;
+    }
+    let labels = options
+        .iter()
+        .map(|o| string(&o["content"]))
+        .collect::<Vec<_>>();
+    let sequence = labels
+        .iter()
+        .map(|s| s.trim_end_matches('分').trim().parse::<i32>())
+        .collect::<std::result::Result<Vec<_>, _>>();
+    if let Ok(values) = sequence {
+        return values.windows(2).all(|w| w[0].checked_add(1) == Some(w[1]));
+    }
+    [
+        ["非常不满意", "不满意", "一般", "满意", "非常满意"],
+        ["非常不同意", "不同意", "一般", "同意", "非常同意"],
+        ["完全不理解", "不太理解", "一般", "基本理解", "完全理解"],
+    ]
+    .iter()
+    .any(|set| labels.iter().eq(set.iter()) || labels.iter().rev().eq(set.iter()))
+}
+
 /// Separate the learner-visible definition from the minimal identifiers needed to submit.
 pub(super) fn parse(
     q: &Value,
@@ -73,7 +105,7 @@ pub(super) fn parse(
         16 if kind == "poll" => "vote",
         3 | 16 => "judgement",
         4 => "text",
-        6 if kind == "survey" => "text",
+        6 if matches!(kind, "survey" | "form") => "text",
         _ => "unsupported",
     };
     let mut wire = json!({"id":q["id"],"type":q["type"]});
@@ -212,11 +244,18 @@ pub(super) fn parse(
     let slots = (1..=blanks.len())
         .map(|i| i.to_string())
         .collect::<Vec<_>>();
-    let required = kind != "survey" || must.unwrap_or(true);
+    let required = !matches!(kind, "survey" | "form") || must.unwrap_or(true);
+    let page = if matches!(kind, "survey" | "form") {
+        int(&q["pageNum"]).unwrap_or(0)
+    } else {
+        0
+    };
+    let is_scale = matches!(kind, "survey" | "form") && ty == 0 && scale(&stem.text, &options);
     let mut question = json!({
         "id":qid,"type":ty,"kind":name,"title":stem.text,"images":stem.images,
         "unrendered_media":missing, "required":required, "options":options, "blanks":slots,
-        "min_choices":range.0, "max_choices":range.1, "supported":supported && !missing, "my_answer":null
+        "min_choices":range.0, "max_choices":range.1, "supported":supported && !missing, "my_answer":null,
+        "page":page,"scale":is_scale
     });
     if let Some(mut values) = mine {
         if check_values(&question, &mut values).is_err() {

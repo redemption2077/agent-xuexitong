@@ -27,7 +27,10 @@ final class Workspace: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private var web: WKWebView!
     private var home: URL?
     private var examPane: ExamPane?
+    private var signIn: SignInPane?
     private let position = CurrentPosition()
+    private let offline = OfflineFiles()
+    private let alerts = LocalAlerts()
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -36,14 +39,19 @@ final class Workspace: UIViewController, WKNavigationDelegate, WKUIDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        let demo = ProcessInfo.processInfo.arguments.contains("--demo")
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         position.install(configuration)
+        offline.install(configuration)
+        if !demo { alerts.install(configuration) }
         configuration.applicationNameForUserAgent = "AgentXuexitong/0.2"
         web = WKWebView(frame: view.bounds, configuration: configuration)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         web.scrollView.contentInsetAdjustmentBehavior = .never
         position.browser = web
+        offline.browser = web
+        alerts.browser = web
         web.navigationDelegate = self
         web.uiDelegate = self
         web.isOpaque = false
@@ -51,7 +59,6 @@ final class Workspace: UIViewController, WKNavigationDelegate, WKUIDelegate {
         view.addSubview(web)
         let path = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("AgentXuexitong", isDirectory: true)
-        let demo = ProcessInfo.processInfo.arguments.contains("--demo")
         DispatchQueue.global(qos: .userInitiated).async {
             let raw = path.path.withCString { axxt_start($0, demo).map { String(cString: $0) } }
             var base = path
@@ -67,7 +74,10 @@ final class Workspace: UIViewController, WKNavigationDelegate, WKUIDelegate {
                 }
                 self.home = url
                 self.position.origin = url
+                self.offline.origin = url
+                if !demo { self.alerts.origin = url }
                 self.examPane = ExamPane(parent: self, client: self.web)
+                if !demo { self.signIn = SignInPane(parent: self) }
                 self.web.load(URLRequest(url: url))
             }
         }
@@ -77,6 +87,17 @@ final class Workspace: UIViewController, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
+           action.targetFrame?.isMainFrame == true, action.request.httpMethod == "GET",
+           let book = action.request.url, let local = home,
+           action.sourceFrame.securityOrigin.host == local.host,
+           action.sourceFrame.securityOrigin.port == local.port,
+           action.sourceFrame.securityOrigin.protocol == local.scheme,
+           book.absoluteString.range(of: #"^https://(?:book[.]chaoxing[.]com/ebook/read_[0-9a-f]{41}[.]html|ssvideo[.]superlib[.]com/pc/video/play[?]sid=[0-9]{10}&d=[0-9a-f]{32})$"#, options: .regularExpression) != nil {
+            decisionHandler(.cancel)
+            UIApplication.shared.open(book)
+            return
+        }
         guard let target = action.request.url, let root = home,
               target.host == root.host, target.scheme == root.scheme, target.port == root.port,
               target.user == nil, target.password == nil else { decisionHandler(.cancel); return }

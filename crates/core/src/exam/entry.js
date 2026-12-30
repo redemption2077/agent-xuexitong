@@ -1,4 +1,4 @@
-exam => {
+(exam) => {
   if (
     location.origin !== 'https://mooc1-api.chaoxing.com' ||
     location.pathname !== '/exam-ans/exam/test/examcode/examlist'
@@ -31,6 +31,13 @@ exam => {
     if (!node.getClientRects().length || node.disabled || node.getAttribute('aria-disabled') === 'true')
       return false
     const link = node.getAttribute('href')
+    if (
+      node.classList.contains('disabled') ||
+      node.closest('[hidden],[aria-hidden="true"]') ||
+      getComputedStyle(node).visibility !== 'visible' ||
+      (node.checkVisibility && !node.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+    )
+      return false
     if (link && !/^(#|javascript:\s*;?\s*(?:void\s*\(\s*0\s*\))?;?)$/i.test(link)) {
       let u
       try {
@@ -40,21 +47,26 @@ exam => {
       }
       if (
         !['https://mooc1-api.chaoxing.com', 'https://mooc1.chaoxing.com'].includes(u.origin) ||
-        !u.pathname.startsWith('/exam-ans/')
+        !u.pathname.startsWith('/exam-ans/') ||
+        u.username ||
+        u.password ||
+        (exam.review_only &&
+          ![
+            '/exam-ans/exam/test/look',
+            '/exam-ans/mooc2/exam/look',
+            '/exam-ans/exam/test/reVersionPaperMarkContentNew',
+          ].includes(u.pathname))
       )
         return false
     }
     return true
   }
+  const name = exam.review_only
+    ? /^(查看试卷|试卷详情|查看试卷详情|查看答卷|查看结果|查看成绩|查看)$/
+    : /^(开始考试|进入考试|去考试|继续考试|参加考试|继续答题|开始答题|进入|开始|考试)$/
   const choices = Array.from(
     row.querySelectorAll('a,button,input[type="button"],[role=button],span[onclick]'),
-  ).filter(
-    (n) =>
-      allowed(n) &&
-      /^(开始考试|进入考试|去考试|继续考试|参加考试|继续答题|开始答题|进入|开始|考试)$/.test(
-        norm(n.innerText || n.value),
-      ),
-  )
+  ).filter((n) => allowed(n) && name.test(norm(n.innerText || n.value)))
   if (choices.length !== 1) return { clicked: false }
   choices[0].click()
   return { clicked: true }

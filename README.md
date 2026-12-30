@@ -8,11 +8,22 @@ Agent Xuexitong 是开源第三方学习通客户端。你可以直接在常用�
 
 Rust 共享核心 · MCP 优先 · CLI · macOS · Android · iOS · Docker
 
-[快速上手](#快速上手) · [接入 Agent](#接入-agent) · [89 个工具](docs/COMMANDS.md) · [课堂与位置](docs/CLASSROOM.md) · [多账号](docs/ACCOUNTS.md) · [批量操作](docs/BATCH.md) · [独立考试](docs/EXAMS.md) · [功能覆盖](docs/COVERAGE.md) · [手机协作](docs/DEVICES.md) · [自托管](docs/HOSTING.md) · [验证范围](docs/REVIEW.md) · [上游署名](THIRD_PARTY.md)
+[快速上手](#快速上手) · [接入 Agent](#接入-agent) · [学生端逐项对照](docs/STUDENT.md) · [274 个操作](docs/COMMANDS.md) · [课堂与位置](docs/CLASSROOM.md) · [多账号](docs/ACCOUNTS.md) · [批量操作](docs/BATCH.md) · [独立考试](docs/EXAMS.md) · [功能覆盖](docs/COVERAGE.md) · [手机协作](docs/DEVICES.md) · [自托管](docs/HOSTING.md) · [验证范围](docs/REVIEW.md) · [上游署名](THIRD_PARTY.md)
 
 ![离线演示首页，包含虚构的课程、作业和通知](docs/images/desktop.png)
 
-> **0.2.0-alpha.3** · 我们的目标是做最强的开源第三方学习通客户端，最终完整替代官方客户端。当前仍有功能和学校特有流程未覆盖。请保留官方客户端供身份核验、特殊活动和实际结果核对。本项目独立开发，与超星及学校无隶属关系。
+> **0.2.0-alpha.4** · 我们的目标是做最强的开源第三方学习通客户端，最终完整替代官方客户端。当前仍有功能和学校特有流程未覆盖。请保留官方客户端供身份核验、特殊活动和实际结果核对。本项目独立开发，与超星及学校无隶属关系。
+
+## 这一版适合做什么
+
+在自己的 Agent 里查找任务、整理资料和核对回执。桌面和手机也能接着操作。先读[学生端替代情况](docs/COVERAGE.md)，其中按任务区分平台能力、官方窗口和本机数据。当前重点是学生端，教师和教务功能不在范围内。
+
+- [全局搜索、课程快照与精简 MCP](docs/AGENT.md) · [日程与提醒](docs/PLANNER.md) · [学情与成绩](docs/INSIGHTS.md)
+- [选课与课程管理](docs/ENROLLMENT.md) · [学习任务与图谱](docs/LEARNING_PLANS.md) · [课件](docs/STUDY.md) · [直播回放](docs/LIVECLASS.md) · [统一扫码](docs/SCAN.md)
+- [作业与互评](docs/COURSEWORK.md) · [分组任务](docs/GROUPS.md) · [错题本](docs/REVIEW_SET.md) · [课堂表单](docs/CLASS_FORMS.md)
+- [消息与联系人](docs/MESSAGES.md) · [通知](docs/NOTICES.md) · [讨论](docs/FORUM.md) · [学习小组](docs/COMMUNITY.md)
+- [课程笔记](docs/NOTES.md) · [摘录与收藏](docs/SHARE.md) · [云盘](docs/CLOUD.md) · [离线阅读](docs/OFFLINE.md) · [图书馆](docs/LIBRARY.md) · [外观](docs/APPEARANCE.md)
+- [待交文件](docs/INBOX.md) · [双向传书](docs/DELIVERY.md) · [离线验收](docs/MCP-TESTS.md)
 
 ## 快速上手
 
@@ -63,6 +74,8 @@ approval_mode = "prompt"
 
 只开放查询时使用 `args = ["mcp", "--read-only"]`。想先测试 Agent 的工具调用和作答风格，可以使用 `args = ["demo", "mcp"]`。该进程使用隔离的模拟平台。
 
+如果宿主限制工具数量，可用 `args = ["mcp", "--compact"]`。精简接入的 10 个入口覆盖同一组 274 个操作。加 `--read-only` 后只有 4 个入口、126 个查询。按工具定制过权限时，请先检查新的分类入口。默认仍保留完整工具目录。详见[检索和权限说明](docs/AGENT.md)。
+
 可以用自己的话指挥 Agent。
 
 > 看看两个账号有哪些正在进行的课堂活动，把我需要提供的材料分开列出来。先只看列表。
@@ -94,7 +107,7 @@ MCP 初始化时提供[内置提示词](crates/core/src/instructions.txt)。区�
 | 资源 | `materials`、`download`、`drive`、`inbox` | 课程资料、个人云盘和用户指定的待交文件 |
 | 独立考试 | `exams`、`exam-paper`、`prepare-exam-*` | 进场、开考、读题、翻页、暂存、答题卡核对、正式交卷和回查。依赖兼容的官方网页，尚未真实联调 |
 | 复习 | `grades`、`mistakes` | 作业成绩和错题 |
-| 浏览器 | `prepare-study`、`prepare-window`、`messages` | 桌面独立学习窗口与实验性网页消息，依赖本机 Chromium |
+| 浏览器 | `prepare-study`、`prepare-window`、`messages` | 桌面使用 Chromium，手机使用受限官方窗口。消息与会话还支持原生查询 |
 | 跨设备 | `devices`、`request-file`、`transfer-status`、`cancel-transfer` | 按请求提供文件、照片或与指定活动绑定的一次定位 |
 
 完整参数见[工具参考](docs/COMMANDS.md)。可用 `axxt schema` 导出 JSON Schema。课程重名时使用 `courses` 返回的 `key`。`complete=false` 时检查 `errors` 和 `next_offset`。
@@ -139,7 +152,7 @@ ANSWERS
 | 自己的电脑 | `axxt mcp` 接入 Agent，`axxt ui` 打开界面 |
 | NAS、Docker 或 VPS | [Compose 与 Streamable HTTP](docs/HOSTING.md)，远端使用 HTTPS |
 | 手机独立运行 | [Android 与 iOS 构建](docs/DEVICES.md)，应用进程内运行 Rust 核心 |
-| 手机仅作辅助 | 扫描主机的短时配对码，查看请求，确认后提供一次位置、文件或照片 |
+| 手机仅作辅助 | 扫描主机的短时配对码，按请求定位或双向传送本人选中的文件 |
 
 <p align="center"><img src="docs/images/ios.png" width="30%" alt="iOS 演示"><img src="docs/images/android.png" width="30%" alt="Android 演示"><img src="docs/images/companion.png" width="30%" alt="已确认回传的辅助设备"></p>
 

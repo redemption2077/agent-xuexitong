@@ -31,6 +31,7 @@ pub(super) fn open(c: &Client<'_>, row: &Value) -> Result {
         key: string(&row["exam_key"]),
         id: id.clone(),
         owner: c.who.uid.clone(),
+        review_only: row["review_only"] == true,
         bound: None,
     })));
     let _guard = tab.0.lock().map_err(|_| busy())?;
@@ -42,7 +43,7 @@ pub(super) fn open(c: &Client<'_>, row: &Value) -> Result {
         && reply["clicked"] == true
     {
         return Ok(
-            json!({"state":"opened","window_id":id,"message":"已请求打开考试。请核对官方页面中的考试说明。"}),
+            json!({"state":"opened","window_id":id,"message":if row["review_only"]==true{"已请求打开本人考试记录。"}else{"已请求打开考试。请核对官方页面中的考试说明。"}}),
         );
     }
     if let Ok(reply) = response

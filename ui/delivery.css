@@ -1,0 +1,58 @@
+.dl-panel .quiet {
+  font-size: 13px;
+  line-height: 1.75;
+}
+.dl-list {
+  max-height: min(54dvh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dl-list .pill {
+  flex-shrink: 0;
+}
+.dl-label {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--ap-soft, #f7f9fc);
+}
+.dl-label h3 {
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.dl-label summary {
+  cursor: pointer;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.dl-label code {
+  display: block;
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+  margin-top: 8px;
+}
+.dl-progress {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.dl-progress progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--blue);
+}
+@media (max-width: 480px) {
+  .dl-list .lineitem {
+    gap: 8px;
+  }
+  .dl-list .badge {
+    width: 30px;
+    height: 30px;
+  }
+  .dl-list .pill {
+    padding: 4px 7px;
+  }
+}

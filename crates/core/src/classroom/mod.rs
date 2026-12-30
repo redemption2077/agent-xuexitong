@@ -39,22 +39,22 @@ fn info(kind: i64, sub: &str) -> (&'static str, &'static str, ActivityFilter) {
         5 => ("主题讨论", "discussion", Interaction),
         11 => ("选人", "pick", Interaction),
         14 => ("问卷", "poll", Interaction),
-        17 => ("直播", "", All),
+        17 => ("直播", "live_class", All),
         23 => ("评分", "rating", Interaction),
         35 => ("分组任务", "group_task", Groups),
-        40 => ("PPT 课堂", "", All),
+        40 => ("PPT 课堂", "live_class", All),
         42 => ("随堂练习", "class_quiz", Practice),
         43 => ("投票", "poll", Interaction),
         45 => ("通知", "", All),
-        46 => ("学生反馈", "", Interaction),
+        46 => ("学生反馈", "class_form", Interaction),
         47 => ("计时器", "", All),
         49 => ("白板", "", All),
-        51 => ("同步课堂", "", All),
-        56 => ("超星课堂", "", All),
+        51 => ("同步课堂", "live_class", All),
+        56 => ("超星课堂", "live_class", All),
         59 => ("抽签", "", Interaction),
-        64 => ("腾讯会议", "", All),
-        68 => ("互动练习", "", Practice),
-        77 => ("AI 实践", "", Practice),
+        64 => ("腾讯会议", "live_class", All),
+        68 => ("互动练习", "class_form", Practice),
+        77 => ("AI 实践", "ai_practice", Practice),
         _ => ("活动", "", All),
     }
 }
@@ -91,17 +91,25 @@ fn activity(row: &Value) -> Result {
         "start_time":start,"end_time":display_time(&row["endTime"]),
         "starts_at":timestamp(&row["startTime"]),"ends_at":end,
         "attend_num":int(&row["attendNum"]),"release_num":int(&row["releaseNum"])});
-    if matches!(kind, 45..=47) {
+    if matches!(kind, 45..=47 | 68) {
         item["description"] = json!(clean(
             &dom::plain(&first(row, &["content", "nameTwo"])),
             4000
         ));
     }
-    if kind == 42 {
+    if matches!(kind, 14 | 42 | 46 | 68) {
         item["_quiz_page"] = json!(string(&row["url"]));
+    }
+    if matches!(kind, 17 | 40 | 51)
+        && let Some((_, entry)) = row["url"].as_str().and_then(crate::liveclass::shared_url)
+    {
+        item["_lesson_entry"] = json!(entry.as_str());
     }
     if kind == 5 {
         item["_topic"] = json!(string(&row["extraInfo"]["topicId"]));
+    }
+    if kind == 77 {
+        item["_ai"] = row["content"].clone();
     }
     Ok(item)
 }
@@ -228,7 +236,12 @@ impl Client<'_> {
         }
         Ok(row)
     }
-    fn list_for(&self, c: &Course, ongoing: bool, category: ActivityFilter) -> Result<Vec<Value>> {
+    pub(crate) fn list_for(
+        &self,
+        c: &Course,
+        ongoing: bool,
+        category: ActivityFilter,
+    ) -> Result<Vec<Value>> {
         let mut rows = self.activity_feed(c, !ongoing)?;
         rows.retain(|r| {
             (!ongoing || r["status_code"] == 1)

@@ -3,7 +3,21 @@ use super::*;
 use crate::journal::Preview;
 use url::Url;
 
+mod attachment;
 mod controller;
+mod draft;
+#[cfg(test)]
+mod extended;
+mod team;
+
+pub(crate) enum Action<'a> {
+    Open,
+    Fill(&'a str, &'a str),
+    Draft(&'a str),
+    Submit(&'a str, &'a str),
+    Join(&'a str),
+    Create(&'a str),
+}
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod desktop;
 #[cfg(any(target_os = "ios", target_os = "android", test))]
@@ -124,6 +138,7 @@ fn has_answer(record: &Value) -> bool {
         "attachment",
         "files",
         "draft",
+        "draftContent",
         "note",
     ]
     .iter()
@@ -149,14 +164,26 @@ impl Snapshot {
         if op == "open" {
             return require(text.is_empty(), "INVALID_INPUT", "仅打开时不能传入作答。");
         }
+        if matches!(op, "join" | "create") {
+            return require(
+                text.is_empty() && self.data["unassigned"] == true,
+                "GROUP_PERMISSION",
+                "该任务已有分组或尚未核实组队状态。",
+            );
+        }
         require(
-            matches!(op, "fill" | "submit"),
+            matches!(op, "fill" | "submit" | "draft"),
             "INVALID_INPUT",
             "未知的任务操作。",
         )?;
         if let Some(reason) = &self.blocked {
             return Err(reason.clone());
         }
+        require(
+            op != "draft" || self.data["my_draft"] != text,
+            "UNCHANGED",
+            "草稿内容未改变。",
+        )?;
         plain_input(text, 3000)
     }
     fn matches_receipt(&self, c: &Client<'_>, b: &Value) -> bool {
@@ -192,7 +219,7 @@ impl Snapshot {
                 }
             }
         }
-        own_text
+        own_text && attachment::receipt(my, &b["file"])
     }
 }
 
@@ -376,9 +403,27 @@ impl Client<'_> {
             &d["pptActive"]
         ]));
         data["can_open"] = json!(task_page(&data, c, aid, &self.who.fid).is_ok());
+        team::inspect(&mut data, &row, a, d, status.is_ok());
+        let mine = draft::own(&self.who.uid, a, d);
         let blocked = status
-            .and_then(|_| editable(&row, &data, &group_id, [a, d]))
+            .and_then(|_| {
+                if mine.is_some() {
+                    editable(
+                        &row,
+                        &data,
+                        &group_id,
+                        [&draft::without(a), &draft::without(d)],
+                    )
+                } else {
+                    editable(&row, &data, &group_id, [a, d])
+                }
+            })
             .err();
+        if blocked.is_none()
+            && let Some(text) = mine
+        {
+            data["my_draft"] = json!(text);
+        }
         data["can_edit"] = json!(blocked.is_none());
         data["edit_reason"] = json!(blocked.as_ref().map(|e| e.message));
         // Bind to the login, class, membership, permissions, exact prompt and both records.
@@ -412,64 +457,128 @@ impl Client<'_> {
         course: &str,
         aid: &str,
         revision: &str,
-        op: &str,
-        text: &str,
+        action: Action<'_>,
     ) -> Result {
+        let (op, text, file_name, team_name, verb, notice) = match action {
+            Action::Open => (
+                "open",
+                "",
+                "",
+                "",
+                "打开分组任务",
+                "仅打开官方任务页。当前输入不会带入，请在刷新前保留需要的正文。",
+            ),
+            Action::Fill(text, file) => (
+                "fill",
+                text,
+                file,
+                "",
+                "填入任务正文",
+                "仅填入作答，不点击提交。官方页面可能自动暂存。",
+            ),
+            Action::Draft(text) => (
+                "draft",
+                text,
+                "",
+                "",
+                "保存本人草稿",
+                "尝试保存本人的纯文本草稿，不点击正式提交。",
+            ),
+            Action::Submit(text, file) => (
+                "submit",
+                text,
+                file,
+                "",
+                "提交任务",
+                "将填写作答并点击一次正式提交。提交后可能无法修改。",
+            ),
+            Action::Join(name) => (
+                "join",
+                "",
+                "",
+                name,
+                "加入小组",
+                "只申请本人加入指定小组，不提交作答。加入后可能无法退出。",
+            ),
+            Action::Create(name) => (
+                "create",
+                "",
+                "",
+                name,
+                "新建分组",
+                "在教师允许时以本人身份建立小组，不添加其他学生，不提交作答。",
+            ),
+        };
         let c = self.course(course)?;
         let snapshot = self.group_snapshot(&c, aid)?;
         snapshot.check(revision, op, text)?;
-        self.group_host()?;
         let data = &snapshot.data;
+        let group_action = matches!(op, "join" | "create");
+        let team = if group_action {
+            team::target(data, op, team_name)?
+        } else {
+            Value::Null
+        };
+        let file = attachment::describe(self, file_name)?;
+        self.group_host()?;
         let grouped = data["grouped"] == true;
         let name = string(&data["group_name"]);
-        let audience = if grouped {
+        let audience = if group_action {
+            format!("目标小组「{team_name}」。")
+        } else if grouped {
             format!("小组「{name}」的共同作答。正式提交会影响全组。")
         } else {
             "本任务按个人作答。".to_owned()
         };
-        let (kind, verb, notice) = match op {
-            "open" => (
-                "group_open",
-                "打开分组任务",
-                "仅打开官方任务页。当前输入不会带入，请在刷新前保留需要的正文。",
-            ),
-            "fill" => (
-                "group_fill",
-                "填入任务正文",
-                "仅填入空白编辑区，平台可能自动暂存。不会点击提交。",
-            ),
-            "submit" => (
-                "group_submit",
-                "提交任务",
-                "将填入空白编辑区并点击一次提交。请先核对附件要求和小组意见，提交后可能无法修改。",
-            ),
+        let kind = match op {
+            "open" => "group_open",
+            "fill" => "group_fill",
+            "submit" => "group_submit",
+            "draft" => "group_draft",
+            "join" => "group_join",
+            "create" => "group_create",
             _ => return Err(bad()),
         };
         let ttl = 90;
-        let effect = if op == "open" {
+        let mut effect = if op == "open" {
             notice.to_owned()
         } else {
-            format!("{audience}\n{notice}\n\n{text}")
+            format!("{audience}\n{notice}")
         };
-        let effect = if self.app.is_demo() {
-            format!("离线演示，仅更新模拟记录。\n{effect}")
-        } else {
-            effect
-        };
-        // Reviewing a previous uncertain result must remain possible. Only editing
-        // and submitting the same assignment share a write target.
+        if !text.is_empty() {
+            if let Some(prior) = data["my_draft"].as_str() {
+                if prior != text {
+                    effect.push_str(&format!("\n\n本人原草稿\n{prior}\n\n本次正文"));
+                } else {
+                    effect.push_str("\n\n本次沿用本人草稿");
+                }
+            }
+            effect.push_str(&format!("\n\n{text}"));
+        }
+        if !file.is_null() {
+            effect.push_str(&format!(
+                "\n\n附件 · {file_name}（{} 字节）",
+                int(&file["bytes"]).ok_or_else(bad)?
+            ));
+            if !self.app.is_demo() {
+                effect.push_str("\n选择附件可能立即上传到平台，请核对附件内容。");
+            }
+        }
+        if self.app.is_demo() {
+            effect = format!("离线演示，仅更新模拟记录。\n{effect}");
+        }
+        // Reviewing a previous uncertain result must remain possible.
         let target = if op == "open" { "group_open" } else { "group" };
         Preview {
-            client: self,
-            kind,
-            ttl,
+            client: self,kind,ttl,
             target: json!([target,c.key,aid]),
             label: label(verb,&c,data),
             display:json!({"course":c.key,"activity":aid,"grouped":grouped,"group_name":name,
-                "is_leader":data["is_leader"],"leader_only":data["leader_only"],"text":text,"effect":effect}),
+                "is_leader":data["is_leader"],"leader_only":data["leader_only"],"text":text,
+                "file":file,"target_group":team_name,"effect":effect}),
             payload:json!({"course":c.key,"activity":aid,"revision":revision,"title":data["title"],
                 "grouped":grouped,"group_name":name,"group_id":snapshot.group_id,"op":op,"text":text,
-                "is_leader":data["is_leader"],
+                "is_leader":data["is_leader"],"previous":data["my_draft"],"file":file,"team":team,
                 "answer_page":data["answer_page"],"new_editor":data["new_editor"],"deadline":now()+ttl})
         }.save()
     }
@@ -484,8 +593,17 @@ impl Client<'_> {
             &string(&b["op"]),
             &string(&b["text"]),
         )?;
+        if matches!(b["op"].as_str(), Some("join" | "create")) {
+            let team = team::target(
+                &snapshot.data,
+                &string(&b["op"]),
+                &string(&b["team"]["name"]),
+            )?;
+            require(team == b["team"], "STALE", "组队目标已改变。")?;
+        }
         require(
             snapshot.group_id == b["group_id"]
+                && snapshot.data["my_draft"] == b["previous"]
                 && snapshot.data["title"] == b["title"]
                 && snapshot.data["grouped"] == b["grouped"]
                 && snapshot.data["group_name"] == b["group_name"]
@@ -508,17 +626,29 @@ impl Client<'_> {
         self.group_host()?;
         let page = self.group_url(b)?;
         if self.app.is_demo() {
+            let ready = attachment::materialize(self, b)?;
             let wire = self.app.wire()?.ok_or_else(bad)?;
             self.begin_write()?;
             let mut result =
-                controller::run(self, b, &page, |input| wire.demo_group_button(&input))?;
+                controller::run(self, &ready, &page, |input| wire.demo_group_button(&input))?;
             result["demo"] = json!(true);
             return Ok(result);
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        return self.open_window("group", b);
+        {
+            // The independent worker reads the same staged file again. Never
+            // pass the file itself through the command line or status journal.
+            if !b["file"].is_null() {
+                require(
+                    attachment::describe(self, &string(&b["file"]["name"]))? == b["file"],
+                    "FILE_CHANGED",
+                    "附件已变化，请重新预览。",
+                )?;
+            }
+            self.open_window("group", b)
+        }
         #[cfg(any(target_os = "ios", target_os = "android"))]
-        return native::open(self, b, &page);
+        return native::open(self, &attachment::materialize(self, b)?, &page);
         #[cfg(not(any(
             target_os = "macos",
             target_os = "linux",

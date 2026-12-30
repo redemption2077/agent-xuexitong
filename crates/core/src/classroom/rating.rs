@@ -121,9 +121,11 @@ fn rating_result(
         })
     });
     let text = (!record["content"].is_null()).then(|| record["content"].as_str() == Some(comment));
-    let unchanged =
-        before["rubric"] == after["rubric"] && before["description"] == after["description"];
+    let unchanged = ["rubric", "description", "anonymous", "comment_required"]
+        .iter()
+        .all(|k| before[*k] == after[*k]);
     let verified = after["participated"] == true
+        && reply != "rejected"
         && unchanged
         && matched == Some(true)
         && parts != Some(false)
@@ -196,14 +198,63 @@ impl Client<'_> {
         let mut out = context(c, &row);
         out["description"] = json!(clean(&dom::plain(&string(&active["content"])), 3000));
         out["rubric"] = rubric(active, d)?;
-        out["comment_required"] = json!(truth(&active["commentRequired"]));
-        out["anonymous"] = json!(truth(&active["isanony"]));
+        let sources = [active, &d["pptActive"], d];
+        let mut anonymous = None;
+        for source in sources {
+            for field in ["isanony", "isAnony", "isAnonymous", "anonymous"] {
+                let flag = match string(&source[field]).trim().to_ascii_lowercase().as_str() {
+                    "1" | "true" => Some(true),
+                    "0" | "false" => Some(false),
+                    _ => None,
+                };
+                if let Some(flag) = flag {
+                    require(
+                        anonymous.is_none_or(|previous| previous == flag),
+                        "AMBIGUOUS",
+                        "评分匿名设置不一致，请核对。",
+                    )?;
+                    anonymous = Some(flag);
+                }
+            }
+        }
+        let permitted = sources
+            .iter()
+            .all(|s| !truth(&s["isTeacher"]) && s.get("hasAnswerPermission").is_none_or(truth));
+        out["comment_required"] = json!(sources.iter().any(|v| truth(&v["commentRequired"])));
+        out["anonymous"] = json!(anonymous);
+        out["anonymity"] = json!(match anonymous {
+            Some(true) => "anonymous",
+            Some(false) => "named",
+            None => "unknown",
+        });
+        out["writable"] = json!(
+            permitted
+                && own == Some(false)
+                && check_open(&row).is_ok()
+                && check_active(c, &row, active, true).is_ok()
+                && (d["pptActive"].is_null()
+                    || check_active(c, &row, &d["pptActive"], true).is_ok())
+        );
         out["participated"] = json!(own);
         if own == Some(true) {
             out["recorded_score"] = json!(score(&d["pptUserAttend"]["score"]));
+            if out["rubric"]["split"] == true
+                && let Ok(parts) = list(&d["pptUserAttend"]["scoreList"])
+                && let Some(scores) = parts.iter().map(score).collect::<Option<Vec<_>>>()
+                && let Some(items) = out["rubric"]["items"].as_array()
+                && scores.len() == items.len()
+                && scores
+                    .iter()
+                    .zip(items)
+                    .all(|(v, i)| u64::from(*v) <= i["max"].as_u64().unwrap_or(0))
+                && score(&out["recorded_score"]) == Some(scores.iter().sum())
+            {
+                out["recorded_parts"] = json!(scores);
+            }
         }
         if write {
             ensure_new(&out)?;
+            require(permitted, "NO_PERMISSION", "当前身份或权限不允许评分。")?;
         }
         // Keep the raw personal echo local. No free text or class details enter the receipt.
         let echo = if own == Some(true) {

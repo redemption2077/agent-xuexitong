@@ -5,7 +5,7 @@ use crate::net::{self, Http};
 use scraper::Html;
 use url::Url;
 
-fn student_url(raw: &str, course: &Course, aid: &str, uid: &str) -> Result<Url> {
+pub(super) fn student_url(raw: &str, course: &Course, aid: &str, uid: &str) -> Result<Url> {
     let url = net::safe(raw, false)?;
     require(
         url.host_str() == Some("mobilelearn.chaoxing.com")

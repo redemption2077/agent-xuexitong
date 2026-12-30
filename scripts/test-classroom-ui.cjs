@@ -175,6 +175,13 @@ async function test(browser, width, height) {
     await check('history')
     await page.getByRole('button', { name: '关闭', exact: true }).click()
     await click('全部时段')
+    await page.locator('.cl-switch .active').filter({ hasText: '全部时段' }).waitFor()
+    if (
+      !(await page.getByText('下次课签到', { exact: true }).count()) &&
+      (await button('展开更多活动').isVisible())
+    ) {
+      await click('展开更多活动')
+    }
     await wait('下次课签到')
     await click('考勤')
     assert.equal(await page.getByText('色彩的三要素', { exact: true }).count(), 0)

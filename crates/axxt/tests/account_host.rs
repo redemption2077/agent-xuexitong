@@ -101,9 +101,12 @@ async fn profile_headers_scope_info_qr_uploads_and_account_locks() {
         info["status"]["data"]["account"]
     );
 
-    // No login requests. These are synthetic formats in a temporary demo directory.
-    let state =
-        json!({"at":now(),"uuid":"fake","enc":"test","cookies":[],"approved":false,"ext":"png"});
+    // A new login challenge belongs to an empty profile, never an unrelated active login.
+    let fresh = data(server.tool("account_create", json!({"name":"空白扫码测试"}))).await;
+    let empty_id = fresh["id"].as_str().unwrap();
+    let empty = root.account_core(empty_id).unwrap();
+    let challenge = random_id().unwrap();
+    let state = json!({"at":now(),"uuid":"fake","enc":"test","cookies":[],"approved":false,"ext":"png","challenge":challenge});
     let pixel = b"\x89PNG\r\n\x1a\ndemo";
     for (name, bytes) in [
         ("rust-qr-session.json", serde_json::to_vec(&state).unwrap()),
@@ -114,14 +117,24 @@ async fn profile_headers_scope_info_qr_uploads_and_account_locks() {
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
         opts.create_new(true)
             .write(true)
-            .open(a.paths().root().join(name))
+            .open(empty.paths().root().join(name))
             .unwrap()
             .write_all(&bytes)
             .unwrap();
     }
+    let stale = server
+        .get("/api/qr")
+        .header(ACCOUNT, empty_id)
+        .header("X-Axxt-Challenge", random_id().unwrap());
+    assert_eq!(body(stale).await["error"]["code"], "QR_CHANGED");
+    assert_eq!(
+        body(server.get("/api/qr").header(ACCOUNT, empty_id)).await["error"]["code"],
+        "QR_CHANGED"
+    );
     let image = server
         .get("/api/qr")
-        .header(ACCOUNT, "primary")
+        .header(ACCOUNT, empty_id)
+        .header("X-Axxt-Challenge", challenge)
         .send()
         .await
         .unwrap();
@@ -188,7 +201,14 @@ async fn read_only_http_and_mcp_reject_writes_even_inside_batches() {
             .iter()
             .all(|t| t["annotations"]["readOnlyHint"] == true)
     );
-    for name in ["ax_accounts", "ax_batch_read", "ax_batch_status"] {
+    for name in [
+        "ax_accounts",
+        "ax_batch_read",
+        "ax_batch_status",
+        "ax_offline_files",
+        "ax_offline_read",
+        "ax_delivery_status",
+    ] {
         assert!(items.iter().any(|t| t["name"] == name));
     }
     for name in [
@@ -203,6 +223,10 @@ async fn read_only_http_and_mcp_reject_writes_even_inside_batches() {
         "import_session",
         "operator_key",
         "credentials",
+        "offline_stage",
+        "offline_remove",
+        "delivery_offer",
+        "delivery_decide",
     ] {
         let mcp_name = format!("ax_{name}");
         assert!(!items.iter().any(|t| t["name"] == mcp_name));
@@ -222,6 +246,10 @@ async fn read_only_http_and_mcp_reject_writes_even_inside_batches() {
         "/api/position/test",
         "/api/link/join",
         "/api/link/answer/test",
+        "/api/delivery/list",
+        "/api/delivery/send/test",
+        "/api/delivery/propose",
+        "/link/delivery/list",
         "/link/enroll",
     ] {
         assert_eq!(
@@ -565,3 +593,6 @@ async fn switching_away_from_an_unavailable_default_never_falls_back_silently() 
     assert_eq!(data(host.get("/api/info")).await["account_id"], "primary");
     assert!(!path.exists());
 }
+
+#[path = "account_host/delivery.rs"]
+mod delivery;

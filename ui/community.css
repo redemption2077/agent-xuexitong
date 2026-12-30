@@ -1,0 +1,129 @@
+.cm-board {
+  min-width: 0;
+  max-width: 1100px;
+  overflow-wrap: anywhere;
+  margin-inline: auto;
+}
+.cm-board > *,
+.cm-actions > *,
+.cm-grid > * {
+  min-width: 0;
+}
+.cm-tabs {
+  display: flex;
+  gap: 4px;
+  width: fit-content;
+  border-radius: 12px;
+  padding: 4px;
+  background: #e9eef6;
+}
+.cm-tabs button {
+  padding: 9px 17px;
+  min-height: 38px;
+  white-space: nowrap;
+  color: #53647c;
+  border-radius: 9px;
+  font-weight: 560;
+}
+.cm-tabs .active {
+  color: var(--blue);
+  background: white;
+  box-shadow: 0 1px 4px #0a2d6614;
+}
+.cm-board .cm-tabs + .cm-tabs {
+  background: transparent;
+  padding: 0;
+}
+.cm-board .cm-tabs + .cm-tabs .active {
+  background: #e3edff;
+  box-shadow: none;
+}
+.cm-finder {
+  max-width: 715px;
+  gap: 8px;
+}
+.cm-finder input {
+  min-width: 0;
+}
+.cm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(350px, 100%), 1fr));
+  gap: 15px;
+}
+.cm-group {
+  display: flex;
+  gap: 16px;
+  flex-direction: column;
+}
+.cm-group > .cm-actions {
+  margin-top: auto;
+}
+.cm-actions {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.cm-actions .btn,
+.cm-actions .btn-outline {
+  padding-inline: 12px;
+}
+.cm-actions .text {
+  min-height: 36px;
+}
+.cm-copy {
+  font-size: 15px;
+  line-height: 1.8;
+}
+.cm-post {
+  display: grid;
+  gap: 7px;
+  padding: 19px 0;
+  width: 100%;
+  text-align: left;
+}
+.cm-post:first-child {
+  padding-top: 0;
+}
+.cm-post:last-child {
+  padding-bottom: 0;
+}
+.cm-post .cm-copy,
+.cm-group .cm-copy {
+  color: #4d5d7b;
+  font-size: 14px;
+}
+.cm-reply {
+  padding: 15px 0;
+}
+.cm-entry > .row strong {
+  font-weight: 550;
+}
+@media (max-width: 720px) {
+  .cm-tabs {
+    width: 100%;
+    gap: 2px;
+  }
+  .cm-tabs button {
+    padding: 9px 6px;
+    font-size: 13px;
+    flex: 1;
+  }
+  .cm-actions {
+    gap: 8px;
+  }
+  .cm-actions .text {
+    min-height: 39px;
+  }
+  .cm-entry .cm-copy {
+    font-size: 14px;
+  }
+}
+@media (max-width: 390px) {
+  .cm-actions .ic {
+    display: none;
+  }
+  .cm-actions .btn,
+  .cm-actions .btn-outline {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+}

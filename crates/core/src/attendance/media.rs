@@ -3,6 +3,37 @@ use super::*;
 use crate::storage::{self, MIB};
 use reqwest::blocking::multipart;
 use std::io::Cursor;
+use std::sync::Mutex;
+
+// Serialize image decoding to bound memory use across the local UI and MCP.
+static SCAN: Mutex<()> = Mutex::new(());
+fn busy() -> Problem {
+    err("BUSY", "正在处理另一张二维码，请稍后再试。")
+}
+pub(crate) fn scan_staged(core: &crate::Core, file: &str) -> Result<String> {
+    let _guard = SCAN.try_lock().map_err(|_| busy())?;
+    require(
+        storage::allowed_attachment(file),
+        "BAD_FILE",
+        "请选择待交目录中的二维码图片。",
+    )?;
+    let bytes = storage::read_private(&core.paths.inbox()?.join(file), 12 * MIB)?;
+    Image::load(file, bytes)?.decode_code()
+}
+pub(crate) fn scan_capture(bytes: Vec<u8>) -> Result<String> {
+    let _guard = SCAN.try_lock().map_err(|_| busy())?;
+    require(
+        bytes.len() <= 12 * MIB as usize,
+        "BAD_FILE",
+        "请使用不超过 12 MiB 的图片。",
+    )?;
+    let name = if bytes.starts_with(b"\x89PNG") {
+        "scan.png"
+    } else {
+        "scan.jpg"
+    };
+    Image::load(name, bytes)?.decode_code()
+}
 
 pub(super) struct Image {
     bytes: Vec<u8>,
@@ -57,6 +88,9 @@ impl Image {
             "sha256":digest(&self.bytes),"bytes":self.bytes.len()})
     }
     pub(super) fn scan(&self, aid: &str) -> Result<String> {
+        qr_input(&self.decode_code()?, aid)
+    }
+    fn decode_code(&self) -> Result<String> {
         let img = if self.decoded.width().max(self.decoded.height()) > 2400 {
             self.decoded.thumbnail(2400, 2400).into_luma8()
         } else {
@@ -67,14 +101,14 @@ impl Image {
         require(
             grids.len() == 1,
             "QR_MISMATCH",
-            "照片需包含一个清晰、完整的现场签到二维码。",
+            "照片需包含一个清晰、完整的二维码。",
         )?;
         let (_, raw) = grids
             .pop()
             .ok_or_else(bad)?
             .decode()
-            .map_err(|_| err("QR_MISMATCH", "未识别现场二维码。"))?;
-        qr_input(&raw, aid)
+            .map_err(|_| err("QR_MISMATCH", "未识别二维码。"))?;
+        Ok(raw)
     }
     pub(super) fn upload(
         self,

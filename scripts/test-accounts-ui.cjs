@@ -258,7 +258,7 @@ async function test(browser, width, height, readOnly = false) {
       await start('classroom')
       await wait('查询结果')
       assert.equal(await page.locator('.ac-result').count(), 2)
-      assert.ok(notes.every((r) => ['brief', 'accounts', 'batch_read'].includes(r.tool)))
+      assert.ok(notes.every((r) => ['brief', 'planner_reminders', 'accounts', 'batch_read'].includes(r.tool)))
       await check('result')
     } else {
       partial = true

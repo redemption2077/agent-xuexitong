@@ -1,0 +1,131 @@
+.pf-center {
+  min-width: 0;
+}
+.pf-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 18px;
+  background: linear-gradient(110deg, #f9fbff, white 65%);
+}
+.pf-heading h2 {
+  font-size: 21px;
+  font-weight: 650;
+}
+.pf-heading .grow {
+  flex-basis: 160px;
+}
+.pf-heading .row {
+  gap: 9px;
+}
+.pf-monogram {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  color: var(--blue);
+  background: #e2ebff;
+  font-size: 27px;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+.pf-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.pf-facts {
+  display: grid;
+  margin: 0;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 13px 22px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.pf-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.pf-facts dt {
+  color: var(--quiet);
+}
+.pf-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.pf-row + .pf-row {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  margin-top: 14px;
+}
+.pf-row .btn-outline {
+  flex-shrink: 0;
+  padding-inline: 13px;
+}
+.pf-center .panel > small {
+  display: block;
+  margin-top: 14px;
+}
+.pf-visibility {
+  padding: 10px 13px;
+  background: var(--bg);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--quiet);
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.pf-crop {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.pf-crop img,
+.pf-original {
+  border-radius: 50%;
+  display: block;
+}
+.pf-crop img {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+}
+.pf-original {
+  width: min(220px, 80%);
+  height: auto;
+  margin: 14px auto;
+}
+.pf-footer {
+  flex-wrap: wrap;
+}
+@media (max-width: 720px) {
+  .pf-center .cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pf-monogram {
+    width: 58px;
+    height: 58px;
+    font-size: 24px;
+  }
+  .pf-heading {
+    gap: 13px;
+  }
+  .pf-heading .pf-actions {
+    width: 100%;
+  }
+  .pf-heading .pf-actions button {
+    flex: 1;
+    padding-inline: 8px;
+  }
+  .pf-heading h2 {
+    font-size: 18px;
+  }
+  .pf-facts {
+    gap: 11px 13px;
+  }
+}

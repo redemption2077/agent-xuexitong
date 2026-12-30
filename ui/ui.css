@@ -1334,3 +1334,107 @@ label.exam-option input {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Keep account controls anchored when more student services are available. */
+.sidebar > .nav-sections {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #d6dfed transparent;
+}
+.nav-sections .navbtn {
+  min-height: 38px;
+  padding-block: 8px;
+}
+.nav-sections .section-title {
+  margin-top: 14px;
+  margin-bottom: 6px;
+}
+.sidebar .who {
+  flex: 0 0 auto;
+}
+.hub-group + .hub-group {
+  margin-top: 18px;
+}
+.hub-group h3 {
+  color: var(--muted, #52688a);
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.hub-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.hub-grid .navbtn {
+  display: flex;
+  gap: 6px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1.4;
+  min-height: 70px;
+  text-align: center;
+  padding: 8px 4px;
+  background: #f5f8fc;
+}
+.hub-grid .navbtn .ic {
+  color: #3664ce;
+}
+.hub-grid .navbtn.selected {
+  background: #e6efff;
+}
+.hub-grid .navbtn:hover {
+  background: #edf2fc;
+}
+@media (max-width: 360px) {
+  .hub-grid .navbtn {
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 420px) {
+  .layout .bar:has(.ac-mobile) {
+    padding-inline: 11px;
+    gap: 4px;
+  }
+  .bar h1 {
+    white-space: nowrap;
+  }
+  .bar .pill {
+    flex-shrink: 0;
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 365px) {
+  .workspace .bar:has(.pill) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(4, max-content);
+    grid-template-rows: auto auto;
+    grid-auto-flow: column;
+    gap: 2px 5px;
+    padding-block: calc(6px + env(safe-area-inset-top)) 6px;
+  }
+  .workspace .bar:has(.pill) h1 {
+    grid-area: 1/1;
+    align-self: end;
+    line-height: 1.25;
+    font-size: 17px;
+  }
+  .workspace .bar:has(.pill) .grow {
+    display: none;
+  }
+  .workspace .bar:has(.pill) .pill {
+    grid-area: 2/1;
+    place-self: start;
+    line-height: 1.25;
+    padding: 2px 5px;
+  }
+  .workspace .bar:has(.pill) button {
+    grid-row: 1/3;
+    align-self: center;
+  }
+}

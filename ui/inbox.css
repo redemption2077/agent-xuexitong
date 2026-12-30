@@ -1,0 +1,146 @@
+.ib-panel {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+}
+.ib-panel .quiet {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.ib-toolbar,
+.ib-shortcuts {
+  gap: 9px;
+}
+.ib-filter {
+  display: flex;
+  position: relative;
+  min-width: 0;
+  flex: 0 1 260px;
+  align-items: center;
+}
+.ib-filter input {
+  width: 100%;
+  padding-right: 44px;
+}
+.ib-filter .square {
+  position: absolute;
+  right: 3px;
+  color: var(--blue);
+}
+#ib-result {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+#ib-result .list {
+  min-width: 0;
+  margin-top: 0;
+}
+.ib-foot {
+  min-height: 26px;
+  padding-inline: 4px;
+}
+.ib-summary {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 12px;
+  background: var(--bg);
+  padding: 13px;
+  border-radius: 12px;
+}
+.ib-summary .details {
+  overflow-wrap: anywhere;
+}
+.ib-summary small {
+  display: block;
+  margin-top: 4px;
+}
+.ib-digest summary {
+  color: var(--blue);
+  font-size: 13px;
+}
+.ib-digest code {
+  display: block;
+  color: var(--quiet);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.ib-image {
+  max-width: 100%;
+  max-height: min(42vh, 420px);
+  object-fit: contain;
+  justify-self: center;
+  border-radius: 10px;
+}
+.ib-text {
+  margin: 0;
+  padding: 15px 16px;
+  border-radius: 12px;
+  line-height: 1.7;
+  font-size: 14px;
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: min(44vh, 455px);
+  overflow: auto;
+  background: white;
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+.ib-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.ib-path .text {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.ib-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.ib-actions .btn-outline {
+  white-space: normal;
+  min-width: 0;
+  padding-inline: 8px;
+}
+.ib-warn,
+.ib-warn:hover {
+  color: #b03735;
+}
+#ib-create-body {
+  line-height: 1.65;
+  min-height: 164px;
+  resize: vertical;
+}
+@media (max-width: 650px) {
+  .ib-filter {
+    flex-basis: 100%;
+  }
+  .ib-panel {
+    gap: 13px;
+  }
+  .ib-summary {
+    padding: 10px;
+  }
+  .ib-shortcuts .btn-outline {
+    min-height: 40px;
+  }
+}
+@media (max-width: 380px) {
+  .ib-actions {
+    grid-template-columns: 1fr;
+  }
+  .ib-shortcuts .btn-outline {
+    padding-inline: 10px;
+    gap: 5px;
+  }
+}

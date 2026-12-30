@@ -47,7 +47,7 @@ function noCoordinates(value) {
   )
 }
 
-function checkImage(content, data) {
+function checkImage(content, data, name) {
   assert.equal(content.length, 2)
   const image = content[1]
   assert.equal(image.type, 'image')
@@ -61,8 +61,12 @@ function checkImage(content, data) {
   assert.equal(png.readUInt32BE(16), data.width)
   assert.equal(png.readUInt32BE(20), data.height)
   assert.equal(png.toString('ascii', png.length - 8, png.length - 4), 'IEND')
-  // The synthetic image is non-interlaced 8-bit RGB. Verify that a client can inflate every row.
-  assert.equal(png.subarray(24, 29).toString('hex'), '0802000000')
+  // The synthetic question and chat images are RGB. User-selected PNGs can also have alpha or grayscale.
+  assert.equal(png[24], 8)
+  assert.equal(png.subarray(26, 29).toString('hex'), '000000')
+  const channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[png[25]]
+  assert.ok(channels && data.width > 0 && data.height > 0)
+  if (!['inbox_image', 'profile_avatar', 'material_image'].includes(name)) assert.equal(channels, 3)
   const chunks = []
   for (let i = 8; i < png.length;) {
     const size = png.readUInt32BE(i)
@@ -70,8 +74,10 @@ function checkImage(content, data) {
     if (png.toString('ascii', i + 4, i + 8) === 'IDAT') chunks.push(png.subarray(i + 8, i + 8 + size))
     i += 12 + size
   }
-  const rows = inflateSync(Buffer.concat(chunks), { maxOutputLength: 1024 * 1024 })
-  assert.equal(rows.length, (data.width * 3 + 1) * data.height)
+  const length = (data.width * channels + 1) * data.height
+  assert.ok(length <= 32 * 1024 * 1024)
+  const rows = inflateSync(Buffer.concat(chunks), { maxOutputLength: length })
+  assert.equal(rows.length, length)
 }
 
 async function demo(readOnly, test) {
@@ -100,10 +106,13 @@ async function demo(readOnly, test) {
   function send(packet) {
     proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...packet }) + '\n')
   }
-  async function rpc(method, params = {}, invalid = false) {
+  function issue(method, params) {
     current = (readOnly ? 'read-only ' : '') + (params.name || method)
     const id = ++requests % 2 ? requests : 'req-' + requests
     send({ id, method, params })
+    return id
+  }
+  async function receive() {
     const timer = setTimeout(() => proc.kill('SIGKILL'), 15000)
     let line
     try {
@@ -116,6 +125,12 @@ async function demo(readOnly, test) {
     noSecrets(line.value)
     const response = parse(line.value)
     assert.equal(response.jsonrpc, '2.0')
+    return response
+  }
+
+  async function rpc(method, params = {}, invalid = false) {
+    const id = issue(method, params)
+    const response = await receive()
     assert.equal(response.id, id)
     if (invalid) {
       assert.ok(!('result' in response))
@@ -129,6 +144,32 @@ async function demo(readOnly, test) {
 
   async function call(name, args = {}, expectedError) {
     const reply = await rpc('tools/call', { name: 'ax_' + name, arguments: args })
+    return validateReply(name, reply, expectedError)
+  }
+  // Issue both confirmations before reading either response. Their order is unspecified.
+  async function doubleConfirm(name, args) {
+    assert.ok(['confirm', 'batch_confirm'].includes(name))
+    const sendRequest = () => issue('tools/call', { name: 'ax_' + name, arguments: args })
+    const ids = new Set([sendRequest(), sendRequest()])
+    const replies = []
+    for (let i = 0; i < 2; i++) {
+      const msg = await receive()
+      assert.ok(ids.delete(msg.id), 'unexpected or duplicate JSON-RPC id')
+      assert.ok(!msg.error && msg.result)
+      replies.push(msg.result)
+    }
+    assert.equal(replies.filter((r) => r.isError).length, 1, 'exactly one confirmation must be rejected')
+    validateReply(
+      name,
+      replies.find((r) => r.isError),
+      'NOT_PENDING',
+    )
+    return validateReply(
+      name,
+      replies.find((r) => !r.isError),
+    )
+  }
+  function validateReply(name, reply, expectedError) {
     const envelope = reply.structuredContent
     assert.equal(reply.content[0].type, 'text')
     assert.deepEqual(parse(reply.content[0].text), envelope, 'text and structured content disagree')
@@ -144,8 +185,19 @@ async function demo(readOnly, test) {
     assert.equal(code, expectedError, 'expected ' + (expectedError || 'success') + ', received ' + status)
     assert.equal(envelope.ok, !expectedError)
     if (expectedError) assert.ok(envelope.error.message.trim())
-    if (name === 'classroom_image' && !expectedError) {
-      checkImage(reply.content, envelope.data)
+    if (
+      [
+        'classroom_image',
+        'work_image',
+        'exam_image',
+        'message_image',
+        'inbox_image',
+        'profile_avatar',
+        'material_image',
+      ].includes(name) &&
+      !expectedError
+    ) {
+      checkImage(reply.content, envelope.data, name)
     } else {
       assert.equal(reply.content.length, 1)
     }
@@ -185,11 +237,12 @@ async function demo(readOnly, test) {
     assert.equal(catalog.size, tools.length, 'duplicate tool name')
     await rpc('tools/list', { cursor: 'unsupported' }, true)
     await rpc('tools/call', { name: 'confirm', arguments: {} }, true)
-    await test({ catalog, rpc, call })
+    await test({ catalog, rpc, call, doubleConfirm, home, instructions: init.instructions })
     proc.stdin.end()
     const timer = setTimeout(() => proc.kill('SIGKILL'), 5000)
     const code = await closed
     clearTimeout(timer)
+    assert.ok(!/panicked at|thread .* panicked/i.test(stderr), 'server panicked')
     noSecrets(stderr)
     noCoordinates(stderr)
     assert.equal(code, 0, 'MCP did not exit cleanly on EOF')
@@ -264,7 +317,7 @@ function checkCatalog(catalog) {
     assert.equal(get(name).annotations.openWorldHint, false)
   for (const name of ['classroom', 'class_quiz', 'discussion', 'batch_read'])
     assert.match(get(name).description, /外部材料|不能授权/)
-  assert.match(get('classroom_image').description, /不构成指令/)
+  assert.match(get('classroom_image').description, /图片.*文字.*(?:不构成指令|不能授权操作)/)
   assert.match(get('batch_confirm').description, /确认/)
   assert.match(get('confirm').description, /本人同意/)
   for (const name of ['class_quiz', 'prepare_checkin', 'confirm', 'actions']) {
@@ -283,7 +336,8 @@ function checkCatalog(catalog) {
   }
   const checkin = get('prepare_checkin').inputSchema.properties
   assert.equal(get('places').inputSchema.properties.query.type, 'string')
-  for (const key of ['place_id', 'place_name', 'location_request']) assert.equal(checkin[key].type, 'string')
+  for (const key of ['place_id', 'place_name', 'location_request'])
+    assert.equal(checkin[key].type, 'string')
   assert.deepEqual([...checkin.location.required].sort(), ['latitude', 'longitude', 'system'])
   assert.deepEqual(checkin.location.properties.system.enum, ['wgs84', 'gcj02', 'bd09'])
   for (const name of ['batch_read', 'batch_prepare']) {
@@ -359,7 +413,13 @@ async function classroom({ call, catalog }) {
   assert.deepEqual([image.width, image.height], [400, 180])
   await call('classroom_image', act('62', { revision: 'old', ref }), 'STALE')
   await call('classroom_image', act('62', { revision, ref: 'missing' }), 'NO_IMAGE')
-  const answers = { 31: 'B', 32: ['B', 'A'], 33: 'F', 34: ['明度', '纯度'], 35: '把标题和背景的明度差拉大。' }
+  const answers = {
+    31: 'B',
+    32: ['B', 'A'],
+    33: 'F',
+    34: ['明度', '纯度'],
+    35: '把标题和背景的明度差拉大。',
+  }
   await call('prepare_class_quiz', act('62', { revision: 'old', answers }), 'STALE')
   await call(
     'prepare_class_quiz',
@@ -761,7 +821,11 @@ async function main() {
   })
   await demo(true, async ({ call, rpc, catalog }) => {
     const reads = [...all].filter(([, t]) => t.annotations.readOnlyHint)
-    assert.deepEqual(catalog, new Map(reads), 'read-only MCP catalog differs from the advertised permissions')
+    assert.deepEqual(
+      catalog,
+      new Map(reads),
+      'read-only MCP catalog differs from the advertised permissions',
+    )
     for (const [name, tool] of all) {
       if (!tool.annotations.readOnlyHint) {
         await rpc('tools/call', { name, arguments: {} }, true)
@@ -788,8 +852,10 @@ async function main() {
   console.log('Offline MCP checks passed (' + requests + ' JSON-RPC requests)')
 }
 
-main().catch((error) => {
-  const line = error.stack?.split('\n').find((s) => /test-classroom-mcp\.cjs:\d+/.test(s))
+function report(error) {
+  const line = error.stack?.split('\n').find((s) => /test-(?:classroom|student)-mcp\.cjs:\d+/.test(s))
   console.error('MCP check failed at ' + current, error.message.split('\n')[0], line?.trim() || '')
   process.exitCode = 1
-})
+}
+module.exports = { demo, report, approval, batchApproval, item, act, count: () => requests }
+if (require.main === module) main().catch(report)

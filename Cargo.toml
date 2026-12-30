@@ -4,7 +4,7 @@ resolver = "3"
 default-members = ["crates/axxt", "crates/core"]
 
 [workspace.package]
-version = "0.2.0-alpha.3"
+version = "0.2.0-alpha.4"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/redemption2077/agent-xuexitong"

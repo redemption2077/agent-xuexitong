@@ -13,9 +13,12 @@ mod controller;
 mod demo;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod desktop;
+mod media;
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 pub(crate) mod native;
 mod paper;
+mod result;
+pub(crate) use result::list_details;
 
 use paper::{Phase, Screen};
 
@@ -27,11 +30,15 @@ pub(crate) enum Operation {
     Start,
     Page(ExamPage),
     Save(Answers),
+    Image(media::Photo),
+    Review,
     Submit { allow_incomplete: bool },
 }
 impl Operation {
     fn kind(&self) -> (&'static str, &'static str) {
         match self {
+            Self::Image(_) => ("exam_image_upload", "上传本人作答图片"),
+            Self::Review => ("exam_review_details", "查看已交试卷详情"),
             Self::Start => ("exam_start", "开始考试"),
             Self::Page(_) => ("exam_page", "切换试卷页面"),
             Self::Save(_) => ("exam_save", "填写并暂存本页答案"),
@@ -122,8 +129,19 @@ impl Client<'_> {
         Ok(row.clone())
     }
     pub fn prepare_exam_open(&self, key: &str) -> Result {
-        let row = self.exam_entry(key)?;
-        eligible(&row)?;
+        self.prepare_exam_entry(self.exam_entry(key)?, false)
+    }
+    fn prepare_exam_entry(&self, row: Value, review: bool) -> Result {
+        let key = string(&row["exam_key"]);
+        if review {
+            require(
+                recorded(&row) && row["can_review"] == true,
+                "REVIEW_UNAVAILABLE",
+                "这场考试尚未开放本人的试卷回看。",
+            )?;
+        } else {
+            eligible(&row)?;
+        }
         if !self.app.is_demo() {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             {
@@ -143,13 +161,22 @@ impl Client<'_> {
                 "本机没有独立考试浏览器，请使用桌面主机或官方入口。",
             ));
         }
-        let display = json!({"exam":row,"notice":"确认将打开官方考试入口，可能立即计时或消耗一次作答机会。请勿同时在多个设备作答。"});
+        let display = json!({"exam":row,"notice":if review{"仅打开已交的本人考试记录。试卷、分数和解析分别按教师实际开放范围显示。"}else{"确认将打开官方考试入口，可能立即计时或消耗一次作答机会。请勿同时在多个设备作答。"}});
         Preview {
             client: self,
-            kind: "exam_open",
+            kind: if review {
+                "exam_review_open"
+            } else {
+                "exam_open"
+            },
             target: json!(["exam", key]),
             label: format!(
-                "进入考试 · {} · {}",
+                "{} · {} · {}",
+                if review {
+                    "查看已交考试"
+                } else {
+                    "进入考试"
+                },
                 string(&row["name"]),
                 string(&row["start"])
             ),
@@ -159,14 +186,23 @@ impl Client<'_> {
         }
         .save()
     }
-    pub fn commit_exam_open(&self, b: &Value) -> Result {
-        let row = self.exam_entry(&string(&b["key"]))?;
-        eligible(&row)?;
+    pub fn commit_exam_open(&self, b: &Value, review: bool) -> Result {
+        let mut row = self.exam_entry(&string(&b["key"]))?;
+        if review {
+            require(
+                recorded(&row) && row["can_review"] == true,
+                "REVIEW_UNAVAILABLE",
+                "当前无法核实回看权限。",
+            )?;
+        } else {
+            eligible(&row)?;
+        }
         require(
             fingerprint(&row)? == b["snapshot"],
             "STALE",
             "考试信息已变化，请重新核对。",
         )?;
+        row["review_only"] = json!(review);
         if self.app.is_demo() {
             return demo::open(self, &row);
         }
@@ -200,7 +236,9 @@ impl Client<'_> {
     }
     pub fn exam_paper(&self, id: &str) -> Result {
         let state = self.exam_view(id)?;
-        state.show(&self.scope)
+        let mut view = state.show(&self.scope)?;
+        self.review_exam(&mut view)?;
+        Ok(view)
     }
     pub fn prepare_exam(&self, id: &str, revision: &str, op: Operation) -> Result {
         require(
@@ -228,7 +266,16 @@ impl Client<'_> {
             "STALE",
             "考试目标或操作类型不匹配。",
         )?;
-        let op = state.validate(&self.scope, &revision, requested)?;
+        let mut op = state.validate(&self.scope, &revision, requested)?;
+        match &mut op {
+            Operation::Image(photo) => photo.attach(self)?,
+            Operation::Review => require(
+                recorded(&self.exam_entry(&state.key)?),
+                "NOT_SUBMITTED",
+                "请先核对本人已交卷记录。",
+            )?,
+            _ => {}
+        }
         self.begin_write()?;
         let attempt = if self.app.is_demo() {
             demo::execute(self, &state, &op)

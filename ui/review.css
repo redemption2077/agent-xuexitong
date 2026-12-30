@@ -1,0 +1,139 @@
+.rv-page .panel,
+.rv-card {
+  min-width: 0;
+}
+.rv-page .panel > .quiet {
+  line-height: 1.7;
+  margin: 16px 0;
+}
+.rv-numbers {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.rv-numbers > div {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px 17px;
+  border-radius: 13px;
+  background: var(--bg);
+}
+.rv-numbers > div:nth-child(2) {
+  background: var(--tint);
+  color: var(--blue);
+}
+.rv-numbers b {
+  font-size: 24px;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+}
+.rv-filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.rv-filter > label,
+.rv-filter select {
+  min-width: 0;
+}
+.rv-lookup {
+  margin: 12px 0 18px;
+}
+.rv-lookup input {
+  flex: 1 1 180px;
+}
+.rv-card {
+  display: grid;
+  gap: 11px;
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+.rv-card h3,
+.rv-stem {
+  font-size: 16px;
+  line-height: 1.68;
+  font-weight: 600;
+}
+.rv-card .btn-outline {
+  min-height: 36px;
+  font-size: 13px;
+}
+.rv-source,
+.rv-field,
+.rv-record {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  line-height: 1.65;
+}
+.rv-source small,
+.rv-field small {
+  font-weight: 550;
+  color: var(--quiet);
+}
+.rv-field {
+  background: var(--bg);
+  padding: 12px 14px;
+  border-radius: 11px;
+}
+.rv-record {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.rv-prompts {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+label.rv-choice {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 14px 16px;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+}
+label.rv-choice:has(:checked) {
+  border-color: #94abe7;
+  background: var(--tint);
+}
+.rv-choice input {
+  flex-shrink: 0;
+}
+.rv-ratings {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#rv-options-field[hidden],
+#rv-blank-field[hidden] {
+  display: none;
+}
+@media (max-width: 600px) {
+  .rv-numbers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rv-numbers > div {
+    padding: 12px;
+  }
+  .rv-numbers b {
+    font-size: 21px;
+  }
+  .rv-filter {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rv-filter label:first-child {
+    grid-column: span 2;
+  }
+  .rv-lookup input {
+    flex-basis: 100%;
+  }
+  .rv-page .btn,
+  .rv-page .btn-outline {
+    font-size: 13px;
+    padding: 9px 12px;
+  }
+}

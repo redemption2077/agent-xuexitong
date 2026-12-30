@@ -26,7 +26,7 @@ pub(crate) struct Course {
     #[serde(skip)]
     pub cpi: String,
 }
-fn parse(html: &str) -> Result<Vec<Course>> {
+pub(crate) fn parse(html: &str) -> Result<Vec<Course>> {
     static LINK: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"stucoursemiddle\?([^"'\s<>]+)"#).unwrap());
     let raw = html.replace("&amp;", "&");
@@ -141,6 +141,9 @@ fn select(list: Vec<Course>, selector: &str) -> Result<Course> {
 
 impl Client<'_> {
     pub fn courses(&self) -> Result<Vec<Course>> {
+        self.all_student_courses()
+    }
+    pub(crate) fn web_courses(&self) -> Result<Vec<Course>> {
         parse(
             &self
                 .http
@@ -169,7 +172,7 @@ impl Client<'_> {
             ])
             .text()
     }
-    fn selection(&self) -> Result<Vec<String>> {
+    pub(crate) fn selection(&self) -> Result<Vec<String>> {
         Ok(self.app.paths.get(&self.term_file())?.unwrap_or_default())
     }
     pub fn scoped(&self) -> Result<Vec<Course>> {

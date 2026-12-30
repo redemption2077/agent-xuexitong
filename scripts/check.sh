@@ -14,9 +14,11 @@ if command -v node >/dev/null; then
   done
   if [[ "${AXXT_TEST_MCP:-}" == 1 ]]; then
     cargo build --locked -p axxt
-    node scripts/test-classroom-mcp.cjs
+    for test in scripts/test-*-mcp.cjs; do
+      node "$test"
+    done
   fi
 fi
 if [[ "${AXXT_TEST_CHROME:-}" == 1 ]]; then
-  cargo test --locked -p axxt-core -- --ignored
+  cargo test --locked -p axxt-core -- --ignored --test-threads=1
 fi

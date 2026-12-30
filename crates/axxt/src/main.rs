@@ -13,7 +13,7 @@ use std::{
 
 fn usage() {
     println!(
-        "Agent Xuexitong {VERSION}  ·  用 Rust 重写学习通的开源第三方客户端\n\n  axxt ui [--demo]            本机图形界面\n  axxt serve                  自托管 Web 和 HTTP MCP\n  axxt access-key             查看本机服务密钥，仅供本人使用\n  axxt login [--no-open | --browser]  扫码登录或浏览器登录\n  axxt mcp [--read-only]      启动 stdio MCP\n  axxt schema                 导出工具定义\n  axxt stage FILE             暂存待交文件\n  axxt import-session FILE    核实并导入本人的兼容会话\n  axxt credentials init-key --output PATH  在私有目录新建密钥，须用绝对路径\n  axxt credentials status|encrypt|decrypt  查看或转换本机凭据保护方式\n\n用 axxt accounts 查看账号编号。单账号操作、登录、凭据查看与转换、文件暂存、会话导入及 reviewed 可追加 --account-id ID 指定账号，不改变默认账号。\n\n用 axxt <操作> --help 查看参数，--json 输出紧凑 JSON。"
+        "Agent Xuexitong {VERSION}  ·  用 Rust 重写学习通的开源第三方客户端\n\n  axxt ui [--demo]            本机图形界面\n  axxt serve                  自托管 Web 和 HTTP MCP\n  axxt access-key             查看本机服务密钥，仅供本人使用\n  axxt login [--renew] [--no-open | --browser]  扫码登录或浏览器登录\n  axxt mcp [--read-only] [--compact]      启动 stdio MCP\n  axxt schema                 导出工具定义\n  axxt stage FILE             暂存待交文件\n  axxt import-session FILE    核实并导入本人的兼容会话\n  axxt credentials init-key --output PATH  在私有目录新建密钥，须用绝对路径\n  axxt credentials status|encrypt|decrypt  查看或转换本机凭据保护方式\n\n用 axxt accounts 查看账号编号。单账号操作、登录、凭据查看与转换、文件暂存、会话导入及 reviewed 可追加 --account-id ID 指定账号，不改变默认账号。\n\n用 axxt <操作> --help 查看参数，--json 输出紧凑 JSON。"
     );
     for t in tools() {
         println!("  {:<22} {}", t.name.replace('_', "-"), t.description);
@@ -73,8 +73,8 @@ fn parse(spec: &Tool, args: &[String]) -> Result {
     }
     Ok(Value::Object(parsed))
 }
-fn login(core: &Core, open: bool) -> Result {
-    let qr = core.call("login_qr", json!({}));
+fn login(core: &Core, open: bool, renew: bool) -> Result {
+    let qr = core.call("login_qr", json!({"renew":renew}));
     if qr["ok"] != true {
         return Ok(qr);
     }
@@ -92,7 +92,7 @@ fn login(core: &Core, open: bool) -> Result {
     }
     loop {
         std::thread::sleep(Duration::from_millis(2500));
-        let r = core.call("login_poll", json!({}));
+        let r = core.call("login_poll", json!({"challenge":qr["data"]["challenge"]}));
         if !matches!(
             r["data"]["status"].as_str(),
             Some("waiting" | "confirm_on_phone")
@@ -187,30 +187,48 @@ fn run(args: &[String]) -> Result<Option<Value>> {
                     .collect(),
             )));
         }
-        "demo"
-            if rest.first().is_some_and(|v| v == "mcp")
-                && (rest.len() == 1 || rest == ["mcp", "--read-only"]) =>
-        {
-            let server = mcp::Service::new(Core::demo()?, rest.len() == 2);
+        "mcp" | "demo" if name == "mcp" || rest.first().is_some_and(|v| v == "mcp") => {
+            let demo = name == "demo";
+            let (mut read_only, mut compact) = (false, false);
+            for option in &rest[usize::from(demo)..] {
+                match option.as_str() {
+                    "--read-only" if !read_only => read_only = true,
+                    "--compact" if !compact => compact = true,
+                    _ => return Err(invalid()),
+                }
+            }
+            let core = if demo {
+                Core::demo()?
+            } else {
+                Core::from_env()?
+            };
+            let server = mcp::Service::new(core, read_only).compact(compact);
             runtime()?
                 .block_on(mcp::stdio(server))
                 .map_err(|s| Problem::new("MCP", s))?;
             return Ok(None);
         }
-        "mcp" if rest.is_empty() || rest == ["--read-only"] => {
-            let server = mcp::Service::new(Core::from_env()?, !rest.is_empty());
-            runtime()?
-                .block_on(mcp::stdio(server))
-                .map_err(|s| Problem::new("MCP", s))?;
-            return Ok(None);
-        }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        "login" if rest == ["--browser"] => {
-            let r = scoped()?.browser_login()?;
-            return Ok(Some(json!({"ok":true,"data":r})));
-        }
-        "login" if rest.is_empty() || rest == ["--no-open"] => {
-            return login(&scoped()?, rest.is_empty()).map(Some);
+        "login" => {
+            let renew = rest.iter().filter(|v| v.as_str() == "--renew").count();
+            let options: Vec<_> = rest
+                .iter()
+                .map(String::as_str)
+                .filter(|v| *v != "--renew")
+                .collect();
+            if renew > 1 {
+                return Err(invalid());
+            }
+            match options.as_slice() {
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                ["--browser"] => {
+                    let r = scoped()?.browser_sign_in(renew == 1)?;
+                    return Ok(Some(json!({"ok":true,"data":r})));
+                }
+                [] | ["--no-open"] => {
+                    return login(&scoped()?, options.is_empty(), renew == 1).map(Some);
+                }
+                _ => return Err(invalid()),
+            }
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         "window_worker" if rest.len() == 1 => {

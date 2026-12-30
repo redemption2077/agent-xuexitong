@@ -53,6 +53,26 @@ mod ios {
         ptr,
         sync::OnceLock,
     };
+    /// The caller must release the returned string with axxt_exam_free.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn axxt_login_fetch() -> *mut c_char {
+        axxt_core::login_request()
+            .and_then(|s| CString::new(s).ok())
+            .map_or(ptr::null_mut(), CString::into_raw)
+    }
+
+    /// # Safety
+    /// Arguments point to valid NUL-terminated strings until this call returns.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn axxt_login_closed(id: *const c_char, data: *const c_char) {
+        if !id.is_null()
+            && !data.is_null()
+            && let Ok(id) = unsafe { CStr::from_ptr(id) }.to_str()
+            && let Ok(data) = unsafe { CStr::from_ptr(data) }.to_str()
+        {
+            axxt_core::login_closed(id, data);
+        }
+    }
     /// The caller must release each non-null result once with axxt_exam_free.
     #[unsafe(no_mangle)]
     pub extern "C" fn axxt_exam_fetch() -> *mut c_char {
@@ -102,6 +122,32 @@ mod android {
         objects::{JClass, JString},
         sys::{jboolean, jstring},
     };
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_org_axxt_client_SignInPane_fetch(
+        env: JNIEnv<'_>,
+        _class: JClass<'_>,
+    ) -> jstring {
+        axxt_core::login_request()
+            .and_then(|s| env.new_string(s).ok())
+            .map_or(std::ptr::null_mut(), |s| s.into_raw())
+    }
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_org_axxt_client_SignInPane_closed(
+        mut env: JNIEnv<'_>,
+        _class: JClass<'_>,
+        id: JString<'_>,
+        data: JString<'_>,
+    ) {
+        if let Ok(s) = env.get_string(&id) {
+            let ticket: String = s.into();
+            if let Ok(s) = env.get_string(&data) {
+                let text: String = s.into();
+                axxt_core::login_closed(&ticket, &text);
+            } else {
+                axxt_core::login_closed(&ticket, "");
+            }
+        }
+    }
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_org_axxt_client_ExamView_fetch(
         env: JNIEnv<'_>,

@@ -1,10 +1,5 @@
 //! Calendar dates are computed in the school's UTC+08 time, independent of VPS locale.
-use crate::{
-    auth::Client,
-    catalog::View,
-    common::*,
-    storage::{self, MAX_DOWNLOAD},
-};
+use crate::{auth::Client, catalog::View, common::*};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,7 +33,7 @@ pub(crate) fn parse_time(s: &str) -> Option<PrimitiveDateTime> {
 pub(crate) fn iso(t: PrimitiveDateTime) -> String {
     format!("{}T{:02}:{:02}:00", t.date(), t.hour(), t.minute())
 }
-fn calendar_stamp(t: OffsetDateTime) -> String {
+pub(crate) fn calendar_stamp(t: OffsetDateTime) -> String {
     let v = t.to_offset(UtcOffset::UTC);
     format!(
         "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
@@ -70,6 +65,8 @@ pub(crate) fn time_string(v: &Value) -> String {
 
 #[derive(Serialize, Debug)]
 struct Lesson {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    course_key: String,
     name: String,
     day: String,
     weekday: u32,
@@ -84,8 +81,10 @@ struct Lesson {
 struct Schedule {
     week: usize,
     lessons: Vec<Lesson>,
-    #[serde(skip)]
+    #[serde(rename = "max_week")]
     max: usize,
+    #[serde(skip)]
+    first_date: Option<Date>,
 }
 fn section(t: &str) -> Option<(String, String)> {
     let (a, b) = t.split_once('-')?;
@@ -147,7 +146,14 @@ fn parse(raw: &Value, requested: usize) -> Result<Schedule> {
                 .flatten()
                 .unwrap_or_default()
         };
+        let course = first_nonempty(row, &["courseId", "courseid"]);
+        let class = first_nonempty(row, &["classId", "clazzId", "clazzid"]);
         lessons.push(Lesson {
+            course_key: if is_id(&course) && is_id(&class) {
+                format!("{course}:{class}")
+            } else {
+                String::new()
+            },
             name: first_nonempty(row, &["name", "displayCourseName"]),
             day,
             weekday,
@@ -160,7 +166,12 @@ fn parse(raw: &Value, requested: usize) -> Result<Schedule> {
         });
     }
     lessons.sort_by_key(|l| (l.weekday, l.first));
-    Ok(Schedule { week, lessons, max })
+    Ok(Schedule {
+        week,
+        lessons,
+        max,
+        first_date,
+    })
 }
 fn first_nonempty(v: &Value, keys: &[&str]) -> String {
     first(v, keys)
@@ -188,7 +199,9 @@ impl Client<'_> {
         )?;
         let mut data = self.fetch_schedule(week)?;
         if view == View::Week {
-            return Ok(json!(data));
+            let mut out = json!(data);
+            out["semester_start"] = json!(data.first_date.map(|d| d.to_string()));
+            return Ok(out);
         }
         let now = beijing();
         if view == View::Today {
@@ -221,6 +234,59 @@ impl Client<'_> {
         }
         Ok(json!({"lesson":null,"scope":"本周及接下来最多两周"}))
     }
+    /// Fetch only weeks overlapping this Beijing date range. The platform
+    /// exposes the current semester, so report uncovered dates explicitly.
+    pub(crate) fn schedule_range(&self, from: Date, to: Date) -> Result {
+        let current = self.fetch_schedule(0)?;
+        let first = current
+            .first_date
+            .ok_or_else(|| err("NO_TIMES", "学校未返回学期起始日期，无法按日期查询课表。"))?;
+        let last = first
+            .checked_add(Duration::days((current.max * 7 - 1) as i64))
+            .ok_or_else(unknown)?;
+        let mut errors = vec![];
+        let mut items = vec![];
+        let mut weeks = vec![];
+        if from < first || to > last {
+            errors.push(json!({"reason":"OUTSIDE_TERM","semester_start":first.to_string(),"semester_end":last.to_string()}));
+        }
+        for n in 1..=current.max {
+            let monday = first + Duration::weeks((n - 1) as i64);
+            if monday > to || monday + Duration::days(6) < from {
+                continue;
+            }
+            let other;
+            let schedule = if n == current.week {
+                &current
+            } else {
+                self.pause(140);
+                other = match self.fetch_schedule(n) {
+                    Ok(v) if v.first_date == Some(first) && v.max == current.max => v,
+                    Ok(_) => {
+                        errors.push(json!({"week":n,"reason":"TERM_CHANGED"}));
+                        continue;
+                    }
+                    Err(e) if e.fatal() => return Err(e),
+                    Err(e) => {
+                        errors.push(json!({"week":n,"reason":e.code}));
+                        continue;
+                    }
+                };
+                &other
+            };
+            weeks.push(n);
+            for lesson in &schedule.lessons {
+                let mut row = json!(lesson);
+                row["week"] = json!(n);
+                items.push(row);
+            }
+        }
+        Ok(
+            json!({"items":items,"weeks":weeks,"errors":errors,"complete":errors.is_empty(),
+            "semester_start":first.to_string(),"semester_end":last.to_string()}),
+        )
+    }
+
     pub fn calendar(&self) -> Result {
         let current = self.fetch_schedule(0)?;
         let mut events = BTreeSet::new();
@@ -249,20 +315,14 @@ impl Client<'_> {
             ics.push_str(block);
         }
         ics.push_str("END:VCALENDAR\r\n");
-        let mut result = storage::store(
-            &self.app.paths.downloads,
-            "课表.ics",
-            ics.as_bytes(),
-            MAX_DOWNLOAD,
-            None,
-        )?;
+        let mut result = self.store_registered("课表.ics", ics.as_bytes())?;
         result["events"] = json!(events.len());
         result["skipped"] = json!(skipped);
         Ok(result)
     }
 }
 
-fn escaped(s: &str) -> String {
+pub(crate) fn escaped(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace("\r\n", "\n")
         .replace('\r', "\n")
@@ -270,7 +330,7 @@ fn escaped(s: &str) -> String {
         .replace(';', "\\;")
         .replace(',', "\\,")
 }
-fn fold(line: &str) -> String {
+pub(crate) fn fold(line: &str) -> String {
     let mut n = 0;
     let mut s = String::new();
     for c in line.chars() {

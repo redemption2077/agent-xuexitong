@@ -627,6 +627,10 @@ fn changed_question_and_rejected_receipt_do_not_verify_a_personal_record() {
         let result = confirm(&c, &p);
         assert_eq!(result["error"]["code"], "UNCERTAIN", "{result}");
         assert_eq!(result["data"]["verified"], false);
+        if !changed {
+            assert_eq!(result["data"]["response"], "rejected");
+            assert_eq!(result["data"]["personal_record"], true);
+        }
     }
 }
 

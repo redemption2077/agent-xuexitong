@@ -151,3 +151,32 @@ fn ordered_rubric_and_mandatory_comment_are_validated() {
     assert_eq!(whole["split"], false);
     assert_eq!(whole["maximum"], 100);
 }
+
+#[test]
+fn explicit_rejection_never_verifies_a_matching_total() {
+    let before = json!({"rubric":{"split":false},"description":"节奏","anonymous":true});
+    let after = json!({"rubric":{"split":false},"description":"节奏","anonymous":true,"recorded_score":4,"participated":true});
+    let result = rating_result("rejected", &before, &after, &json!({"score":4}), &[4], "");
+    assert_eq!(result["state"], "uncertain");
+    assert_eq!(result["verified"], false);
+}
+
+#[test]
+fn readback_exposes_only_consistent_parts_and_respects_denied_permission() {
+    let (app, _) = fixture(
+        json!({"pptUserAttend":{"status":1,"uid":101,"score":50,"scoreList":[30,20],"content":"不回显的评语"}}),
+        Value::Null,
+    );
+    let data = app.call("rating", json!({"course":"11:21","activity_id":"64"}));
+    assert_eq!(data["data"]["recorded_parts"], json!([30, 20]));
+    assert!(!data.to_string().contains("不回显的评语"));
+    let (app, wire) = fixture(
+        json!({"pptUserAttend":null,"hasAnswerPermission":false}),
+        Value::Null,
+    );
+    assert_eq!(
+        app.call("prepare_rating", input())["error"]["code"],
+        "NO_PERMISSION"
+    );
+    assert_eq!(wire.writes.load(SeqCst), 0);
+}

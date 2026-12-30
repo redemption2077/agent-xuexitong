@@ -1,0 +1,74 @@
+.app-search .row > input[type='search'] {
+  min-width: 0;
+  flex: 1;
+}
+.app-search .source-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.app-search .source-grid label {
+  display: flex;
+  position: relative;
+  gap: 0;
+  cursor: pointer;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 520;
+}
+.app-search .source-grid input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.app-search .source-grid span {
+  border: 1px solid var(--line);
+  padding: 6px 11px;
+  border-radius: 20px;
+  display: block;
+  color: var(--quiet);
+}
+.app-search .source-grid input:checked + span {
+  color: var(--blue);
+  background: var(--tint);
+  border-color: var(--blue);
+}
+.app-search .source-grid input:focus-visible + span {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.app-search #ax-scope:empty,
+.app-search #ax-matches:empty {
+  display: none;
+}
+.app-search .lineitem {
+  width: 100%;
+  overflow: hidden;
+}
+.app-search .lineitem .grow {
+  min-width: 0;
+}
+.app-search .lineitem h3 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.app-search #ax-matches {
+  min-width: 0;
+}
+@media (max-width: 420px) {
+  .app-search .source-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px 4px;
+  }
+  .app-search .source-grid span {
+    text-align: center;
+    padding: 7px 0;
+    width: 100%;
+    font-size: 12px;
+  }
+}

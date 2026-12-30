@@ -13,6 +13,16 @@ use std::{
 use tempfile::NamedTempFile;
 
 pub const MIB: u64 = 1024 * 1024;
+// Keep one evaluated expression comfortably below Android's IPC budget even
+// after base64 and UTF-16 encoding. The offset counts original bytes.
+pub(crate) const BRIDGE_BLOCK: usize = 256 * 1024;
+pub(crate) fn browser_file_parts(bytes: &[u8]) -> impl Iterator<Item = (usize, String)> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    bytes
+        .chunks(BRIDGE_BLOCK)
+        .enumerate()
+        .map(|(index, part)| (index * BRIDGE_BLOCK, STANDARD.encode(part)))
+}
 pub const MAX_UPLOAD: u64 = 50 * MIB;
 pub const MAX_DOWNLOAD: u64 = 500 * MIB;
 
@@ -181,6 +191,9 @@ fn opened(path: &Path, private: bool, write: bool) -> Result<File> {
 pub(crate) fn private_rw(path: &Path) -> Result<File> {
     opened(path, true, true)
 }
+pub(crate) fn private_read(path: &Path) -> Result<File> {
+    opened(path, true, false)
+}
 pub(crate) fn read_private(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     opened(path, true, false)?
@@ -253,7 +266,13 @@ pub(crate) fn store(
         let path = if i == 0 {
             dir.join(&name)
         } else {
-            dir.join(format!("{}-{name}", &random_id()?[..8]))
+            // Keep a duplicate's name within the same byte limit as the original,
+            // including its extension, so that it remains visible and removable.
+            let mut start = name.len().saturating_sub(201);
+            while !name.is_char_boundary(start) {
+                start += 1;
+            }
+            dir.join(format!("{}-{}", &random_id()?[..8], &name[start..]))
         };
         match tmp.persist_noclobber(&path) {
             Ok(_) => {
@@ -284,6 +303,7 @@ pub(crate) fn allowed_attachment(name: &str) -> bool {
                 | "xls"
                 | "xlsx"
                 | "txt"
+                | "md"
                 | "csv"
                 | "png"
                 | "jpg"
@@ -303,7 +323,7 @@ pub fn stage(paths: &Paths, path: &Path) -> Result {
     let f = opened(path, false, false)?;
     let name = path.file_name().and_then(|s| s.to_str()).ok_or_else(bad)?;
     require(
-        allowed_attachment(name),
+        allowed_attachment(name) && clean(name, 210) == name,
         "BAD_FILE",
         "不支持该文件名或文件类型。",
     )?;
@@ -318,22 +338,59 @@ pub fn stage(paths: &Paths, path: &Path) -> Result {
     result["uploaded"] = json!(false);
     Ok(result)
 }
-pub(crate) fn inbox(paths: &Paths) -> Result {
+pub(crate) fn inbox(paths: &Paths, query: &str, offset: usize, limit: usize) -> Result {
+    require(
+        query.chars().count() <= 120 && (1..=100).contains(&limit),
+        "INVALID_INPUT",
+        "文件搜索词最多 120 个字符，每页 1 至 100 项。",
+    )?;
+    let needle = query.trim().to_lowercase();
+    let dir = paths.inbox()?;
     let mut files = Vec::new();
-    for entry in fs::read_dir(paths.inbox()?)? {
+    let mut skipped = 0usize;
+    for entry in fs::read_dir(&dir)? {
         let p = entry?;
-        if !p.file_type()?.is_file() {
+        // Readers may race a completed stage/rename. Only report the current directory
+        // entry, never follow a link to obtain metadata.
+        let m = match p.metadata() {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        if !m.is_file() {
+            skipped += 1;
             continue;
         }
-        let name = p.file_name().to_string_lossy().to_string();
-        if !allowed_attachment(&name) {
+        let Ok(name) = p.file_name().into_string() else {
+            skipped += 1;
+            continue;
+        };
+        #[cfg(unix)]
+        if m.nlink() != 1 || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o077 != 0
+        {
+            skipped += 1;
             continue;
         }
-        files.push(json!({"name":name,"bytes":p.metadata()?.len()}));
+        if !allowed_attachment(&name) || clean(&name, 210) != name || m.len() > MAX_UPLOAD {
+            skipped += 1;
+            continue;
+        }
+        if name.to_lowercase().contains(&needle) {
+            files.push(json!({"name":name,"bytes":m.len()}));
+        }
     }
     files.sort_by(|x, y| x["name"].as_str().cmp(&y["name"].as_str()));
-    files.truncate(100);
-    Ok(json!({"directory":paths.inbox()?,"files":files}))
+    let total = files.len();
+    let page = files
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .collect::<Vec<_>>();
+    let next = offset.saturating_add(page.len());
+    Ok(
+        json!({"directory":dir,"files":page,"total":total,"skipped":skipped,"offset":offset,
+        "complete":next>=total,"next_offset":(next<total).then_some(next)}),
+    )
 }
 #[cfg(test)]
 mod tests {

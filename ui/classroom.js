@@ -26,6 +26,8 @@ export function createClassroomUI({
   pick,
   fileHeader,
   follow,
+  liveDetail,
+  courseWindow,
 }) {
   const sections = [
     ['all', '全部'],
@@ -45,6 +47,8 @@ export function createClassroomUI({
     42: ['exam', 1],
     43: ['stats', 2],
     45: ['bell', 5],
+    46: ['message', 4],
+    68: ['exam', 2],
     54: ['clock', 0],
     74: ['exit', 0],
   }
@@ -76,6 +80,8 @@ export function createClassroomUI({
     14: 'poll',
     43: 'poll',
     42: 'class_quiz',
+    46: 'class_form',
+    68: 'class_form',
     23: 'rating',
     35: 'group_task',
   }
@@ -110,6 +116,7 @@ export function createClassroomUI({
     include = false,
     reply = null,
     staged = null,
+    scanSource = null,
     cloud = null,
     deferred = null
   function reset() {
@@ -117,6 +124,7 @@ export function createClassroomUI({
     include = false
     reply = null
     staged = null
+    scanSource = null
     cloud = null
     deferred = null
     positionUI.clear()
@@ -147,9 +155,11 @@ export function createClassroomUI({
     return go('classroom')
   }
   const open = (a) =>
-    navigate(() => {
-      selected = a
-    })
+    a.detail_tool === 'ax_live_class' && available('live_class')
+      ? liveDetail(args(a))
+      : navigate(() => {
+          selected = a
+        })
   const back = () =>
     navigate(() => {
       selected = null
@@ -307,7 +317,7 @@ export function createClassroomUI({
     ${a.category === 'attendance' || d.mode ? btn('我的考勤', () => attendance(a.course.key), 'text', 'cal') : ''}</div>`,
       status(d.status ? d : a),
     )}
-    ${available('prepare_window') && !state.info.demo && !(a.type_id === 35 && d.can_open) ? btn('打开官方课程窗口', () => follow('prepare_window', args(a), '课程窗口'), 'text', 'next') : ''}</div>`
+    ${available('prepare_window') && !state.info.demo && !(a.type_id === 35 && d.can_open) ? btn('打开官方课程窗口', () => courseWindow(a.course, a.id), 'text', 'next') : ''}</div>`
   }
   function detailBox(a, d, body) {
     return `<div class="deck classroom"><div class="row between wrap">${btn('课堂活动', back, 'text', 'back')}${note(a.course.name + ' · ' + a.course.key)}</div><div class="cl-layout">
@@ -317,7 +327,7 @@ export function createClassroomUI({
   function review(data) {
     const p = data.preview
     if (p.form)
-      return `<div class="cl-review">${p.form.questions
+      return `${privacy(p.form)}<div class="cl-review">${p.form.questions
         .map((q, i) => {
           const values = p.answers[q.id] || []
           const v = values.map((x) => {
@@ -330,11 +340,14 @@ export function createClassroomUI({
     if (data.action === 'discussion')
       return `${hint(p.visibility, 'info')}${p.reply_to ? `<blockquote>${esc(p.reply_to.content)}</blockquote>` : ''}<p class="details">${esc(p.message)}</p>`
     if (data.action === 'rating')
-      return details([
-        ...p.activity.rubric.items.map((r, i) => [r.title, `${p.scores[i]} / ${r.max}`]),
-        ['总分', p.total],
-        ['评语', p.comment],
-      ])
+      return (
+        privacy(p.activity) +
+        details([
+          ...p.activity.rubric.items.map((r, i) => [r.title, `${p.scores[i]} / ${r.max}`]),
+          ['总分', p.total],
+          ['评语', p.comment],
+        ])
+      )
     if (data.action === 'checkin')
       return `${details([
         ['方式', method[p.mode]],
@@ -430,6 +443,7 @@ export function createClassroomUI({
                   ...args(key),
                   revision: q.revision,
                   ref: v.ref,
+                  form: ['feedback', 'interactive_practice', 'questionnaire'].includes(q.kind),
                 })
                 if (!b.isConnected || selected !== key) return
                 const img = document.createElement('img')
@@ -445,10 +459,33 @@ export function createClassroomUI({
       )
       .join('')
   }
+  function privacy(d) {
+    if (d.kind === 'class_quiz') return ''
+    const text = {
+      anonymous: '平台标记匿名，仍使用本人账号提交。',
+      named: '平台标记为实名。',
+      unknown: '平台未注明是否匿名。',
+    }[d.anonymity]
+    return text ? note(text) : ''
+  }
   function quiz(a, d) {
     const isQuiz = d.kind === 'class_quiz'
-    const tool = isQuiz ? 'class_quiz' : 'poll'
-    const label = isQuiz ? '提交练习' : d.kind === 'survey' ? '提交问卷' : '投票'
+    const form = ['feedback', 'interactive_practice', 'questionnaire'].includes(d.kind)
+    const tool = form ? 'class_form' : isQuiz ? 'class_quiz' : 'poll'
+    const label = {
+      feedback: '提交课堂反馈',
+      interactive_practice: '提交互动练习',
+      questionnaire: '提交问卷',
+      class_quiz: '提交练习',
+      survey: '提交问卷',
+      poll: '投票',
+    }[d.kind]
+    const pages = form ? [...new Set(d.questions.map((q) => q.page))] : []
+    const jump = (i) => {
+      const target = $('[data-q="' + i + '"]')
+      target?.scrollIntoView({ block: 'center' })
+      target?.querySelector('input:not(:disabled),textarea:not(:disabled)')?.focus({ preventScroll: true })
+    }
     const writable = d.writable && available('prepare_' + tool)
     const editable = writable ? '' : 'disabled'
     const choose = (q, i) => {
@@ -469,11 +506,15 @@ export function createClassroomUI({
                     `<div class="cl-opt"><label><input name="answer-${i}" value="${esc(o.value)}" ${mine.includes(o.value) ? 'checked' : ''} type="${q.kind === 'multiple' ? 'checkbox' : 'radio'}" ${editable}><span>${esc(o.value)}</span><span>${esc(o.content)}</span></label>${media(d, o)}</div>`,
                 )
                 .join('')
-      return `<fieldset class="cl-question" data-q="${i}"><legend><b>${i + 1}</b> ${esc(qnames[q.kind])} ${!q.required ? ' · 选答' : ''}${q.kind === 'multiple' && q.min_choices > 0 && q.max_choices > 0 ? ' · 选 ' + q.min_choices + (q.max_choices === q.min_choices ? '' : ' 至 ' + q.max_choices) + ' 项' : ''}</legend>
+      const heading =
+        pages.length > 1 && d.questions[i - 1]?.page !== q.page
+          ? '<h3 class="cl-form-page">第 ' + (pages.indexOf(q.page) + 1) + ' 页</h3>'
+          : ''
+      return `${heading}<fieldset class="cl-question" data-q="${i}"><legend><b>${i + 1}</b> ${q.scale ? '量表 · 单选' : esc(qnames[q.kind])} ${!q.required ? ' · 选答' : ''}${q.kind === 'multiple' && q.min_choices > 0 && q.max_choices > 0 ? ' · 选 ' + q.min_choices + (q.max_choices === q.min_choices ? '' : ' 至 ' + q.max_choices) + ' 项' : ''}</legend>
             <h3 class="details">${esc(q.title || a.title)}</h3>${media(d, q)}${q.unrendered_media ? hint('题目还包含未显示的媒体，请核对原题。') : ''}
-            ${q.supported ? body : hint('此题需要在官方课堂页面完成。')}</fieldset>`
+            ${q.supported ? (q.scale ? '<div class="cl-scale">' + body + '</div>' : body) : hint('此题需要在官方课堂页面完成。')}</fieldset>`
     }
-    const prepare = () => {
+    const collect = (checkOnly) => {
       const answers = {}
       for (const [i, q] of d.questions.entries()) {
         const el = $('[data-q="' + i + '"]')
@@ -481,21 +522,90 @@ export function createClassroomUI({
         const values = Array.from(el.querySelectorAll('input:checked,input[type=text],textarea')).map(
           (e) => e.value,
         )
-        if (!values.some((v) => v.trim()) && !q.required) continue
-        if (!values.length || values.some((v) => !v.trim())) {
-          el.querySelector('input,textarea')?.focus()
+        if (!values.some((v) => v.trim()) && (!q.required || checkOnly)) continue
+        if (!checkOnly && (!values.length || values.some((v) => !v.trim()))) {
+          jump(i)
           throw new Error(`请完成第 ${i + 1} 题。`)
+        }
+        if (
+          !checkOnly &&
+          q.kind === 'multiple' &&
+          (values.length < q.min_choices || values.length > q.max_choices)
+        ) {
+          jump(i)
+          throw new Error(`第 ${i + 1} 题的选项数量不符合要求。`)
         }
         answers[q.id] = ['multiple', 'blanks'].includes(q.kind) ? values : values[0]
       }
-      return preview(tool, { ...args(a), revision: d.revision, answers }, label)
+      return { ...args(a), revision: d.revision, answers }
     }
-    return `<div class="row wrap between">${pill(d.questions_hidden ? '平台未回显原题' : '共 ' + d.questions.length + ' 题')}${d.anonymous ? note('平台标记匿名') : ''}</div>
+    const check = async () => {
+      const epoch = state.dialog
+      const result = await call('check_class_answers', { ...collect(true), form })
+      if (selected !== a || state.dialog !== epoch || state.page !== 'classroom') return
+      const links = result.issues
+        .map((v) =>
+          v.number
+            ? btn(
+                '第 ' + v.number + ' 题 · ' + v.message,
+                () => {
+                  close()
+                  jump(v.number - 1)
+                },
+                'btn-outline',
+              )
+            : hint(v.message),
+        )
+        .join('')
+      modal(
+        '检查填写',
+        note('已填写 ' + result.answered + ' / ' + result.checked + ' 题。只核对格式，不评分、不保存。') +
+          (result.ready
+            ? pill('填写完整，可核对提交', 'good')
+            : links || hint('请至少填写一题，并核对活动状态。')) +
+          btn('返回答卷', close, 'subtle'),
+      )
+    }
+    const nav =
+      pages.length > 1
+        ? '<div class="row wrap">' +
+          pages
+            .map((p, i) =>
+              btn(
+                '第 ' + (i + 1) + ' 页',
+                () => jump(d.questions.findIndex((q) => q.page === p)),
+                'btn-outline',
+              ),
+            )
+            .join('') +
+          '</div>'
+        : ''
+    const prepare = () => preview(tool, collect(false), label)
+    return `<div class="row wrap between">${pill(d.questions_hidden ? '平台未回显原题' : '共 ' + d.questions.length + ' 题')}${privacy(d)}</div>
+       ${d.description ? '<p class="details">' + esc(d.description) + '</p>' : ''}${d.block_message ? hint(d.block_message) : ''}${nav}
        ${d.has_draft ? hint('已有个人草稿或附件，暂不覆盖。请先在原课堂核对。') : d.participated ? hint('已有本人参与记录。只有平台实际回显的答案会显示在这里。', 'info') : d.participated === null ? hint('暂时无法核实本人参与记录。') : ''}
-       ${d.questions.map(choose).join('')}${writable ? action('核对' + label, prepare) : ''}`
+       ${d.questions.map(choose).join('')}${writable && available('check_class_answers') ? btn('检查填写', check, 'btn-outline', 'check') : ''}${writable ? action('核对' + label, prepare) : ''}`
   }
   function rating(a, d) {
-    const write = available('prepare_rating') && a.status_code === 1 && d.participated === false
+    const write = available('prepare_rating') && d.writable === true
+    const quick = (r, i) => {
+      if (!write || r.max > 10) return ''
+      return (
+        '<div class="row wrap cl-quick-score">' +
+        Array.from({ length: r.max + 1 }, (_, score) =>
+          btn(
+            score + ' 分',
+            () => {
+              const input = $('#score-' + i)
+              input.value = String(score)
+              input.dispatchEvent(new Event('input', { bubbles: true }))
+            },
+            'btn-outline',
+          ),
+        ).join('') +
+        '</div>'
+      )
+    }
     const send = () => {
       const scores = d.rubric.items.map((r, i) => {
         const el = $('#score-' + i)
@@ -509,12 +619,12 @@ export function createClassroomUI({
         '评分',
       )
     }
-    return `<p class="details">${esc(d.description)}</p>
+    return `<p class="details">${esc(d.description)}</p>${privacy(d)}
    ${d.participated ? hint(d.recorded_score != null ? '已评分 · ' + d.recorded_score + ' 分' : '平台已记录评分。', 'info') : d.participated === null ? hint('暂未核实本人的评分状态。') : ''}
    ${d.rubric.items
      .map(
        (r, i) => `<label class="cl-score"><span class="grow">${esc(r.title)}</span>
-     ${write ? `<input type="number" min="0" max="${r.max}" step="1" inputmode="numeric" required id="score-${i}" placeholder="分数">` : ''}<small>满分 ${r.max}</small></label>`,
+     ${write ? `<input type="number" min="0" max="${r.max}" step="1" inputmode="numeric" required id="score-${i}" placeholder="分数">` : d.recorded_parts?.[i] != null ? pill(d.recorded_parts[i] + ' 分', 'good') : ''}<small>满分 ${r.max}</small></label>${quick(r, i)}`,
      )
      .join('')}
    ${
@@ -563,7 +673,7 @@ export function createClassroomUI({
       )
       .join('')
     return `<p class="cl-prompt details">${esc(d.content || d.topic || '请参照课堂讨论要求。')}</p>
-     ${d.has_attachment ? hint('本主题另有附件，请对照原文。') : ''}
+     ${media(d, d)}${d.unrendered_media || (d.has_attachment && !d.images?.length) ? hint('本主题另有附件，请对照原文。') : ''}
      <div class="row wrap between"><h3>${include ? '公开回复' : '我的回复'}</h3>${
        d.class_visible
          ? btn(
@@ -617,6 +727,12 @@ export function createClassroomUI({
   const group = createGroupUI({
     $,
     args,
+    modal,
+    close,
+    busy,
+    pick,
+    stage: (file) => api('stage', file, fileHeader(file.name)),
+    changed: () => { dirty = true },
     available,
     state,
     go,
@@ -653,6 +769,7 @@ export function createClassroomUI({
     },
   })
   function photoName() {
+    scanSource = null
     const s = $('#cl-photo-name')
     if (s) s.textContent = staged?.name || cloud?.name || '尚未选择图片'
     dirty = !!(staged || cloud)
@@ -754,6 +871,13 @@ export function createClassroomUI({
   function checkin(a, d) {
     const name = d.action
     const demo = state.info.demo
+    if (scanSource && d.mode !== 'qr') {
+      scanSource = null
+      return (
+        hint('该活动当前不接受现场二维码，请返回课堂核对最新要求。') +
+        btn('返回课堂', back, 'btn-outline', 'back')
+      )
+    }
     const send = () => {
       const req = args(a)
       if (d.mode === 'code' || d.mode === 'gesture') req.code = $('#check-code').value.trim()
@@ -762,6 +886,9 @@ export function createClassroomUI({
         if (raw && staged) throw new Error('二维码链接和图片请选择一种。')
         if (raw) req.qr_link = raw
         else if (staged) req.qr_file = staged.name
+        else if (scanSource?.scan_ref) req.scan_ref = scanSource.scan_ref
+        else if (scanSource?.text) req.qr_link = scanSource.text
+        else if (scanSource?.qr_file) req.qr_file = scanSource.qr_file
         else throw new Error('请拍下现场二维码或粘贴完整内容。')
       } else if (d.mode === 'photo') {
         if (staged) req.photo_file = staged.name
@@ -826,7 +953,7 @@ export function createClassroomUI({
           const stagedFile = await api('stage', file, fileHeader(file.name))
           if (state.seq === n) useFile(stagedFile)
         }, 'photo')
-      top += `<div class="cl-photo stack"><strong id="cl-photo-name" class="details">尚未选择图片</strong><div class="row wrap">
+      top += `<div class="cl-photo stack"><strong id="cl-photo-name" class="details">${d.mode === 'qr' && scanSource ? '已带入本次扫码内容，尚未提交' : '尚未选择图片'}</strong><div class="row wrap">
          ${btn('拍照或选图', select, 'btn-outline', 'scan')}${btn('待交文件', inbox, 'btn-outline', 'inbox')}
          ${d.mode === 'photo' ? btn('本人云盘', () => drive(), 'btn-outline', 'file') : ''}
          ${available('request_file') && !demo ? btn('手机回传', () => request(a, d), 'btn-outline', 'phone') : ''}
@@ -835,11 +962,16 @@ export function createClassroomUI({
            () => {
              cloud = null
              staged = null
+             if ($('#check-link')) $('#check-link').value = ''
              photoName()
            },
            'text',
          )}</div>
-         ${note('选图会在当前主机的待交目录保留副本。确认前不会上传到学习通。')}</div>`
+         ${note(
+           scanSource?.scan_ref
+             ? '刚才扫码的图片未保存到待交箱。若在此另选图片，会保留副本。'
+             : '选图会在当前主机的待交目录保留副本。确认前不会上传到学习通。',
+         )}</div>`
       if (d.mode === 'qr') {
         top += `<label>或粘贴完整扫码内容<input type="password" id="check-link" autocomplete="off" placeholder="SIGNIN:… 或现场链接"></label>`
         if (d.rotating) top += hint('二维码会刷新，请使用当前现场码并及时确认。', 'info')
@@ -915,6 +1047,10 @@ export function createClassroomUI({
         [...document.querySelectorAll('.cl-score input')].reduce((v, f) => v + (f.valueAsNumber || 0), 0),
       )
     if (e.target.id === 'check-code') padChanged()
+    if (e.target.id === 'check-link' && scanSource) {
+      scanSource = null
+      $('#cl-photo-name').textContent = '尚未选择图片'
+    }
   }
   document.addEventListener('input', onInput)
   document.addEventListener('change', (e) => {
@@ -922,20 +1058,38 @@ export function createClassroomUI({
       filter(e.target.value, history)
   })
   async function detail(a) {
-    const kind = read[a.type_id]
+    let kind = read[a.type_id]
     let d
     try {
       d = kind
         ? await call(kind, { ...args(a), ...(kind === 'discussion' ? { include_class: include } : {}) })
         : a
+      if (kind === 'poll' && d.form_tool === 'ax_class_form' && available('class_form')) {
+        kind = 'class_form'
+        d = await call(kind, args(a))
+      }
     } catch (e) {
       return detailBox(a, {}, hint(e.message, 'error'))
     }
     const render =
-      { checkin_info: checkin, discussion, rating, class_quiz: quiz, poll: quiz }[kind] || interaction
+      { checkin_info: checkin, discussion, rating, class_quiz: quiz, class_form: quiz, poll: quiz }[kind] ||
+      interaction
     return detailBox(a, d, render(a, d))
   }
   return {
+    openActivity: open,
+    fromScan: (row, source) => {
+      if (!row?.course?.key || ![2, 54, 74].includes(row.type_id)) {
+        throw new Error('当前课程无法核对这项签到或签退。')
+      }
+      return navigate(() => {
+        selected = row
+        course = row.course.key
+        cache = null
+        category = 'attendance'
+        scanSource = source
+      })
+    },
     forCourse: (c) => {
       category = 'all'
       return filter(c.key, true)

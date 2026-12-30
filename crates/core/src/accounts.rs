@@ -18,11 +18,16 @@ use std::{
 const PRIMARY: &str = "primary";
 const REGISTRY: &str = "accounts.json";
 const REGISTRY_LOCK: &str = "accounts.lock";
+// Separate from the edit lock: a reader may be checking membership while its
+// caller already holds the edit lock. Only the final atomic replacement uses it.
+const SNAPSHOT_LOCK: &str = "accounts-snapshot.lock";
 const READERS: &str = "profile-readers.lock";
 
 /// Account administration and batch commands always have host scope.
 pub fn account_scoped(name: &str) -> bool {
-    name != "accounts" && !name.starts_with("account_") && !name.starts_with("batch_")
+    !matches!(name, "accounts" | "guide")
+        && !name.starts_with("account_")
+        && !name.starts_with("batch_")
 }
 
 /// Syntactic check only. Resolution also requires membership in this host's registry.
@@ -81,13 +86,33 @@ fn valid_name(name: &str) -> bool {
 }
 
 impl Registry {
+    fn persist(&self, host: &Paths) -> Result<()> {
+        let gate = crate::storage::private_rw(&host.root.join(SNAPSHOT_LOCK))?;
+        gate.lock()?;
+        host.put(REGISTRY, self)
+    }
+
+    fn snapshot(host: &Paths) -> Result<Option<Self>> {
+        match host.get::<Self>(REGISTRY) {
+            // Consecutive atomic replacements can unlink every descriptor between
+            // open and fstat. Wait for one stable generation, then reopen it through
+            // all the usual ownership, link-count, size and permission checks.
+            Err(e) if e.code == "BUSY" => {
+                let gate = crate::storage::private_rw(&host.root.join(SNAPSHOT_LOCK))?;
+                gate.lock_shared()?;
+                host.get(REGISTRY)
+            }
+            other => other,
+        }
+    }
+
     fn load(host: &Paths) -> Result<Self> {
         require(
             !host.root.join(REGISTRY).is_symlink(),
             "UNSAFE_FILE",
             "账号清单不能为链接。",
         )?;
-        let reg = host.get::<Self>(REGISTRY)?.unwrap_or_default();
+        let reg = Self::snapshot(host)?.unwrap_or_default();
         let mut ids = HashSet::new();
         let mut names = HashSet::new();
         let mut owners = HashSet::new();
@@ -256,7 +281,7 @@ impl Core {
             owner: None,
         });
         self.create_profile("demo2")?;
-        self.paths.put(REGISTRY, &registry)
+        registry.persist(&self.paths)
     }
 
     fn list_accounts(&self, reg: &Registry) -> Result {
@@ -350,7 +375,7 @@ impl Core {
                 let _companion = profile.paths.lock("companion.lock")?;
                 profile.require_empty()?;
                 reg.items.retain(|a| a.id != item.id);
-                self.paths.put(REGISTRY, &reg)?;
+                reg.persist(&self.paths)?;
                 // Never recursively delete. A late file or unknown artifact remains untouched.
                 profile.remove_scaffolding();
                 return Ok(
@@ -359,7 +384,7 @@ impl Core {
             }
             _ => return Err(bad()),
         };
-        self.paths.put(REGISTRY, &reg)?;
+        reg.persist(&self.paths)?;
         Ok(json!({"id":result.id, "name":result.name, "active_id":reg.active_id}))
     }
 
@@ -457,7 +482,7 @@ impl Core {
         }
         let item = reg.items.iter_mut().find(|a| a.id == id).ok_or_else(bad)?;
         item.owner = Some(owner);
-        host.put(REGISTRY, &reg)
+        reg.persist(host)
     }
 }
 

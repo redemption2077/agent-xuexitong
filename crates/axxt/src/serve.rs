@@ -5,7 +5,7 @@ use std::{
     net::SocketAddr,
 };
 
-const HELP: &str = "axxt ui [--demo] [--print-url] [--read-only] [--lan 192.168.1.20:6177]\naxxt serve [--listen 127.0.0.1:6176] [--public-origin https://host.example] [--read-only]\n\nui 默认启动本机临时端口。--print-url 只输出带临时密钥的本机链接，请勿公开。\nserve 通过 axxt access-key 在终端内查看访问密钥，外网访问请使用 HTTPS 反向代理。";
+const HELP: &str = "axxt ui [--demo] [--print-url] [--read-only] [--lan 192.168.1.20:6177]\naxxt serve [--listen 127.0.0.1:6176] [--public-origin https://host.example] [--read-only] [--compact-mcp]\n\nui 默认启动本机临时端口。--print-url 只输出带临时密钥的本机链接，请勿公开。\nserve 通过 axxt access-key 在终端内查看访问密钥，外网访问请使用 HTTPS 反向代理。";
 pub async fn start(ui: bool, rest: &[String]) -> Result<()> {
     let usage = || Problem::new("INVALID_INPUT", HELP);
     let mut opts = Options::default();
@@ -30,6 +30,7 @@ pub async fn start(ui: bool, rest: &[String]) -> Result<()> {
             "--print-url" if ui => show = true,
             "--listen" => listen = it.next().ok_or_else(usage)?.parse().map_err(|_| usage())?,
             "--read-only" => opts.read_only = true,
+            "--compact-mcp" => opts.compact_mcp = true,
             "--public-origin" if !ui => {
                 opts.public_origin = Some(it.next().ok_or_else(usage)?.clone())
             }

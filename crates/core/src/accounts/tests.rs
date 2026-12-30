@@ -450,7 +450,7 @@ fn a_live_desktop_window_stays_with_its_original_profile() {
     let id = random_id().unwrap();
     let file = crate::windows::name(&id).unwrap();
     profile.paths.put(&file,&json!({
-        "scope":scope,"status":"waiting_user","mode":"study","updated":now(),"body":{"private":true}
+        "scope":scope,"status":"waiting_user","mode":"study","demo":false,"updated":now(),"body":{"private":true}
     })).unwrap();
     switch(&host, "demo2");
     let args = json!({"window_id":id});

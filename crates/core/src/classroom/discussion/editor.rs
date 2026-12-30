@@ -81,7 +81,7 @@ fn literal(s: &mut &str, depth: usize) -> Result<Value> {
     Ok(value)
 }
 
-fn initializer(page: &str) -> Result<Value> {
+pub(super) fn initializer(page: &str) -> Result<Value> {
     static REASSIGN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\bwindow\s*\.\s*obj\s*(?:\.\s*urlToken\s*)?=").unwrap());
     let doc = Html::parse_document(page);

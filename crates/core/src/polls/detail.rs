@@ -5,16 +5,38 @@ use crate::classroom::{check_open, timestamp};
 #[derive(Default)]
 struct Evidence {
     attendance: mine::Attendance,
-    anonymous: bool,
+    anonymous: Option<bool>,
+    bound_form: bool,
+    starts: Option<i64>,
+    ends: Option<i64>,
     count: Option<usize>,
     closed: bool,
     no_permission: bool,
 }
 impl Evidence {
+    fn privacy(&mut self, obj: &Value) -> Result<()> {
+        for key in ["isanony", "isAnony", "isAnonymous", "anonymous"] {
+            let value = match string(&obj[key]).trim().to_ascii_lowercase().as_str() {
+                "true" | "1" => Some(true),
+                "false" | "0" => Some(false),
+                _ => None,
+            };
+            if let Some(value) = value {
+                require(
+                    self.anonymous.is_none_or(|previous| previous == value),
+                    "AMBIGUOUS",
+                    "课堂匿名设置不一致，请重新核对。",
+                )?;
+                self.anonymous = Some(value);
+            }
+        }
+        Ok(())
+    }
     fn inspect(&mut self, d: &Value, c: &Course, row: &Value, uid: &str) -> Result<Vec<Value>> {
         let aid = string(&row["id"]);
         check_detail(c, &aid, d)?;
         mine::check_owner(d, uid)?;
+        self.privacy(d)?;
         require(
             !truth(&d["isTeacher"]),
             "NO_PERMISSION",
@@ -33,12 +55,32 @@ impl Evidence {
                 "仅能读取本人的学生答题页面。",
             )?;
             has_active = true;
+            let ms = (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
+            self.starts = [
+                self.starts,
+                timestamp(&active["startTime"]),
+                timestamp(&active["starttime"]),
+            ]
+            .into_iter()
+            .flatten()
+            .max();
+            self.ends = [
+                self.ends,
+                timestamp(&active["endTime"]),
+                timestamp(&active["endtime"]),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
             self.closed |= check_active(c, row, active, true).is_err()
-                || timestamp(&active["startTime"]).is_some_and(|v| v > now() * 1000 + 999)
-                || timestamp(&active["endtime"]).is_some_and(|v| v <= now() * 1000)
+                || self.starts.is_some_and(|v| v > ms)
+                || self.ends.is_some_and(|v| v <= ms)
                 || truth(&active["isDelete"]);
             self.no_permission |= active.get("hasAnswerPermission").is_some_and(|v| !truth(v));
-            self.anonymous |= truth(&active["isanony"]) || truth(&active["isAnony"]);
+            self.privacy(active)?;
+            self.bound_form |= string(&active["id"]) == aid
+                && int(&active["activeType"]) == int(&row["type_id"])
+                && first(d, &["puid", "uid", "userId", "userid"]) == uid;
         }
         if let Some(record) = d.get("pptUserAttend") {
             self.attendance.inspect(c, &aid, uid, record)?;
@@ -97,8 +139,22 @@ impl Client<'_> {
         quiz: bool,
         write: bool,
     ) -> Result<Sheet> {
+        self.decode_sheet(c, row, quiz, write, false)
+    }
+    pub(super) fn form_sheet(&self, c: &Course, row: &Value) -> Result<Sheet> {
+        self.decode_sheet(c, row, false, false, true)
+    }
+    fn decode_sheet(
+        &self,
+        c: &Course,
+        row: &Value,
+        quiz: bool,
+        write: bool,
+        form: bool,
+    ) -> Result<Sheet> {
         let aid = string(&row["id"]);
         let kind = match (int(&row["type_id"]), quiz) {
+            (Some(14 | 46 | 68), false) if form => "form",
             (Some(43), false) => "poll",
             (Some(14), false) => "survey",
             (Some(42), true) => "class_quiz",
@@ -111,6 +167,8 @@ impl Client<'_> {
         };
         let mut evidence = Evidence {
             closed: check_open(row).is_err(),
+            starts: timestamp(&row["starts_at"]),
+            ends: timestamp(&row["ends_at"]),
             ..Evidence::default()
         };
         let mut source = Vec::new();
@@ -190,13 +248,44 @@ impl Client<'_> {
             rows.push(fields);
         }
         let mut data = context(c, row);
+        data["starts_at"] = json!(evidence.starts);
+        data["ends_at"] = json!(evidence.ends);
+        data["starts"] = json!(evidence.starts);
+        data["ends"] = json!(evidence.ends);
         let participated = records.participated(questions.len(), evidence.attendance);
         data["participated"] = json!(participated);
         data["kind"] = json!(kind);
         data["anonymous"] = json!(evidence.anonymous);
+        data["anonymity"] = json!(match evidence.anonymous {
+            Some(true) => "anonymous",
+            Some(false) => "named",
+            None => "unknown",
+        });
+        let paged = source
+            .iter()
+            .any(|q| !q["pageNum"].is_null() && int(&q["pageNum"]) != Some(0));
+        if kind == "survey" && paged {
+            data["form_tool"] = json!("ax_class_form");
+        }
+        if form {
+            let page_ids = questions
+                .iter()
+                .map(|q| int(&q["page"]).unwrap_or(-1))
+                .collect::<Vec<_>>();
+            let linear = source.iter().all(|q| {
+                q["pageNum"].is_null() || int(&q["pageNum"]).is_some_and(|n| (0..=100).contains(&n))
+            }) && page_ids.first().is_none_or(|n| matches!(n, 0 | 1))
+                && page_ids
+                    .windows(2)
+                    .all(|w| w[0] <= w[1] && w[1] <= w[0] + 1);
+            data["form_bound"] =
+                json!(evidence.bound_form && evidence.count == Some(source.len()) && linear);
+            data["pages"] = json!(page_ids.iter().collect::<BTreeSet<_>>().len());
+        }
         data["questions_hidden"] = json!(hidden);
         data["has_draft"] = json!(records.draft && participated != Some(true));
-        let complete = questions.iter().any(|q| q["supported"] == true)
+        let complete = (kind != "survey" || !paged)
+            && questions.iter().any(|q| q["supported"] == true)
             && questions
                 .iter()
                 .all(|q| q["supported"] == true || q["required"] == false);

@@ -1,0 +1,96 @@
+.sh-launch {
+  max-width: 100%;
+}
+.sh-editor,
+.sh-item,
+.sh-choice,
+.sh-row {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sh-editor {
+  width: 100%;
+  max-width: 690px;
+  margin-inline: auto;
+}
+.sh-editor select {
+  text-overflow: ellipsis;
+}
+.sh-row,
+.sh-choice,
+.sh-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.sh-row {
+  flex-wrap: wrap;
+}
+.sh-row input[type='search'] {
+  flex: 1;
+  min-width: 80px;
+}
+.sh-row .text {
+  min-height: 36px;
+}
+.sh-row small {
+  margin-left: auto;
+}
+.sh-quote {
+  margin: 0;
+  padding: 12px 16px;
+  border-left: 3px solid var(--blue);
+  background: var(--tint);
+  border-radius: 0 10px 10px 0;
+  max-height: 35dvh;
+  overflow: auto;
+}
+#sh-excerpt {
+  font-weight: 400;
+  min-height: 144px;
+  background: var(--bg);
+}
+#sh-comment {
+  min-height: 85px;
+}
+.sh-item {
+  padding: 10px 0;
+}
+.sh-item .sh-row {
+  justify-content: flex-end;
+}
+.sh-choice {
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  cursor: pointer;
+}
+.sh-choice input {
+  flex-shrink: 0;
+}
+.sh-choice small {
+  display: block;
+  margin-top: 4px;
+}
+.sh-choice:has(:checked) {
+  background: var(--tint);
+  border-color: var(--blue);
+}
+.sh-markdown {
+  max-height: 46dvh;
+}
+@media (max-width: 400px) {
+  .sh-row,
+  .sh-item,
+  .sh-choice {
+    gap: 7px;
+  }
+  .sh-row .btn,
+  .sh-row .btn-outline {
+    padding-inline: 10px;
+  }
+  .sh-row .ic {
+    display: none;
+  }
+}

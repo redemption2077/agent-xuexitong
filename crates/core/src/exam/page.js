@@ -1,5 +1,5 @@
 // A finite set of user-visible operations. Values passed from Rust are data, never script.
-async request => {
+async (request) => {
   const valid = () =>
     ['https://mooc1-api.chaoxing.com', 'https://mooc1.chaoxing.com'].includes(location.origin) &&
     location.pathname.startsWith('/exam-ans/') &&
@@ -10,7 +10,14 @@ async request => {
       .replace(/\s+/g, ' ')
       .trim()
   const txt = (el) => norm(el?.innerText ?? el?.textContent)
-  const visible = (el) => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden'
+  const visible = (el) =>
+    !!(
+      el &&
+      el.getClientRects().length &&
+      !el.closest('[hidden],[aria-hidden=true],template') &&
+      getComputedStyle(el).visibility === 'visible' &&
+      (!el.checkVisibility || el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+    )
   const enabled = (el) =>
     visible(el) &&
     !el.disabled &&
@@ -34,7 +41,13 @@ async request => {
   }
   function identity() {
     const url = new URL(location.href)
-    const user = unique([...get('userId'), ...get('uid')])
+    const user = unique([
+      ...get('userId'),
+      ...get('uid'),
+      ...get('puid'),
+      ...url.searchParams.getAll('userId'),
+      ...url.searchParams.getAll('uid'),
+    ])
     const paper = unique([
       ...get('testPaperId'),
       ...get('examId'),
@@ -121,7 +134,7 @@ async request => {
     /^(?:剩余时间[：: ]*)?0{1,2}:00(?::00)?$/.test(readTimer()) ||
     get('timeOver').includes('true') ||
     get('remainTime').some((v) => v === '0')
-  const blocked = () => !valid() || verification() || expired() || identity() !== binding
+  const blocked = () => !valid() || verification() || (!reviewRoute && expired()) || identity() !== binding
   const delay = (ms) => new Promise((done) => setTimeout(done, ms))
   const cleanAnswer = (t) =>
     String(t ?? '')
@@ -154,45 +167,265 @@ async request => {
       .filter(Boolean)
   }
   const readInput = (n) => cleanAnswer('value' in n ? n.value : n.innerText)
-  function inspectQuestion(node) {
-    const id = String(
-      node.getAttribute('data') ||
-        node.dataset.questionId ||
-        node.id.match(/(?:sigleQuestionDiv_|question)([0-9]+)$/)?.[1] ||
-        '',
+  const reviewRoute = [
+    '/exam-ans/exam/test/look',
+    '/exam-ans/mooc2/exam/look',
+    '/exam-ans/exam/test/reVersionPaperMarkContentNew',
+  ].includes(location.pathname)
+  const released = () =>
+    reviewRoute && binding && !verification() && !get('isTeacher').some((v) => ['true', '1'].includes(v))
+  const controlForReview = () => {
+    const controls = all(document, clickables).filter((el) => {
+      if (
+        !trustedButton(el) ||
+        el.closest(dialogSel) ||
+        !['查看试卷详情', '试卷详情', '查看试卷', '查看答卷'].includes(buttonLabel(el))
+      )
+        return false
+      const href = el.getAttribute('href')
+      if (!href || href === '#' || /^javascript:\s*(?:void\s*\(\s*0\s*\))?\s*;?$/i.test(href)) return true
+      const dest = new URL(href, location.href)
+      if (
+        dest.username ||
+        dest.password ||
+        dest.pathname !== '/exam-ans/exam/test/reVersionPaperMarkContentNew'
+      )
+        return false
+      const source = new URL(location.href)
+      return ['examId', 'examAnswerId', 'courseId', 'classId', 'cpi'].every((k) => {
+        const values = dest.searchParams.getAll(k)
+        return (
+          values.length <= 1 &&
+          (!values.length || !source.searchParams.has(k) || values[0] === source.searchParams.get(k))
+        )
+      })
+    })
+    return controls.length === 1 ? controls[0] : null
+  }
+  const titleSelector =
+    '.mark_name,.tit,.qtContent,.question-title,.questionStem,.stem,.Zy_TItle,.sub_title,.question_title'
+  const childSelector =
+    '.clozeTextNewQuesItem[data-itemid],.swiper-slide[data-itemid],.reading_answer,.sub_que,.sub_question,.child_question,.clozeText'
+  const pictureList = (scope, slot) => {
+    if (!scope) return []
+    const list = []
+    for (const img of all(scope, 'img').filter(visible)) {
+      const src = img.currentSrc || img.src
+      if (!src || src.length > 16384 || img.closest('[hidden],[aria-hidden=true],.font-cxsecret')) continue
+      let url
+      try {
+        url = new URL(src, location.href)
+      } catch {
+        continue
+      }
+      if (
+        !['https:', 'http:'].includes(url.protocol) ||
+        url.username ||
+        url.password ||
+        url.port ||
+        url.hash ||
+        !['image.chaoxing.com', 'p.chaoxing.com', 'p.ananas.chaoxing.com', 'p.cldisk.com'].includes(
+          url.hostname,
+        ) ||
+        !/^\/(?:star[34]|pic)\/[a-zA-Z0-9._/-]+$/.test(url.pathname)
+      )
+        continue
+      const alt = norm(img.alt)
+      list.push({ slot, name: alt && !alt.includes('//') ? alt.slice(0, 96) : '题图', _source: url.href })
+    }
+    return list
+  }
+  const fieldText = (root, sel) => {
+    const nodes = all(root, sel).filter(visible)
+    return nodes.length === 1 ? txt(nodes[0]) : ''
+  }
+  function feedback(node, images) {
+    // Only selectors within a rendered marking panel. Never read data attributes or scripts for a solution.
+    const value = (sel, slot) => {
+      const hits = all(node, sel).filter(visible)
+      if (hits.length !== 1) return ''
+      images.push(...pictureList(hits[0], slot))
+      return txt(hits[0])
+    }
+    const mine = value('.mark_answer .stuAnswerContent,.newAnswerBx .myAnswer .answerCon', 'mine')
+    const reference = value(
+      '.mark_answer .rightAnswerContent,.newAnswerBx .correctAnswer .answerCon',
+      'reference',
     )
-    if (!/^[0-9]{1,24}$/.test(id)) return null
-    const title = pick(node, '.mark_name,.tit,.qtContent,.question-title,.questionStem,.stem,.Zy_TItle')
-    const stem = txt(title)
+    const score = fieldText(
+      node,
+      '.mark_answer .mark_score,.mark_answer .stuScore,.newAnswerBx .answerScore,.mark_answer .score',
+    )
+    const comment = value(
+      '.mark_answer .teacherComment,.mark_answer .teacherRemark,.newAnswerBx .teacherComment',
+      'comment',
+    )
+    let analysis = value(
+      '.mark_answer .analysisContent,.mark_answer .answerAnalysis,.newAnswerBx .answerAnalysis .answerCon',
+      'analysis',
+    )
+    if (!analysis) {
+      const rows = all(node, '.eye_over .same,.mark_answer .same').filter(
+        (el) => visible(el) && /^答案解析\s*[:：]?/.test(txt(el)),
+      )
+      if (rows.length === 1) {
+        const el = pick(rows[0], '.status3')
+        if (el) {
+          analysis = txt(el)
+          images.push(...pictureList(el, 'analysis'))
+        }
+      }
+    }
+    return { mine, reference, score, comment, analysis }
+  }
+  function photoControl(node, kind) {
+    if (kind !== 'text' && kind !== 'blanks') return { upload: [], answer_media: false, file: null }
+    const regions = all(
+      node,
+      '.stem_answer,.answerFile,.fileUpload,.uploadPic,.uploadImage,.answer-upload,.answerContent,[contenteditable=true]',
+    )
+    const attached =
+      regions.some((area) =>
+        all(area, 'img,video,audio,.attachment,.file-item,.upload-item').some(visible),
+      ) || editors(node).some((el) => el.querySelector('img,video,audio,.attachment'))
+    const none = { upload: [], answer_media: attached, file: null }
+    if (
+      kind !== 'text' ||
+      attached ||
+      typeof DataTransfer !== 'function' ||
+      all(node, 'input[type=file]').some((el) => el.files?.length)
+    )
+      return none
+    const files = all(node, 'input[type=file]').filter((el) => {
+      if (
+        !regions.some((parent) => parent.contains(el)) ||
+        el.disabled ||
+        el.matches(':disabled') ||
+        el.hasAttribute('capture') ||
+        el.getAttribute('aria-disabled') === 'true' ||
+        el.closest(titleSelector + ',.mark_answer,.disabled')
+      )
+        return false
+      if (el.form?.action && new URL(el.form.action, location.href).origin !== location.origin) return false
+      const labels = Array.from(el.labels || []).filter(visible)
+      const described = [el.getAttribute('aria-label'), ...labels.map(txt)].join(' ')
+      return (
+        (visible(el) || labels.length > 0) &&
+        (/image\/|\.(?:jpe?g|png)/i.test(el.accept) || /上传图片|添加图片|上传照片/.test(described))
+      )
+    })
+    if (files.length !== 1) return none
+    const file = files[0]
+    const values = file.accept
+      .toLowerCase()
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const any = !values.length || values.includes('image/*')
+    const upload = ['image/png', 'image/jpeg'].filter(
+      (mime) =>
+        any ||
+        values.includes(mime) ||
+        (mime === 'image/png' ? values.includes('.png') : values.some((s) => ['.jpeg', '.jpg'].includes(s))),
+    )
+    return { upload, answer_media: false, file }
+  }
+  function inspectQuestion(node, childId = '', review = false) {
+    const id =
+      childId ||
+      String(
+        node.getAttribute('data') ||
+          node.dataset.questionId ||
+          node.id.match(/(?:sigleQuestionDiv_|question)([0-9]+)$/)?.[1] ||
+          '',
+      )
+    if (!/^[0-9]{1,24}(?:\.\d{1,3})?$/.test(id)) return null
+    const title = pick(node, titleSelector)
+    const stem =
+      txt(title) ||
+      (childId && node.matches('.clozeTextNewQuesItem,.clozeText')
+        ? '第 ' + childId.split('.')[1] + ' 空'
+        : '')
     const fields = all(node, 'input[type=hidden]')
     const hidden = (prefix) => fields.find((n) => n.id === prefix + id || n.name === prefix + id)?.value
     const info = norm(
-      hidden('typeName') ||
-        node.getAttribute('typename') ||
-        txt(node.querySelector('.colorShallow,.questionType')) ||
-        hidden('type') ||
+      node.getAttribute('typename') ||
+        txt(pick(node, '.colorShallow,.questionType')) ||
+        (!review && (hidden('typeName') || hidden('type'))) ||
         '',
     )
-    const media = !!node.querySelector('img,audio,video,math,svg')
-    const rich = editors(node)
-    const kinds = [
-      ['single', /单选|^0$/],
-      ['multiple', /多选|^1$/],
-      ['judge', /判断|^3$/],
-      ['blanks', /填空|^2$/],
-      ['text', /简答|论述|计算|作文|名词解释|^([4-8]|26)$/],
-    ]
-    let kind = kinds.find(([, re]) => re.test(info))?.[0] || 'unsupported'
+    const children = []
+    const images = pictureList(title, 'stem')
+    let kind =
+      [
+        ['compound', /阅读理解|完形|完型|复合|材料题|^1[459]$/],
+        ['single', /单选|^0$/],
+        ['multiple', /多选|^1$/],
+        ['judge', /判断|^3$/],
+        ['blanks', /填空|^2$/],
+        ['text', /简答|论述|计算|作文|名词解释|^([4-8]|26)$/],
+      ].find(([, re]) => re.test(info))?.[0] || 'unsupported'
+    const media = all(node, 'img,audio,video,math,svg').some(visible)
+    const parts = all(node, childSelector)
+    const sub = parts.filter((n) => !parts.some((p) => p !== n && p.contains(n)))
+    const secret = !!node.querySelector('.font-cxsecret') || /[\uE000-\uF8FF]/.test(stem)
+    if (!childId && (kind === 'compound' || sub.length > 1)) {
+      const valid =
+        sub.length > 0 &&
+        sub.length <= 100 &&
+        sub.every(
+          (part) =>
+            visible(part) &&
+            (!part.matches('.swiper-slide') ||
+              !part.parentElement.querySelector('.swiper-slide-active') ||
+              part.matches('.swiper-slide-active')),
+        ) &&
+        (!title || !sub.some((el) => el.contains(title))) &&
+        (stem || images.length) &&
+        !secret
+      if (valid) {
+        for (const [i, el] of sub.entries()) {
+          const item = inspectQuestion(el, id + '.' + (i + 1), review)
+          if (!item) return null
+          children.push(item)
+        }
+      }
+      return {
+        question: {
+          id,
+          kind: children.length ? 'compound' : 'unsupported',
+          stem,
+          images,
+          children: children.map((e) => e.question),
+          options: [],
+          blanks: 0,
+          answer: null,
+          has_media: media,
+          upload: [],
+          answer_media: false,
+          feedback: null,
+        },
+        children,
+        mapping: [],
+        rich: [],
+      }
+    }
+    if (childId && (kind === 'unsupported' || kind === 'compound')) {
+      if (pick(node, '.child-mulChoice,input[type=checkbox]')) kind = 'multiple'
+      else if (pick(node, '.child-singleChoice,.clozeTextNew.answerList,input[type=radio]')) kind = 'single'
+      else kind = 'unsupported'
+    }
+    const rich = review ? [] : editors(node)
     let rows = all(
       node,
-      '.stem_answer .answerBg,.stem_answer .hoverDiv,.radioList,.qtDetail li,label:has(input[type=radio]),label:has(input[type=checkbox])',
+      '.stem_answer .answerBg,.stem_answer .hoverDiv,.radioList,.qtDetail li,.child-singleChoice.answerList,.child-mulChoice.answerList,.clozeTextNew.answerList,label:has(input[type=radio]),label:has(input[type=checkbox])',
     ).filter(visible)
     rows = rows.filter((n) => !rows.some((p) => p !== n && p.contains(n)))
     const picked = [],
       mapping = []
-    const options = rows.map((row) => {
-      const labelEl = row.querySelector('[class*="num_option"],[data-option-label],.optionLabel')
-      const input = row.querySelector('input[type=radio],input[type=checkbox]')
+    const options = rows.map((row, i) => {
+      const labelEl = pick(row, '[class*="num_option"],[data-option-label],.optionLabel')
+      const input = pick(row, 'input[type=radio],input[type=checkbox]')
       const printed = norm(
         txt(labelEl) ||
           row.getAttribute('name') ||
@@ -209,47 +442,57 @@ async request => {
               : ''
           : printed.replace(/[.、．]$/, '').toUpperCase()
       const text = txt(pick(row, '.answer_p,.option-content,.optionContent,cc')) || txt(row)
-      const saved = norm(hidden(kind === 'multiple' ? 'answers' : 'answer') || hidden('answer'))
-      const checked = !!(
-        input?.checked ||
-        labelEl?.classList.contains('check_answer') ||
-        row.classList.contains('selected') ||
-        row.getAttribute('aria-checked') === 'true' ||
-        (saved &&
-          underlying &&
-          (kind === 'multiple' ? saved.split(/[,，\s]*/).includes(underlying) : saved === underlying))
-      )
-      if (checked) picked.push(label)
-      mapping.push({ el: input || row, label, underlying })
-      return { label, text }
+      const display = review && !label ? String(i + 1) : label
+      images.push(...pictureList(row, 'option:' + display))
+      if (!review) {
+        const saved = norm(hidden(kind === 'multiple' ? 'answers' : 'answer') || hidden('answer'))
+        const checked =
+          input?.checked ||
+          labelEl?.classList.contains('check_answer') ||
+          row.classList.contains('selected') ||
+          row.getAttribute('aria-checked') === 'true' ||
+          (saved &&
+            underlying &&
+            (kind === 'multiple'
+              ? /^[A-Za-z,，\s]+$/.test(saved) && saved.split(/[,，\s]*/).includes(underlying)
+              : saved === underlying))
+        if (checked) picked.push(label)
+        mapping.push({ el: input || row, label, underlying })
+      }
+      return { label: display, text }
     })
     let answer = null
-    if (['single', 'multiple', 'judge'].includes(kind)) {
-      if (
-        rows.length < 2 ||
-        rows.length > 26 ||
-        options.some((o) => !o.text || !o.label) ||
-        new Set(options.map((o) => o.label)).size !== options.length ||
-        new Set(mapping.map((v) => v.underlying)).size !== mapping.length ||
-        (kind !== 'multiple' && picked.length > 1) ||
-        mapping.some((r) => r.el.disabled)
-      )
-        kind = 'unsupported'
-      else answer = kind === 'multiple' ? (picked.length ? picked.sort() : null) : picked[0] || null
-    } else if (kind === 'text') {
-      if (rich.length !== 1) kind = 'unsupported'
-      else answer = readInput(rich[0]) || null
-    } else if (kind === 'blanks') {
-      if (!rich.length || rich.length > 128) kind = 'unsupported'
-      else answer = rich.map(readInput)
+    if (!review) {
+      if (['single', 'multiple', 'judge'].includes(kind)) {
+        if (
+          rows.length < 2 ||
+          rows.length > 26 ||
+          options.some(
+            (o) => !o.label || (!o.text && !images.some((im) => im.slot === 'option:' + o.label)),
+          ) ||
+          new Set(options.map((o) => o.label)).size !== options.length ||
+          new Set(mapping.map((v) => v.underlying)).size !== mapping.length ||
+          (kind !== 'multiple' && picked.length > 1) ||
+          mapping.some((r) => !enabled(r.el))
+        )
+          kind = 'unsupported'
+        else answer = kind === 'multiple' ? (picked.length ? picked.sort() : null) : picked[0] || null
+      } else if (kind === 'text') {
+        if (rich.length !== 1) kind = 'unsupported'
+        else answer = readInput(rich[0]) || null
+      } else if (kind === 'blanks') {
+        if (!rich.length || rich.length > 128) kind = 'unsupported'
+        else answer = rich.map(readInput)
+      }
     }
     if (
-      !stem ||
-      node.querySelector('.font-cxsecret') ||
-      /[\uE000-\uF8FF]/.test(stem) ||
-      all(node, '.stem_answer').length > 1
+      (!stem && !images.some((img) => img.slot === 'stem')) ||
+      secret ||
+      (!review && all(node, '.stem_answer').length > 1)
     )
       kind = 'unsupported'
+    const photo = review ? { upload: [], answer_media: false, file: null } : photoControl(node, kind)
+    const releasedFeedback = review && !secret ? feedback(node, images) : null
     return {
       question: {
         id,
@@ -259,9 +502,16 @@ async request => {
         blanks: kind === 'blanks' ? rich.length : 0,
         answer,
         has_media: media,
+        images,
+        children: [],
+        feedback: releasedFeedback,
+        upload: photo.upload,
+        answer_media: photo.answer_media,
       },
       mapping,
       rich,
+      file: photo.file,
+      children,
     }
   }
   function snapshot() {
@@ -285,16 +535,41 @@ async request => {
       can_submit: false,
       total,
       busy: saving(),
+      report: null,
     }
     const fields = new Map()
-    if (expired()) {
+    if (verification()) page.notice = '当前需要本人阅读、确认或完成平台验证。'
+    else if (reviewRoute) {
+      page.phase = 'submitted'
+      page.remaining = ''
+      page.notice = '当前显示交卷结果。分数、试卷和解析以平台分别公布的内容为准。'
+      if (released()) {
+        const headerText = (selectors) => {
+          const values = all(document, selectors).filter((n) => visible(n) && outside(n))
+          return values.length === 1 ? txt(values[0]) : ''
+        }
+        page.report = {
+          score: headerText(
+            '.examScore,.exam-score,.totalScore,.total-score,.examGrade,.mark_score,.markingScore',
+          ),
+          comment: headerText('.examComment,.exam-comment,.totalComment,.teacherRemark,.teacherComment'),
+          can_review: !!controlForReview(),
+        }
+        const items = all(document, nodes).filter(visible)
+        if (items.length > 1000) return null
+        for (const el of items.filter((n) => !items.some((parent) => parent !== n && parent.contains(n)))) {
+          const entry = inspectQuestion(el, '', true)
+          if (!entry || fields.has(entry.question.id)) return null
+          fields.set(entry.question.id, entry)
+          page.questions.push(entry.question)
+        }
+      }
+    } else if (request.review_only) {
+      page.notice = '当前窗口仅支持回看。未找到可核实的官方结果页。'
+    } else if (expired()) {
       page.phase = 'closed'
       page.notice = '本次作答时间已结束。'
-    } else if (verification()) page.notice = '当前需要本人阅读、确认或完成平台验证。'
-    else if (
-      location.pathname.endsWith('/look') ||
-      pick(document, '.exam-success,.submit-success,[data-exam-submitted]')
-    ) {
+    } else if (pick(document, '.exam-success,.submit-success,[data-exam-submitted]')) {
       page.phase = 'submitted'
       page.notice = '当前显示结果页，交卷情况请核对考试记录。'
     } else if (binding) {
@@ -305,6 +580,10 @@ async request => {
         const entry = inspectQuestion(el)
         if (!entry || fields.has(entry.question.id)) return null
         fields.set(entry.question.id, entry)
+        for (const sub of entry.children) {
+          if (fields.has(sub.question.id)) return null
+          fields.set(sub.question.id, sub)
+        }
         page.questions.push(entry.question)
       }
       if (page.questions.length) {
@@ -352,6 +631,73 @@ async request => {
   if (!before) return { code: 'EXAM_STRUCTURE' }
   if (request.op === 'inspect') return { page: before.page, identity: binding || 'unbound' }
   const same = (x, y) => unchanged({ ...x, remaining: '' }, { ...y, remaining: '' })
+  const partSize = 256 * 1024
+  const limit = 5 * 1024 * 1024
+  const uploadKey = () =>
+    /^[a-zA-Z0-9_-]{32}$/.test(request.transfer || '')
+      ? Symbol.for('axxt-exam-image-' + request.transfer)
+      : null
+  const unpack = (encoded) => Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
+  if (request.op === 'image_part') {
+    const meta = request.input
+    const entry = before.fields.get(meta?.question_id)
+    const field = entry?.file
+    const key = uploadKey()
+    if (
+      request.review_only ||
+      reviewRoute ||
+      !key ||
+      !binding ||
+      binding !== request.identity ||
+      !window.crypto?.subtle ||
+      blocked() ||
+      saving() ||
+      pick(document, dialogSel) ||
+      before.page.phase !== 'answering' ||
+      !field?.isConnected ||
+      !entry.question.upload.includes(meta.mime) ||
+      !unchanged(request.expected, entry.question) ||
+      !Number.isInteger(meta.bytes) ||
+      meta.bytes <= partSize ||
+      meta.bytes > limit ||
+      meta.encoded ||
+      !Number.isInteger(request.offset) ||
+      request.offset < 0 ||
+      request.offset % partSize !== 0 ||
+      !/^[a-f0-9]{64}$/.test(meta.sha256)
+    )
+      return { result: 'blocked' }
+    if (request.offset === 0 && !field[key]) {
+      Object.defineProperty(field, key, {
+        configurable: true,
+        value: {
+          bytes: new Uint8Array(meta.bytes),
+          meta,
+          at: Date.now(),
+          offset: 0,
+        },
+      })
+      setTimeout(() => {
+        delete field[key]
+      }, 90000)
+    }
+    const state = field[key]
+    const chunk = unpack(request.content)
+    if (
+      !state ||
+      state.offset !== request.offset ||
+      !unchanged(state.meta, meta) ||
+      Date.now() - state.at > 90000 ||
+      chunk.length !== Math.min(partSize, meta.bytes - state.offset) ||
+      !chunk.length
+    ) {
+      delete field[key]
+      return { result: 'stale' }
+    }
+    state.bytes.set(chunk, state.offset)
+    state.offset += chunk.length
+    return { result: 'staged' }
+  }
   if (
     request.op !== 'perform' ||
     !request.operation ||
@@ -364,6 +710,13 @@ async request => {
     return { result: 'stale' }
   const action = request.operation.op,
     input = request.operation.input
+  if (action === 'review') {
+    const button = before.page.report?.can_review && released() && controlForReview()
+    if (!button || pick(document, dialogSel)) return { result: 'blocked' }
+    button.click()
+    return { result: 'clicked' }
+  }
+  if (request.review_only || reviewRoute) return { result: 'blocked' }
   if (action === 'start' || action === 'page') {
     const btn =
       action === 'start' && before.page.can_start
@@ -376,11 +729,74 @@ async request => {
     return { result: 'clicked' }
   }
   if (before.page.phase !== 'answering') return { result: 'blocked' }
+  if (action === 'image') {
+    const id = input.question_id
+    const entry = before.fields.get(id)
+    const field = entry?.file
+    if (
+      !field ||
+      !field.isConnected ||
+      !entry.question.upload.includes(input.mime) ||
+      entry.question.answer_media ||
+      !Number.isInteger(input.bytes) ||
+      input.bytes < 1 ||
+      input.bytes > limit ||
+      pick(document, dialogSel)
+    )
+      return { result: 'blocked' }
+    let bytes
+    if (request.transfer) {
+      const key = uploadKey()
+      if (!key || !window.crypto?.subtle || input.encoded) return { result: 'blocked' }
+      const state = field[key]
+      delete field[key]
+      if (
+        !state ||
+        state.offset !== input.bytes ||
+        Date.now() - state.at > 90000 ||
+        !unchanged(state.meta, input)
+      )
+        return { result: 'stale' }
+      bytes = state.bytes
+    } else {
+      if (!input.encoded || input.bytes > partSize) return { result: 'blocked' }
+      bytes = unpack(input.encoded)
+    }
+    if (bytes.length !== input.bytes) return { result: 'stale' }
+    if (input.sha256 && window.crypto?.subtle) {
+      const digest = await crypto.subtle.digest('SHA-256', bytes)
+      const actual = Array.from(new Uint8Array(digest), (x) => x.toString(16).padStart(2, '0')).join('')
+      if (actual !== input.sha256) return { result: 'stale' }
+    }
+    const file = new File([bytes], input.name, { type: input.mime })
+    const selection = new DataTransfer()
+    selection.items.add(file)
+    const check = snapshot()
+    if (!check || !same(check.page, before.page) || check.fields.get(id)?.file !== field || blocked())
+      return { result: 'stale' }
+    field.files = selection.files
+    if (field.files.length !== 1 || field.files[0].size !== input.bytes || !field.isConnected || blocked())
+      return { result: 'uncertain' }
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+    for (let i = 0; i < 50; i++) {
+      await delay(200)
+      if (blocked()) return { result: 'uncertain' }
+      const updated = snapshot()
+      if (updated && !updated.page.busy && updated.fields.get(id)?.question.answer_media)
+        return { result: 'image_selected' }
+    }
+    return { result: 'uncertain' }
+  }
   if (action === 'save') {
     const entries = Object.entries(input)
     if (
       !entries.length ||
-      entries.some(([id]) => !before.fields.has(id) || before.fields.get(id).question.kind === 'unsupported')
+      entries.some(
+        ([id]) =>
+          !before.fields.has(id) ||
+          before.fields.get(id).question.answer_media ||
+          ['unsupported', 'compound'].includes(before.fields.get(id).question.kind),
+      )
     )
       return { result: 'blocked' }
     const savedBefore = saveText()

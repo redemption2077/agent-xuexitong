@@ -25,6 +25,7 @@ pub(super) struct ExamTab<B: Engine> {
     pub key: String,
     pub id: String,
     pub owner: String,
+    pub review_only: bool,
     pub bound: Option<String>,
 }
 impl<B: Engine> ExamTab<B> {
@@ -39,10 +40,19 @@ impl<B: Engine> ExamTab<B> {
     }
     pub fn inspect(&mut self) -> Result<Screen> {
         self.browser.sync_tab()?;
-        let mut r = self.evaluate(json!({"op":"inspect","exam":self.name,"uid":self.owner}))?;
+        let mut r = self.evaluate(json!({"op":"inspect","exam":self.name,"uid":self.owner,"review_only":self.review_only}))?;
         let page: Page = serde_json::from_value(r["page"].take()).map_err(|_| unknown())?;
         let identity = string(&r["identity"]);
-        if page.phase == Phase::Answering {
+        require(
+            !self.review_only
+                || matches!(
+                    page.phase,
+                    Phase::Submitted | Phase::NeedsUser | Phase::Closed
+                ),
+            "TARGET_CHANGED",
+            "只读回看窗口无法进入作答页。",
+        )?;
+        if page.phase == Phase::Answering || page.report.is_some() {
             require(!identity.is_empty(), "TARGET_CHANGED", "无法绑定唯一试卷。")?;
             require(
                 self.bound.as_ref().is_none_or(|s| *s == identity),
@@ -85,8 +95,7 @@ impl<B: Engine> ExamTab<B> {
             while let Some((id, value)) = pending.peek().copied() {
                 let item = current
                     .page
-                    .questions
-                    .iter()
+                    .all_items()
                     .find(|q| q.id == *id)
                     .ok_or_else(unknown)?;
                 let cost = match value {
@@ -135,21 +144,24 @@ impl<B: Engine> ExamTab<B> {
                 return Ok(partial(&confirmed));
             }
             let mut matches = true;
-            for (old, new) in current
-                .page
-                .questions
-                .iter()
-                .zip(next.page.questions.iter())
-            {
-                let mut expected = old.clone();
-                if let Some(value) = chunk.get(&old.id) {
-                    expected.answer = Some(value.clone());
+            let mut expected = current.page.clone();
+            for q in expected.items_mut() {
+                if let Some(value) = chunk.get(&q.id) {
+                    q.answer = Some(value.clone());
                 }
-                if &expected != new {
-                    confirmed.remove(&old.id);
+            }
+            for (old, new) in expected.questions.iter().zip(&next.page.questions) {
+                if old != new {
+                    for q in std::iter::once(old).chain(&old.children) {
+                        confirmed.remove(&q.id);
+                    }
                     matches = false;
-                } else if let Some(a) = chunk.get(&old.id) {
-                    confirmed.insert(old.id.clone(), a.clone());
+                } else {
+                    for q in std::iter::once(old).chain(&old.children) {
+                        if let Some(a) = chunk.get(&q.id) {
+                            confirmed.insert(q.id.clone(), a.clone());
+                        }
+                    }
                 }
             }
             if !matches {
@@ -163,6 +175,44 @@ impl<B: Engine> ExamTab<B> {
             "message":if indicator{"页面已提示暂存，且回读答案一致。尚未交卷。"}else{"页面填写内容一致，服务器暂存未核实。请在官方窗口检查。"}}),
         )
     }
+    // Keep the browser bridge bounded. Intermediate calls stage bytes on the same
+    // still-visible input. Only the final request may dispatch a single change.
+    fn image_action(&mut self, screen: &Screen, photo: &media::Photo) -> Result {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let data = STANDARD.decode(&photo.encoded).map_err(|_| bad())?;
+        require(
+            data.len() == photo.bytes && digest(&data) == photo.sha256,
+            "STALE",
+            "作答图片内容已变化。",
+        )?;
+        let mut input = photo.clone();
+        let mut transfer = String::new();
+        if data.len() > crate::storage::BRIDGE_BLOCK {
+            let target = screen
+                .page
+                .all_items()
+                .find(|q| q.id == photo.question_id)
+                .ok_or_else(bad)?;
+            input.encoded.clear();
+            transfer = random_id()?;
+            let started = std::time::Instant::now();
+            for (offset, content) in crate::storage::browser_file_parts(&data) {
+                let part = json!({"op":"image_part","uid":self.owner,"exam":screen.name,
+                    "identity":screen.binding,"expected":target,"input":input,"transfer":transfer,
+                    "offset":offset,"content":content});
+                if started.elapsed() > Duration::from_secs(75)
+                    || part.to_string().len() > 410_000
+                    || !self.evaluate(part).is_ok_and(|r| r["result"] == "staged")
+                {
+                    return Ok(json!({"result":"stale"}));
+                }
+            }
+        }
+        self.evaluate(
+            json!({"op":"perform","operation":Operation::Image(input),"exam":screen.name,
+            "identity":screen.binding,"uid":self.owner,"expected":screen.page,"transfer":transfer}),
+        )
+    }
     pub fn handle(&mut self, scope: &str, call: Call) -> Result {
         let before = self.inspect()?;
         let Call::Change {
@@ -172,6 +222,9 @@ impl<B: Engine> ExamTab<B> {
         else {
             return Ok(json!(before));
         };
+        if self.review_only && operation != Operation::Review {
+            return Ok(json!({"state":"rejected","message":"只读回看窗口不可作答。"}));
+        }
         let op = match before.validate(scope, &revision, operation) {
             Ok(op) => op,
             Err(_) => return Ok(json!({"state":"stale","message":"页面内容已变化，操作未发出。"})),
@@ -180,9 +233,13 @@ impl<B: Engine> ExamTab<B> {
             return self.fill(before, answers);
         }
         // Same-document validation in the driver closes the gap after the Rust snapshot check.
-        let request = json!({"op":"perform","operation":op,"exam":before.name,"uid":self.owner,
-            "identity":before.binding,"expected":before.page});
-        let action = self.evaluate(request);
+        let action = if let Operation::Image(photo) = &op {
+            self.image_action(&before, photo)
+        } else {
+            let request = json!({"op":"perform","operation":op,"exam":before.name,"uid":self.owner,"review_only":self.review_only,
+                "identity":before.binding,"expected":before.page});
+            self.evaluate(request)
+        };
         if let Ok(a) = &action {
             match a["result"].as_str() {
                 Some("stale") => {
@@ -201,6 +258,40 @@ impl<B: Engine> ExamTab<B> {
                 _ => {}
             }
         }
+        if let Operation::Image(photo) = &op {
+            let observed = action
+                .as_ref()
+                .is_ok_and(|r| r["result"] == "image_selected");
+            if observed
+                && let Ok(next) = self.inspect()
+                && next.page.phase == Phase::Answering
+                && !next.page.busy
+                && before.binding == next.binding
+                && before.page.total == next.page.total
+                && let Some(current) = next
+                    .page
+                    .all_items()
+                    .find(|q| q.id == photo.question_id && q.answer_media)
+                && let Some(mut expected) = before
+                    .page
+                    .all_items()
+                    .find(|q| q.id == photo.question_id)
+                    .cloned()
+            {
+                expected.answer_media = true;
+                expected.upload.clear();
+                expected.has_media = current.has_media;
+                if &expected == current {
+                    return Ok(
+                        json!({"state":"accepted","verified":false,"page_matched":true,
+                        "message":"本题已显示新增附件。请在官方窗口核对图片及暂存状态，尚未交卷。"}),
+                    );
+                }
+            }
+            return Ok(
+                json!({"state":"uncertain","verified":false,"message":"尚未核实图片是否上传，请在原窗口核对，勿重复上传。"}),
+            );
+        }
         if matches!(op, Operation::Submit { .. }) {
             // A navigation can tear down the JS context on a successful click.
             // A submission is verified only by the list readback in the caller.
@@ -212,6 +303,18 @@ impl<B: Engine> ExamTab<B> {
             thread::sleep(Duration::from_millis(300));
             let Ok(after) = self.inspect() else { continue };
             if after.page.busy {
+                continue;
+            }
+            if op == Operation::Review {
+                if after.page.phase == Phase::Submitted
+                    && !after.page.questions.is_empty()
+                    && after.page.report.is_some()
+                    && before.binding == after.binding
+                {
+                    return Ok(
+                        json!({"state":"verified","verified":true,"phase":"submitted","message":"已核对官方试卷详情。"}),
+                    );
+                }
                 continue;
             }
             if matches!(

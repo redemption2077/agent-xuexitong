@@ -25,8 +25,9 @@ pub(crate) fn serve(
     let path = windows::name(key)?;
     let stop = c.app.paths.root().join(format!("{path}.stop"));
     let url = c.group_url(b)?;
+    let ready = attachment::materialize(c, b)?;
     browser.goto(url.as_str())?;
-    let result = controller::run(c, b, &url, |input| {
+    let result = controller::run(c, &ready, &url, |input| {
         c.verify_generation()?;
         require(!stop.exists(), "STOPPED", "本次任务窗口已停止。")?;
         browser.eval(controller::DRIVER, input)
@@ -34,7 +35,9 @@ pub(crate) fn serve(
     window["group_result"] = result.clone();
     window["updated"] = json!(now());
     if result["verified"] == true {
-        window["verified"] = json!([b["activity"]]);
+        if result["phase"] == "submitted" {
+            window["verified"] = json!([b["activity"]]);
+        }
         window["status"] = json!("finished");
         return Ok(());
     }
@@ -63,7 +66,14 @@ pub(crate) fn outcome(window: &Value, key: &str, op: &Value) -> Value {
     let mut result = window["group_result"].clone();
     let valid = match result["state"].as_str() {
         Some("verified") => {
-            *op == "submit" && result["verified"] == true && result["phase"] == "submitted"
+            result["verified"] == true
+                && matches!(
+                    (op.as_str(), result["phase"].as_str()),
+                    (Some("submit"), Some("submitted"))
+                        | (Some("draft"), Some("draft_saved"))
+                        | (Some("join"), Some("joined"))
+                        | (Some("create"), Some("created"))
+                )
         }
         Some("opened") => *op == "open" || *op == "fill",
         Some("uncertain" | "stale") => true,

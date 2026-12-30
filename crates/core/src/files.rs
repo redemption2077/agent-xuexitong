@@ -16,7 +16,7 @@ use std::{
     sync::LazyLock,
 };
 
-const PAN: &str = "https://pan-yz.cldisk.com/pcuserpan/index";
+const PAN: &str = "https://pan-yz.chaoxing.com/pcuserpan/index";
 struct Material {
     name: String,
     kind: String,
@@ -67,6 +67,28 @@ pub(crate) fn download(plan: Plan<'_>, dest: &Path, name: &str, expected: Option
     save(plan.download()?, dest, name, expected)
 }
 fn save(s: Stream, dest: &Path, name: &str, expected: Option<u64>) -> Result {
+    let (media, size) = download_headers(&s, false)?;
+    require(
+        size.zip(expected).is_none_or(|(n, e)| n == e),
+        "SIZE_CHANGED",
+        "文件大小已变化。",
+    )?;
+    let mut body = s.body;
+    let mut prefix = vec![];
+    body.by_ref().take(1024).read_to_end(&mut prefix)?;
+    validate_prefix(&prefix)?;
+    let name = download_name(name, &media)?;
+    let expected = size.or(expected);
+    storage::store(
+        dest,
+        &name,
+        prefix.as_slice().chain(body),
+        expected.unwrap_or(MAX_DOWNLOAD).min(MAX_DOWNLOAD),
+        expected,
+    )
+}
+
+pub(crate) fn download_headers(s: &Stream, partial: bool) -> Result<(String, Option<u64>)> {
     let headers = &s.headers;
     let media = headers
         .get("content-type")
@@ -84,8 +106,19 @@ fn save(s: Stream, dest: &Path, name: &str, expected: Option<u64>) -> Result {
         )
     });
     require(
-        s.status == 200
+        (s.status == 200 || (partial && s.status == 206))
+            && !media.starts_with("multipart/")
             && !bad_type
+            && (s.status == 206 || !headers.contains_key("content-range"))
+            && [
+                "content-length",
+                "content-encoding",
+                "content-type",
+                "content-range",
+                "etag",
+            ]
+            .iter()
+            .all(|h| headers.get_all(*h).iter().count() <= 1)
             && headers
                 .get("content-encoding")
                 .is_none_or(|v| v == "identity"),
@@ -106,15 +139,10 @@ fn save(s: Stream, dest: &Path, name: &str, expected: Option<u64>) -> Result {
         "FILE_TOO_LARGE",
         "下载大小不符合限制。",
     )?;
-    require(
-        size.zip(expected).is_none_or(|(n, e)| n == e),
-        "SIZE_CHANGED",
-        "文件大小已变化。",
-    )?;
-    let mut body = s.body;
-    let mut prefix = vec![];
-    body.by_ref().take(1024).read_to_end(&mut prefix)?;
-    let lower = String::from_utf8_lossy(&prefix)
+    Ok((media, size))
+}
+pub(crate) fn validate_prefix(prefix: &[u8]) -> Result<()> {
+    let lower = String::from_utf8_lossy(prefix)
         .trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n'])
         .to_ascii_lowercase();
     require(
@@ -130,7 +158,9 @@ fn save(s: Stream, dest: &Path, name: &str, expected: Option<u64>) -> Result {
         .any(|s| lower.starts_with(s)),
         "NOT_FILE",
         "返回内容为网页，未保存。",
-    )?;
+    )
+}
+pub(crate) fn download_name(name: &str, media: &str) -> Result<String> {
     let mut name = storage::filename(if name.is_empty() { "download" } else { name })?;
     let ext = Path::new(&name)
         .extension()
@@ -138,9 +168,12 @@ fn save(s: Stream, dest: &Path, name: &str, expected: Option<u64>) -> Result {
         .unwrap_or("")
         .to_ascii_lowercase();
     if !(storage::allowed_attachment(&name)
-        || matches!(ext.as_str(), "md" | "webp" | "m4a" | "mov"))
+        || matches!(
+            ext.as_str(),
+            "md" | "webp" | "m4a" | "mov" | "epub" | "amr" | "wav" | "ics"
+        ))
     {
-        name.push_str(match media.as_str() {
+        name.push_str(match media {
             "image/jpeg" => ".jpg",
             "image/png" => ".png",
             "image/gif" => ".gif",
@@ -149,13 +182,7 @@ fn save(s: Stream, dest: &Path, name: &str, expected: Option<u64>) -> Result {
             _ => ".bin",
         });
     }
-    storage::store(
-        dest,
-        &name,
-        prefix.as_slice().chain(body),
-        MAX_DOWNLOAD,
-        size.or(expected),
-    )
+    storage::filename(&name)
 }
 impl Client<'_> {
     fn material_page(&self, c: &Course, folder: Option<(&str, &str)>) -> Result<Vec<Material>> {
@@ -251,6 +278,15 @@ impl Client<'_> {
         Ok(json!({"items":hits,"truncated":truncated}))
     }
     pub fn download_material(&self, s: &str, file: &str, folder: &str) -> Result {
+        self.download_material_with(s, file, folder, false)
+    }
+    pub(crate) fn download_material_with(
+        &self,
+        s: &str,
+        file: &str,
+        folder: &str,
+        restart: bool,
+    ) -> Result {
         let c = self.course(s)?;
         id(file)?;
         let matches = self
@@ -270,68 +306,22 @@ impl Client<'_> {
                 ("ut", "s"),
             ])
             .header("Referer", "https://pan-yz.chaoxing.com/");
-        download(req, &self.app.paths.downloads, &matches[0].name, None)
-    }
-    pub fn pan(&self, folder: &str) -> Result {
-        let vars = dom::js_vars(&self.http.get(PAN).text()?);
-        let enc = dom::field(&vars, "encstr")?;
-        let parent = id(if folder.is_empty() {
-            dom::field(&vars, "rootdir")?
-        } else {
-            folder
-        })?;
-        let uid = id(dom::field(&vars, "currentPuid")?)?;
-        let mut seen = BTreeSet::new();
-        let mut items = vec![];
-        let mut total = None;
-        for i in 1..=10 {
-            let data = self
-                .http
-                .get("https://pan-yz.cldisk.com/opt/listres")
-                .header("Referer", PAN)
-                .query(&[
-                    ("puid", uid),
-                    ("shareid", "0"),
-                    ("parentId", parent),
-                    ("page", &i.to_string()),
-                    ("size", "100"),
-                    ("enc", enc),
-                    ("filterType", ""),
-                    ("orderField", ""),
-                    ("orderType", ""),
-                ])
-                .json()?;
-            let rows = data["list"].as_array().ok_or_else(unknown)?;
-            if let Some(n) = int(&data["totalCount"]).filter(|n| *n >= 0) {
-                total = Some(n as usize);
-            }
-            for row in rows {
-                let fid = string(&row["id"]);
-                id(&fid)?;
-                require(
-                    seen.insert(fid.clone()),
-                    "INCOMPLETE_LIST",
-                    "云盘分页出现重复文件。",
-                )?;
-                let file = truth(&row["isfile"]);
-                let bytes = int(&row["filesize"]).filter(|n| *n >= 0);
-                let puid = string(&row["puid"]);
-                let readable = bytes.map(|n| {
-                    if n >= 1048576 {
-                        format!("{:.1}MB", n as f64 / 1048576.)
-                    } else {
-                        format!("{:.0}KB", n as f64 / 1024.)
-                    }
-                });
-                items.push(json!({"kind":if file{"file"}else{"folder"},"id":fid,"name":string(&row["name"]),"size":readable,"filesize":bytes,"puid":if puid.is_empty(){uid}else{&puid},"encrypted_id":string(&row["encryptedId"]),"object_id":first(row,&["objectId","objectid"])}));
-            }
-            if rows.len() < 100 || total.is_some_and(|n| items.len() >= n) {
-                break;
-            }
-        }
-        Ok(json!({"folder":parent,"total":total,"complete":total==Some(items.len()),"items":items}))
+        self.save_offline(
+            req,
+            crate::offline::Source::Course {
+                course: c.key,
+                folder: folder.to_owned(),
+                file_id: file.to_owned(),
+            },
+            &matches[0].name,
+            None,
+            restart,
+        )
     }
     pub fn drive_file(&self, file: &str, folder: &str) -> Result {
+        self.drive_file_with(file, folder, false)
+    }
+    pub(crate) fn drive_file_with(&self, file: &str, folder: &str, restart: bool) -> Result {
         id(file)?;
         let listing = self.pan(folder)?;
         let row = listing["items"]
@@ -348,7 +338,7 @@ impl Client<'_> {
         )?;
         let req = self
             .http
-            .get("https://pan-yz.cldisk.com/download/downloadFileV2")
+            .get("https://pan-yz.chaoxing.com/download/downloadFileV2")
             .header("Referer", PAN)
             .query(&[
                 ("fleid", file),
@@ -358,11 +348,15 @@ impl Client<'_> {
                 ("encryptedId", &string(&row["encrypted_id"])),
                 ("auditRecordIdEnc", ""),
             ]);
-        download(
+        self.save_offline(
             req,
-            &self.app.paths.downloads,
+            crate::offline::Source::Drive {
+                folder: string(&listing["path"]),
+                file_id: file.to_owned(),
+            },
             &string(&row["name"]),
             Some(size),
+            restart,
         )
     }
 }

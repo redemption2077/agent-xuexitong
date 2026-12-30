@@ -1,6 +1,7 @@
 //! Classroom topic discussions. Resolve the course, activity and current editor on every pass.
 //! No caller-supplied destination, author, session field or HTML is used for a post.
 mod editor;
+mod forum;
 mod replies;
 mod route;
 
@@ -246,6 +247,31 @@ impl Thread {
 }
 impl Client<'_> {
     fn thread(&self, c: &Course, aid: &str, write: bool, include: bool) -> Result<Thread> {
+        self.thread_with_images(c, aid, write, include)
+            .map(|(thread, _)| thread)
+    }
+    pub(crate) fn discussion_image(
+        &self,
+        c: &Course,
+        aid: &str,
+        revision: &str,
+        reference: &str,
+    ) -> Result {
+        let (thread, images) = self.thread_with_images(c, aid, false, false)?;
+        match_revision(&thread.data, revision)?;
+        let image = images
+            .iter()
+            .find(|img| img.r#ref == reference && img.downloadable)
+            .ok_or_else(|| err("NO_IMAGE", "无法核对该讨论主题图。"))?;
+        crate::polls::reencode_image(&self.http, &image.url)
+    }
+    fn thread_with_images(
+        &self,
+        c: &Course,
+        aid: &str,
+        write: bool,
+        include: bool,
+    ) -> Result<(Thread, Vec<crate::forms::Resource>)> {
         let row = self.typed_activity(c, aid, 5, write)?;
         let response = self
             .http
@@ -271,7 +297,14 @@ impl Client<'_> {
                 .find(|s| !s.trim().is_empty())
                 .unwrap_or_default()
         );
-        data["has_attachment"] = json!(attachments(&topic));
+        let (mut images, missing) = crate::polls::topic_images(&topic);
+        for (index, img) in images.iter_mut().enumerate() {
+            img.name = format!("讨论主题图 {}", index + 1);
+        }
+        data["images"] = json!(images);
+        data["unrendered_media"] =
+            json!(missing || attachments(&json!({"attachment":topic["attachment"]})));
+        data["has_attachment"] = json!(attachments(&topic) || !images.is_empty() || missing);
         data["minimum"] = json!(policy.minimum);
         data["ends"] = json!(
             policy
@@ -312,12 +345,15 @@ impl Client<'_> {
         } else {
             count.map(|n| n > 0)
         });
-        Ok(Thread {
-            target,
-            editor,
-            data,
-            replies,
-        })
+        Ok((
+            Thread {
+                target,
+                editor,
+                data,
+                replies,
+            },
+            images,
+        ))
     }
     pub(crate) fn discussion(&self, course: &str, aid: &str, include: bool) -> Result {
         Ok(self
@@ -356,14 +392,27 @@ impl Client<'_> {
             "STALE",
             "被回复的发言或作者已经变化。",
         )?;
+        self.send_discussion_reply(&c, &thread, &parent, &message, || {
+            self.thread(&c, &aid, false, false)
+        })
+    }
+
+    fn send_discussion_reply(
+        &self,
+        c: &Course,
+        thread: &Thread,
+        parent: &str,
+        message: &str,
+        reload: impl FnOnce() -> Result<Thread>,
+    ) -> Result {
         let editor = thread.editor.as_ref().ok_or_else(unknown)?;
         let uuid = nonce()?;
         let body = [
             ("courseId", c.id.as_str()),
             ("classId", &c.class),
-            ("replyId", if parent.is_empty() { "-1" } else { &parent }),
+            ("replyId", if parent.is_empty() { "-1" } else { parent }),
             ("uuid", &uuid),
-            ("topic_content", &encode_content(&message)),
+            ("topic_content", &encode_content(message)),
             ("urlToken", &editor.token),
             ("bbsid", &thread.target.space),
             ("anonymous", ""),
@@ -401,14 +450,14 @@ impl Client<'_> {
             return Ok(readback(reply, false));
         }
         let reply_id =
-            thread.receipt_id(&sent.unwrap_or_default(), &c, &self.who.uid, &parent, &uuid)?;
-        let after = self.thread(&c, &aid, false, false)?;
+            thread.receipt_id(&sent.unwrap_or_default(), c, &self.who.uid, parent, &uuid)?;
+        let after = reload()?;
         let verified = thread.target.key == after.target.key
             && thread.target.space == after.target.space
             && thread.target.number == after.target.number
             && after
                 .replies
-                .verified(&thread.replies, &parent, &message, &uuid, &reply_id);
+                .verified(&thread.replies, parent, message, &uuid, &reply_id);
         Ok(readback(reply, verified))
     }
 }

@@ -5,7 +5,6 @@ use crate::{
     courses::Course,
     dom::{self, attr, sel, text},
     net::{self, MOOC},
-    work::detail,
 };
 use regex::Regex;
 use scraper::{ElementRef, Html};
@@ -16,6 +15,9 @@ use std::{
     sync::LazyLock,
 };
 use url::Url;
+mod questions;
+pub(crate) mod retained;
+pub(crate) mod visible;
 pub(crate) type Fields = BTreeMap<String, String>;
 
 #[derive(Serialize)]
@@ -27,6 +29,12 @@ pub(crate) struct Resource {
     pub url: String,
 }
 #[derive(Serialize)]
+pub(crate) struct Child {
+    pub parent: String,
+    pub item: String,
+    pub ty: i32,
+}
+#[derive(Serialize)]
 pub(crate) struct Question {
     pub id: String,
     #[serde(rename = "type")]
@@ -34,7 +42,35 @@ pub(crate) struct Question {
     kind: &'static str,
     stem: String,
     options: Vec<String>,
-    blanks: usize,
+    pub blanks: usize,
+    pub left: Vec<String>,
+    pub material: String,
+    pub resources: Vec<usize>,
+    pub can_attach: bool,
+    pub retained_files: Vec<retained::SavedFile>,
+    pub my_answer: Option<Answer>,
+    #[serde(flatten)]
+    pub feedback: serde_json::Map<String, Value>,
+    #[serde(skip)]
+    pub child: Option<Child>,
+    #[serde(skip)]
+    pub wire: Vec<String>,
+}
+impl Question {
+    pub fn top(&self) -> &str {
+        self.child.as_ref().map_or(&self.id, |c| &c.parent)
+    }
+    pub fn mapped_choice(&self, value: &str) -> Result<String> {
+        let mut raw = value
+            .bytes()
+            .map(|b| {
+                let i = b.checked_sub(b'A').ok_or_else(bad)?;
+                self.wire.get(i as usize).cloned().ok_or_else(bad)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        raw.sort();
+        Ok(raw.concat())
+    }
 }
 pub(crate) struct Form {
     pub page: Url,
@@ -48,6 +84,8 @@ pub(crate) struct Form {
     pub questions: Vec<Question>,
     pub issues: Vec<String>,
     pub meta: Value,
+    pub scope: String,
+    pub can_draft: bool,
 }
 fn kind(n: i32) -> &'static str {
     match n {
@@ -64,6 +102,7 @@ fn kind(n: i32) -> &'static str {
         10 => "阅读",
         11 => "连线",
         13 => "排序",
+        15 => "阅读理解",
         17 => "编程",
         19 => "复合",
         22 => "附件",
@@ -91,15 +130,19 @@ pub(crate) fn asset(n: ElementRef<'_>, index: usize) -> Result<Resource> {
     if label.is_empty() {
         label = if image { "题图" } else { "附件" }.to_string();
     }
-    let parsed = net::join(MOOC, raw, true).ok();
+    let upgraded = raw
+        .strip_prefix("http://")
+        .map(|rest| format!("https://{rest}"));
+    let parsed = net::join(MOOC, upgraded.as_deref().unwrap_or(raw), true).ok();
     let path = parsed.as_ref().map(|v| v.path()).unwrap_or_default();
     let host = parsed.as_ref().and_then(Url::host_str).unwrap_or("");
     let ok = (image
         && matches!(
             host,
-            "image.chaoxing.com" | "p.ananas.chaoxing.com" | "p.chaoxing.com"
+            "image.chaoxing.com" | "p.ananas.chaoxing.com" | "p.chaoxing.com" | "p.cldisk.com"
         )
-        && IMAGE.is_match(path))
+        && IMAGE.is_match(path)
+        && !path.ends_with('/'))
         || (host == "d0.cldisk.com" && FILE.is_match(path));
     let key = fingerprint(&(index, &label, host, path))?;
     Ok(Resource {
@@ -120,7 +163,7 @@ fn field_key(n: ElementRef<'_>) -> &str {
 }
 pub(crate) fn valid_action(u: &Url) -> Result<()> {
     static ROUTE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^/(?:mooc-ans/)?(?:mooc2/)?work/addStudentWorkNewWeb$").unwrap()
+        Regex::new(r"^/(?:mooc-ans/)?(?:mooc2/)?work/addStudentWorkNew(?:Web)?$").unwrap()
     });
     net::safe(u.as_str(), false)?;
     require(
@@ -157,16 +200,24 @@ impl Form {
         )?;
         let mut issues = vec![];
         let holders = doc
-            .select(&sel("form#form1,form[action*='addStudentWorkNewWeb']"))
+            .select(&sel(
+                "form#form1,form#submitForm,form[action*='addStudentWorkNew']",
+            ))
             .collect::<Vec<_>>();
-        if holders.len() > 1 {
-            issues.push("存在多份作业表单。".to_owned());
+        if write && holders.len() != 1 {
+            issues.push("没有唯一的作业表单。".to_owned());
         }
         let holder = holders
             .first()
             .copied()
             .unwrap_or_else(|| doc.root_element());
         let mut fields = Fields::new();
+        let scripts = doc
+            .select(&sel("script:not([src])"))
+            .filter(|n| !visible::inside_question(*n))
+            .map(|s| s.text().collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
         for e in holder.select(&sel("input[type='hidden']")) {
             let key = field_key(e);
             if !KEY.is_match(key) {
@@ -179,6 +230,22 @@ impl Form {
                 issues.push("表单内存在相互冲突的字段。".into());
             }
         }
+        for e in holder.select(&sel("textarea[id^=answer],textarea[name^=answer]")) {
+            let key = field_key(e);
+            if !KEY.is_match(key) || !key.starts_with("answer") {
+                continue;
+            }
+            let value = e.text().collect::<String>();
+            if let Some(old) = fields.get(key)
+                && !old.is_empty()
+                && !value.is_empty()
+                && *old != value
+            {
+                issues.push("原有作答内容不一致。".into());
+            } else if !value.is_empty() || !fields.contains_key(key) {
+                fields.insert(key.into(), value);
+            }
+        }
         for e in doc.select(&sel(
             "input#standardEnc,input#enc_work,input#totalQuestionNum,input#workAnswerId",
         )) {
@@ -186,7 +253,7 @@ impl Form {
                 .entry(attr(e, "id").into())
                 .or_insert_with(|| attr(e, "value").to_owned());
         }
-        if let Some(c) = COUNT.captures(raw) {
+        if let Some(c) = COUNT.captures(&scripts) {
             fields
                 .entry("totalQuestionNum".into())
                 .or_insert_with(|| c[1].into());
@@ -198,113 +265,35 @@ impl Form {
         } else {
             None
         };
-        let upload = UP.captures(raw).and_then(|c| {
+        let upload = UP.captures(&scripts).and_then(|c| {
             net::safe(&format!("{MOOC}/upload-ans{}", dom::unescape(&c[1])), false).ok()
         });
-        let mut nodes = doc
-            .select(&sel(
-                ".questionLi,div[class*='QuesId'][id^='question'],.question-item",
-            ))
-            .collect::<Vec<_>>();
-        if nodes.is_empty() {
-            nodes = doc.select(&sel(".mark_name,.question-title")).collect();
-        }
-        require(nodes.len() <= 512, "TOO_LARGE", "表单超出单次读取上限。")?;
-        if nodes.is_empty() {
-            issues.push("未能识别题目。".into());
-        }
-        let mut questions = Vec::new();
-        let mut ids = BTreeSet::new();
-        let mut resources = vec![];
-        for (index, node) in nodes.into_iter().enumerate() {
-            let tag = node
-                .select(&sel("input[id^='answertype'],input[name^='answertype']"))
-                .next();
-            let qid = [
-                attr(node, "id").trim_start_matches("question"),
-                attr(node, "data"),
-                tag.map(field_key)
-                    .unwrap_or("")
-                    .trim_start_matches("answertype"),
-            ]
-            .into_iter()
-            .find(|s| is_id(s))
-            .unwrap_or_default();
-            if qid.is_empty() || !ids.insert(qid.to_string()) {
-                issues.push(format!("第 {} 题缺少唯一编号。", index + 1));
-            }
-            let ty = tag
-                .and_then(|t| t.attr("value"))
-                .or_else(|| fields.get(&format!("answertype{qid}")).map(String::as_str))
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(-1);
-            if !rich(ty) && !(0..=3).contains(&ty) {
-                issues.push(format!("第 {} 题的控件需要本人处理。", index + 1));
-            }
-            let mut stem = node
-                .select(&sel(
-                    ".mark_name,.Zy_TItle,.qtContent,.question-title,.stem,.questionStem",
-                ))
-                .next()
-                .map(text)
-                .unwrap_or_else(|| text(node));
-            for a in node.select(&sel(
-                "img,iframe[module='insertAttach'],a[download],a[href*='cldisk.com/download/']",
-            )) {
-                let index = resources.len() + 1;
-                resources.push(asset(a, index)?);
-                stem.push_str(&format!(" [附件{index}]"));
-            }
-            let mut options = node
-                .select(&sel(".qtDetail li,li[qid]"))
-                .map(text)
-                .collect::<Vec<_>>();
-            if options.is_empty() {
-                options = node
-                    .select(&sel(".option-content,.optionContent,.num_option"))
-                    .map(text)
-                    .collect();
-            }
-            let blanks = fields
-                .get(&format!("tiankongsize{qid}"))
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0);
-            if ty == 2 && !(1..=128).contains(&blanks) {
-                issues.push("未识别完整空位数。".into());
-            }
-            if matches!(ty, 0 | 1)
-                && (!(2..=26).contains(&options.len()) || options.iter().any(String::is_empty))
-            {
-                issues.push("选项解析不完整。".into());
-            }
-            if stem.is_empty()
-                || stem.chars().count() > 16000
-                || options.iter().any(|s| s.chars().count() > 3000)
-            {
-                issues.push("题目正文或选项不完整。".into());
-            }
-            questions.push(Question {
-                id: qid.to_owned(),
-                ty,
-                kind: kind(ty),
-                stem: clean(&stem, 16000),
-                options,
-                blanks,
-            });
-        }
-        let meta = detail(raw);
-        if int(&meta["question_count"]).is_some_and(|n| n as usize != questions.len()) {
-            issues.push("识别题数与页面标注不匹配。".into());
-        }
-        let expected = fields
-            .keys()
-            .filter_map(|s| s.strip_prefix("answertype"))
-            .filter(|s| is_id(s))
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>();
-        if !expected.is_empty() && expected != ids {
-            issues.push("题号与表单字段不一致。".into());
-        }
+        let meta = visible::details(&doc);
+        let review = !write
+            && (page.path().ends_with("/view")
+                || page.path().ends_with("/viewWork")
+                || page.path().ends_with("/record-detail")
+                || (quiz
+                    && doc
+                        .select(&sel(".mark_answer,.Py_answer,.stuAnswerContent"))
+                        .any(visible::shown)));
+        let can_draft = write
+            && (!quiz
+                || doc
+                    .select(&sel("button,a,input[type=button]"))
+                    .filter(|n| visible::shown(*n))
+                    .any(|e| {
+                        visible::text_of(e).contains("暂存") || attr(e, "value").contains("暂存")
+                    }));
+        let (questions, resources) = questions::parse(
+            holder,
+            &fields,
+            write,
+            review,
+            upload.is_some(),
+            &meta,
+            &mut issues,
+        )?;
         if doc.select(&sel(".font-cxsecret")).next().is_some() {
             issues.push("页面使用特殊字体，请在官方页面核对。".into());
         }
@@ -320,6 +309,8 @@ impl Form {
             questions,
             issues,
             meta,
+            can_draft,
+            scope: String::new(),
         })
     }
     pub fn bind(
@@ -329,6 +320,7 @@ impl Form {
         answer: &str,
         job: &str,
         ch: &str,
+        write: bool,
     ) -> Result<()> {
         let mut checks = BTreeMap::from([
             ("courseid", c.id.as_str()),
@@ -359,6 +351,9 @@ impl Form {
             {
                 return Err(mismatch());
             }
+        }
+        if !write {
+            return Ok(());
         }
         let enc = self
             .fields
@@ -407,8 +402,9 @@ impl Form {
         Ok(())
     }
     pub fn show(&self) -> Value {
-        json!({"title":self.title,"id":self.item,"detail":self.meta,"questions":self.questions,"resources":self.resources,
-            "writable":self.writable(),"issues":self.issues})
+        let assets=self.resources.iter().map(|r|json!({"name":r.name,"downloadable":r.downloadable,"ref":r.r#ref,"image":r.downloadable && !r.url.starts_with("https://d0.cldisk.com/")})).collect::<Vec<_>>();
+        json!({"title":self.title,"id":self.item,"detail":self.meta,"questions":self.questions,"resources":assets,
+            "revision":self.snapshot().ok(),"can_draft":self.can_draft && self.writable(),"writable":self.writable(),"issues":self.issues})
     }
     fn writable(&self) -> bool {
         self.action.is_some() && !self.questions.is_empty() && self.issues.is_empty()
@@ -424,6 +420,14 @@ impl Form {
             })
             .collect::<BTreeMap<_, _>>();
         fingerprint(&(
+            &self.scope,
+            self.page.path(),
+            self.action.as_ref().map(Url::path),
+            self.upload.as_ref().map(Url::path),
+            self.questions
+                .iter()
+                .map(|q| (&q.child, &q.wire))
+                .collect::<Vec<_>>(),
             &self.title,
             &self.item,
             &self.questions,
@@ -433,7 +437,7 @@ impl Form {
             self.quiz,
         ))
     }
-    pub fn validate(&self, answers: &Answers, files: &Fields) -> Result<Answers> {
+    pub fn validate(&self, answers: &Answers, files: &Fields, partial: bool) -> Result<Answers> {
         if !self.writable() {
             return Err(
                 err("NOT_WRITABLE", "当前表单不可安全提交。").with(json!({"issues":self.issues}))
@@ -444,33 +448,61 @@ impl Form {
             .iter()
             .map(|q| &q.id)
             .collect::<BTreeSet<_>>();
+        let supplied = answers.keys().chain(files.keys()).collect::<BTreeSet<_>>();
         require(
-            answers.keys().chain(files.keys()).collect::<BTreeSet<_>>() == ids,
+            !supplied.is_empty() && (supplied == ids || partial && supplied.is_subset(&ids)),
             "INCOMPLETE",
             "答案须覆盖全部题目且不含额外题号。",
         )?;
         require(
-            files.len() <= 10 && (files.is_empty() || self.upload.is_some()),
+            files.len()
+                + self
+                    .questions
+                    .iter()
+                    .map(|q| q.retained_files.len())
+                    .sum::<usize>()
+                <= 10
+                && (files.is_empty() || self.upload.is_some()),
             "NO_UPLOAD",
             "无可用附件入口或超过 10 个文件。",
         )?;
         let mut out = Answers::new();
         for q in &self.questions {
             let key = &q.id;
-            let attached = files.contains_key(key);
+            let attached = files.contains_key(key) || !q.retained_files.is_empty();
+            if partial && !supplied.contains(key) && q.my_answer.is_none() && !attached {
+                continue;
+            }
             require(
-                !attached || rich(q.ty),
+                !files.contains_key(key) || q.can_attach,
                 "BAD_ATTACHMENT",
                 "该题型不可附加文件。",
             )?;
             let bad =
                 || err("BAD_ANSWER", "答案类型、长度或内容无效。").with(json!({"question":key}));
-            let val = match (q.ty, answers.get(key)) {
+            let value = answers
+                .get(key)
+                .or_else(|| partial.then_some(q.my_answer.as_ref()).flatten());
+            let val = match (q.ty, value) {
+                (11, Some(Answer::Parts(parts))) if parts.len() == q.blanks => {
+                    let choices = parts
+                        .iter()
+                        .map(|s| s.trim().to_ascii_uppercase())
+                        .collect::<Vec<_>>();
+                    if !choices.iter().all(|s| q.wire.contains(s))
+                        || choices.iter().collect::<BTreeSet<_>>().len() != choices.len()
+                    {
+                        return Err(bad());
+                    }
+                    Answer::Parts(choices)
+                }
+                (11, _) => return Err(bad()),
                 (2, Some(Answer::Parts(parts)))
                     if parts.len() == q.blanks
-                        && parts
-                            .iter()
-                            .all(|s| !s.trim().is_empty() && s.chars().count() <= 60000) =>
+                        && parts.iter().any(|s| !s.trim().is_empty())
+                        && parts.iter().all(|s| {
+                            (partial || !s.trim().is_empty()) && clean(s, 60000) == *s
+                        }) =>
                 {
                     Answer::Parts(parts.iter().map(|s| s.trim().to_owned()).collect())
                 }
@@ -478,7 +510,7 @@ impl Form {
                 (_, None) if attached => Answer::Text(String::new()),
                 (_, Some(Answer::Text(s))) => {
                     let t = s.trim();
-                    if (t.is_empty() && !attached) || t.chars().count() > 60000 {
+                    if (t.is_empty() && !attached) || t != clean(t, 60000) {
                         return Err(bad());
                     }
                     Answer::Text(match q.ty {
@@ -511,5 +543,70 @@ impl Form {
             out.insert(key.clone(), val);
         }
         Ok(out)
+    }
+}
+
+impl Form {
+    pub fn answer_match(&self, before: &Form, answers: &Answers) -> Option<bool> {
+        if self.item != before.item || self.title != before.title || self.quiz != before.quiz {
+            return Some(false);
+        }
+        if self.questions.is_empty() {
+            return None;
+        }
+        let mut complete = true;
+        for (key, expected) in answers {
+            let prior = before.questions.iter().find(|q| q.id == *key)?;
+            let mut records = self.questions.iter().filter(|q| q.id == *key);
+            let Some(q) = records.next() else {
+                complete = false;
+                continue;
+            };
+            if records.next().is_some() {
+                return None;
+            }
+            if q.ty != prior.ty {
+                return Some(false);
+            }
+            let Some(observed) = q.my_answer.as_ref() else {
+                complete = false;
+                continue;
+            };
+            match (q.ty, observed, expected) {
+                (0 | 1, Answer::Text(got), Answer::Text(want)) => {
+                    // A result sheet may reshuffle the options. Compare their labels, not positions.
+                    if q.options != prior.options {
+                        complete = false;
+                        continue;
+                    }
+                    let mut letters = got
+                        .to_ascii_uppercase()
+                        .replace([' ', ',', '，', '、'], "")
+                        .chars()
+                        .collect::<Vec<_>>();
+                    letters.sort_unstable();
+                    if letters.into_iter().collect::<String>() != *want {
+                        return Some(false);
+                    }
+                }
+                (3, Answer::Text(got), Answer::Text(want)) => {
+                    let actual = match got.to_lowercase().as_str() {
+                        "true" | "right" | "对" | "正确" | "√" => "true",
+                        "false" | "wrong" | "错" | "错误" | "×" => "false",
+                        _ => {
+                            complete = false;
+                            continue;
+                        }
+                    };
+                    if actual != want {
+                        return Some(false);
+                    }
+                }
+                (2, Answer::Text(_), Answer::Parts(_)) => complete = false,
+                _ if observed != expected => return Some(false),
+                _ => {}
+            }
+        }
+        complete.then_some(true)
     }
 }

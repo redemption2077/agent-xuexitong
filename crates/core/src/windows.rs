@@ -1,23 +1,45 @@
-//! A visible official player. No progress reports are generated here; only the platform confirms a task.
+//! Visible official course and chapter windows. No progress reports are
+//! generated here; only the platform can confirm a task.
 use crate::{
     Core,
     auth::Client,
-    browser::{Browser, chromium},
-    chapters::{cards_url, find_task},
-    classroom::group::desktop as group,
+    chapters::{cards_page, find_task},
     common::*,
     courses::Course,
     journal::Preview,
     net::MOOC,
 };
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use crate::{
+    browser::{Browser, chromium},
+    classroom::group::desktop as group,
+};
 use serde_json::{Value, json};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::{
     io::Write,
     process::{Command, Stdio},
     thread,
-    time::{Duration, Instant},
 };
 use url::Url;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+pub(crate) mod mobile;
+mod player;
+mod records;
+
+fn course_url(c: &Course) -> Result<Url> {
+    Url::parse_with_params(
+        &format!("{MOOC}/visit/stucoursemiddle"),
+        [
+            ("courseid", id(&c.id)?),
+            ("clazzid", id(&c.class)?),
+            ("cpi", id(&c.cpi)?),
+            ("ismooc2", "1"),
+            ("v", "2"),
+        ],
+    )
+    .map_err(|_| bad())
+}
 pub(crate) fn name(id: &str) -> Result<String> {
     require(
         id.len() == 32
@@ -32,39 +54,97 @@ pub(crate) fn name(id: &str) -> Result<String> {
 fn live(d: &Value) -> bool {
     matches!(
         d["status"].as_str(),
-        Some("starting" | "opening" | "waiting_user" | "playing" | "checking" | "reading")
+        Some(
+            "starting"
+                | "opening"
+                | "waiting_user"
+                | "awaiting_reader"
+                | "continue_requested"
+                | "playing"
+                | "checking"
+                | "reading"
+        )
     )
 }
 fn preview(t: &Value) -> Value {
-    json!({"job_id":t["job_id"],"kind":t["kind"],"name":t["name"],"duration":t["duration"],"requires_person":t["requires_person"]})
+    json!({"job_id":t["job_id"],"kind":t["kind"],"name":t["name"],"duration":t["duration"],
+        "requires_person":t["requires_person"],"page":t["page"],"card_index":t["card_index"],
+        "initial":t["state"],"_resource":t["_resource"]})
 }
-fn selected(rows: &[Value], job: &str) -> Result<Vec<Value>> {
-    let pending = if job.is_empty() {
-        rows.iter().filter(|r| r["state"] == "pending").collect()
-    } else {
-        vec![find_task(rows, job)?]
-    };
-    let mut seq = Vec::new();
-    for t in pending {
-        let key = string(&t["job_id"]);
-        find_task(rows, &key)?;
+fn same_task(row: &Value, expected: &Value) -> bool {
+    let mut actual = preview(row);
+    actual["initial"] = expected["initial"].clone();
+    actual == *expected
+}
+fn by_position(rows: &[Value], page: u64, index: u64) -> Result<&Value> {
+    let mut found = rows
+        .iter()
+        .filter(|r| r["page"] == page && r["card_index"] == index);
+    let row = found
+        .next()
+        .ok_or_else(|| err("JOB_MISSING", "没有找到选定页面上的资源。"))?;
+    require(found.next().is_none(), "JOB_MISSING", "无法唯一定位资源。")?;
+    Ok(row)
+}
+fn locate<'a>(rows: &'a [Value], t: &Value) -> Result<&'a Value> {
+    let job = string(&t["job_id"]);
+    if !job.is_empty() {
+        return find_task(rows, &job);
+    }
+    by_position(
+        rows,
+        t["page"].as_u64().ok_or_else(bad)?,
+        t["card_index"].as_u64().ok_or_else(bad)?,
+    )
+}
+fn selected(rows: &[Value], job: &str, position: Option<(u64, u64)>) -> Result<Vec<Value>> {
+    let single = if let Some((page, index)) = position {
+        let row = by_position(rows, page, index)?;
         require(
-            t["state"] == "pending",
-            "NOT_PENDING",
-            "任务不是明确待做状态。",
+            job.is_empty() || row["job_id"] == job,
+            "STALE",
+            "所选资源的位置已改变。",
         )?;
+        Some(row)
+    } else if !job.is_empty() {
+        Some(find_task(rows, job)?)
+    } else {
+        None
+    };
+    let mut seq = vec![];
+    for row in single.map(std::slice::from_ref).unwrap_or(rows) {
+        if single.is_some() {
+            require(
+                matches!(
+                    row["state"].as_str(),
+                    Some("passed" | "optional" | "pending")
+                ),
+                "NOT_PENDING",
+                "本任务完成情况不明确，请在官方课程页核实。",
+            )?;
+        } else {
+            if matches!(row["state"].as_str(), Some("passed" | "optional")) {
+                continue;
+            }
+            if row["state"] != "pending" {
+                break;
+            }
+        }
         if !matches!(
-            t["kind"].as_str(),
+            row["kind"].as_str(),
             Some("video" | "audio" | "document" | "book")
         ) {
             break;
         }
-        seq.push(preview(t));
+        if !string(&row["job_id"]).is_empty() {
+            find_task(rows, &string(&row["job_id"]))?;
+        }
+        seq.push(preview(row));
     }
     require(
         !seq.is_empty(),
         "INTERACTION_REQUIRED",
-        "没有待播放资源或下一项需要本人互动。",
+        "没有符合条件的学习资源，或下一项需要本人互动。",
     )?;
     Ok(seq)
 }
@@ -97,11 +177,13 @@ impl Core {
                 if clear || now().saturating_sub(int(&s["updated"]).unwrap_or_default()) > 604800 {
                     self.paths.remove(&n)?;
                     self.paths.remove(&format!("{n}.stop"))?;
+                    self.paths.remove(&format!("{n}.next"))?;
                 }
             }
         }
         Ok(())
     }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn window_worker(&self, key: &str) -> Result<()> {
         let path = name(key)?;
         let _guard = self.paths.lock("worker.lock")?;
@@ -117,7 +199,7 @@ impl Core {
         self.paths.put(&path, &data)?;
         let task = || -> Result<()> {
             let from_pipe;
-            let payload = if data["mode"] == "group" {
+            let payload = if matches!(data["mode"].as_str(), Some("group" | "liveclass")) {
                 from_pipe = group::receive(std::io::stdin().lock(), &payload)?;
                 &from_pipe
             } else {
@@ -130,8 +212,28 @@ impl Core {
                 "窗口登录状态已改变。",
             )?;
             let mut b = Browser::authorized(&client, true)?;
+            if data["mode"] == "profile" {
+                // Browser::authorized already checked the UID on accountManage.
+                // Do not read any further profile fields or run any form scripts.
+                let stop = self.paths.root().join(format!("{path}.stop"));
+                while !stop.exists()
+                    && !b.exited()
+                    && int(&payload["deadline"]).is_some_and(|v| v > now())
+                {
+                    client.verify_generation()?;
+                    data["status"] = json!("waiting_user");
+                    data["updated"] = json!(now());
+                    self.paths.put(&path, &data)?;
+                    client.pause(2000);
+                }
+                data["status"] = json!("stopped");
+                return Ok(());
+            }
             if data["mode"] == "group" {
                 return group::serve(&client, key, payload, &mut data, &mut b);
+            }
+            if data["mode"] == "liveclass" {
+                return crate::liveclass::desktop::serve(&client, key, payload, &mut data, &mut b);
             }
             if data["mode"] == "exam" {
                 return crate::exam::desktop::serve(
@@ -142,268 +244,171 @@ impl Core {
                     &mut b,
                 );
             }
-            let course = client.course(&string(&payload["course"]))?;
-            let start = Instant::now();
-            let mut step = |status: &str,
-                            current: &Value,
-                            progress: &Value,
-                            verified: &[String]|
-             -> Result<()> {
-                client.verify_generation()?;
-                require(
-                    !self.paths.root().join(format!("{path}.stop")).exists()
-                        && start.elapsed() < Duration::from_secs(4 * 3600),
-                    "STOPPED",
-                    "窗口收到停止请求或达到时限。",
-                )?;
-                data["status"] = json!(status);
-                data["current"] = current.clone();
-                data["progress"] = progress.clone();
-                data["verified"] = json!(verified);
-                data["updated"] = json!(now());
-                self.paths.put(&path, &data)
-            };
-            if let Some(seq) = payload["sequence"].as_array() {
-                let ch = string(&payload["chapter"]);
-                let mut verified = Vec::<String>::new();
-                for t in seq {
-                    step("opening", t, &Value::Null, &verified)?;
-                    let job = string(&t["job_id"]);
-                    let rows = client.jobs(&course, &ch, true)?;
-                    let row = find_task(&rows, &job)?;
-                    require(
-                        preview(row) == *t && row["state"] == "pending",
-                        "STALE",
-                        "任务内容或状态已变化。",
-                    )?;
-                    b.goto(cards_url(&course, &ch)?.as_str())?;
-                    let media = matches!(t["kind"].as_str(), Some("video" | "audio"));
-                    let mut next = Instant::now() + Duration::from_secs(12);
-                    let mut found = false;
-                    loop {
-                        let progress =
-                            b.eval(PLAYER, json!({"job":job,"media":media,"start":!found}))?;
-                        if progress["found"] == true {
-                            found = true;
-                        }
-                        let status =
-                            if !found || progress["manual"] == true || progress["paused"] == true {
-                                "waiting_user"
-                            } else if !media {
-                                "reading"
-                            } else if progress["ended"] == true {
-                                "checking"
-                            } else {
-                                "playing"
-                            };
-                        step(status, t, &progress, &verified)?;
-                        if Instant::now() >= next {
-                            let rows = client.jobs(&course, &ch, false)?;
-                            let updated = find_task(&rows, &job)?;
-                            require(
-                                preview(updated) == *t,
-                                "STALE",
-                                "任务点变化，请在平台核实。",
-                            )?;
-                            if updated["state"] == "passed"
-                                && (!media
-                                    || progress["ended"] == true
-                                    || progress["manual"] == true)
-                            {
-                                verified.push(job);
-                                step("checking", t, &progress, &verified)?;
-                                break;
-                            }
-                            require(
-                                updated["state"] != "unknown" && progress["ended"] != true,
-                                "NEEDS_REVIEW",
-                                "平台尚未确认任务完成。",
-                            )?;
-                            next = Instant::now() + Duration::from_secs(30);
-                        }
-                        thread::sleep(Duration::from_millis(1500));
-                    }
+            player::run(&client, &path, payload, &mut data, |action| match action {
+                player::Request::Visit(url) => {
+                    b.goto(url.as_str())?;
+                    Ok(Value::Null)
                 }
-                step("finished", &Value::Null, &Value::Null, &verified)?;
-                return Ok(());
-            }
-            let url = Url::parse_with_params(
-                &format!("{MOOC}/visit/stucoursemiddle"),
-                [
-                    ("courseid", course.id.as_str()),
-                    ("clazzid", &course.class),
-                    ("cpi", &course.cpi),
-                    ("ismooc2", "1"),
-                    ("v", "2"),
-                ],
-            )
-            .map_err(|_| bad())?;
-            b.goto(url.as_str())?;
-            loop {
-                b.eval("()=>document.readyState", Value::Null)?;
-                step("waiting_user", &payload["title"], &Value::Null, &[])?;
-                thread::sleep(Duration::from_millis(1500));
-            }
+                player::Request::Inspect(input) => b.eval(player::DRIVER, input),
+                player::Request::Alive => b.eval("()=>document.readyState", Value::Null),
+            })
         };
         let mut task = task;
         if let Err(e) = task() {
-            data["status"] = json!(match e.code {
-                "STOPPED" | "BROWSER_ERROR" => "stopped",
-                "NEEDS_REVIEW" => "needs_review",
-                _ => "failed",
-            });
-            data["reason"] = json!(e.message);
+            player::failed(&mut data, &e);
         }
         data["updated"] = json!(now());
         self.paths.put(&path, &data)?;
+        self.paths.remove(&format!("{path}.next"))?;
         self.paths.remove(&format!("{path}.stop"))
     }
 }
 
-const PLAYER: &str = r#"({job,media,start})=>{
- if(location.origin!=='https://mooc1.chaoxing.com')return {manual:true};
- const list=[...document.querySelectorAll('iframe')].filter(el=>{
-    let x={};try{x=JSON.parse(el.getAttribute('data')||'{}')}catch{}
-    return String(x.jobid||x._jobid||el.getAttribute('jobid')||'')===job;
- });
- if(list.length!==1)return {found:false,manual:true};
- const frame=list[0];if(start)frame.scrollIntoView({block:'center'});
- if(!media)return {found:true};
- const doc=frame.contentDocument;
- if(!doc)return {manual:true};
- const player=doc.querySelector('video,audio');
- if(!player)return {found:false,manual:true};
- if(start&&player.paused)player.play().catch(()=>{});
- const quiz=doc.querySelector('.ans-videoquiz');
- return {found:true,paused:player.paused,ended:player.ended,manual:!!quiz?.getClientRects().length,
-   seconds:Math.floor(player.currentTime),duration:Number.isFinite(player.duration)?Math.ceil(player.duration):null};
-}"#;
-
 impl Client<'_> {
-    pub fn prepare_study(&self, course: &str, ch: &str, job: &str) -> Result {
-        chromium()?;
-        require(
-            !self.app.is_demo(),
-            "DEMO_ONLY",
-            "演示模式不启动真实浏览器。",
-        )?;
-        let c = self.course(course)?;
-        let seq = selected(&self.jobs(&c, ch, true)?, job)?;
+    fn window_preflight(&self) -> Result<()> {
+        if self.app.is_demo() {
+            return self.app.check_windows(false);
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            chromium()?;
+            self.app.check_windows(false)?;
+        }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        crate::native::preflight()?;
+        Ok(())
+    }
+    pub fn prepare_study(&self, q: crate::catalog::PrepareStudy) -> Result {
+        self.window_preflight()?;
+        let course = self.course(&q.course)?;
+        let ch = &q.chapter_id;
+        let position = match (q.page, q.card_index) {
+            (Some(p), Some(i)) => Some((p, i)),
+            (None, None) => None,
+            _ => return Err(err("INVALID_INPUT", "分页编号和页内序号须同时提供。")),
+        };
+        let seq = selected(&self.jobs(&course, ch, true)?, &q.job_id, position)?;
         let label = format!(
             "打开学习窗口 · {} [{}] · 章节 {ch} · {} 项",
-            c.name,
-            c.key,
+            course.name,
+            course.key,
             seq.len()
         );
-        Preview {
-            client: self,
-            kind: "study",
-            target: json!(["study", c.key, ch]),
-            label,
-            ttl: 600,
-            payload: json!({"course":c.key,"chapter":ch,"job":job,"sequence":seq}),
-            display: json!(seq),
-        }
-        .save()
+        let ttl = 600;
+        Preview{
+            client:self,kind:"study",target:json!(["study",course.key,ch]),label,ttl,
+            payload:json!({"course":course.key,"course_name":course.name,"_enrollment":digest(&course.cpi),"chapter":ch,"job":q.job_id,
+                "position":position,"sequence":seq,"deadline":now()+ttl}),
+            display:json!({"course":course.name,"chapter_id":ch,"sequence":public(json!(seq)),"message":if self.app.is_demo(){
+                "离线演示仅模拟窗口和任务状态，不访问学习平台。"
+            }else{"确认后会打开可见的官方学习页。手机可能需要点播放。文档或图书请在读完后再继续，弹题和身份核验须本人处理。"}}),
+        }.save()
     }
     pub fn prepare_window(&self, course: &str, aid: &str) -> Result {
-        chromium()?;
-        require(
-            !self.app.is_demo(),
-            "DEMO_ONLY",
-            "演示模式不启动真实浏览器。",
-        )?;
+        self.window_preflight()?;
         let c = self.course(course)?;
-        let title = self.course_title(&c, aid)?;
-        let label = format!("打开官方页面 · {} [{}] · {title}", c.name, c.key);
-        let data = json!({"course":c.key,"activity":aid,"title":title});
-        Preview {
-            client: self,
-            kind: "window",
-            target: json!(["window", c.key]),
-            label,
-            ttl: 600,
-            payload: data.clone(),
-            display: data,
-        }
-        .save()
+        let (title, address, practice) = self.course_destination(&c, aid)?;
+        let verb = if practice {
+            "打开官方 AI 实践页"
+        } else {
+            "打开官方课程页"
+        };
+        let label = format!("{verb} · {} [{}] · {title}", c.name, c.key);
+        let ttl = 600;
+        let data = json!({"course":c.key,"course_name":c.name,"_enrollment":digest(&c.cpi),"activity":aid,"title":title,
+            "practice":practice,"_destination":digest(address.as_str()),"deadline":now()+ttl});
+        Preview{client:self,kind:"window",target:json!(["window",c.key]),label,ttl,payload:data,
+            display:json!({"course":c.name,"activity_id":aid,"title":title,"practice":practice,"message":if self.app.is_demo(){
+                "离线演示不启动官方网页。"
+            }else if practice{"确认后将进入官方 AI 实践页，平台可能记录打开时间，请本人作答。"}
+            else if aid.is_empty(){"打开官方课程首页，后续操作由本人完成。"}else{
+                "从官方课程首页进入以上活动。请本人核对活动名称，窗口不会自动提交。"
+            }})
+        }.save()
     }
-    fn course_title(&self, c: &Course, aid: &str) -> Result<String> {
+    fn course_destination(&self, c: &Course, aid: &str) -> Result<(String, Url, bool)> {
         if aid.is_empty() {
-            return Ok("课程首页".to_owned());
+            return Ok(("课程首页".into(), course_url(c)?, false));
         }
-        Ok(string(&self.activity(c, aid, false)?["title"]))
+        let row = self.activity(c, aid, false)?;
+        let title = string(&row["title"]);
+        if let Some(url) = crate::work::ai_practice_url(c, &row)? {
+            crate::classroom::check_open(&row)?;
+            return Ok((title, url, true));
+        }
+        Ok((title, course_url(c)?, false))
     }
-    pub(crate) fn window(&self, key: &str) -> Result {
-        let mut d = self
-            .app
-            .paths
-            .get::<Value>(&name(key)?)?
-            .filter(|d| d["scope"] == self.scope)
-            .ok_or_else(|| err("NO_WINDOW", "没有属于本次登录的指定窗口。"))?;
-        if live(&d) && now().saturating_sub(int(&d["updated"]).unwrap_or_default()) > 150 {
-            d["status"] = json!("interrupted");
-        }
-        Ok(d)
-    }
-    pub fn window_status(&self, key: &str, stop: bool) -> Result {
-        let mut d = self.window(key)?;
-        if stop && live(&d) {
-            require(
-                d["mode"] != "exam",
-                "EXAM_ACTIVE",
-                "请在官方考试窗口中检查保存和交卷状态后自行关闭，关闭窗口不代表交卷。",
-            )?;
-            self.app
-                .paths
-                .write(&format!("{}.stop", name(key)?), b"stop")?;
-            return Ok(json!({"status":"stop_requested"}));
-        }
-        let obj = d.as_object_mut().ok_or_else(unknown)?;
-        obj.remove("scope");
-        obj.remove("body");
-        Ok(d)
+    fn checked_destination(&self, c: &Course, payload: &Value) -> Result<Url> {
+        let (title, address, practice) =
+            self.course_destination(c, &string(&payload["activity"]))?;
+        require(
+            payload["title"] == title
+                && payload["practice"] == practice
+                && payload["_destination"] == digest(address.as_str()),
+            "STALE",
+            "官方页面或活动已变化，请重新核对。",
+        )?;
+        Ok(address)
     }
     pub fn open_window(&self, kind: &str, payload: &Value) -> Result {
+        if kind == "profile" {
+            let deadline = int(&payload["deadline"]).ok_or_else(bad)?;
+            require(deadline > now(), "STALE", "账号窗口预览已过期。")?;
+            if self.app.is_demo() {
+                self.app.check_windows(false)?;
+                let key = random_id()?;
+                self.begin_write()?;
+                self.app.paths.put(
+                    &name(&key)?,
+                    &json!({"scope":self.scope,"mode":"profile","demo":true,"status":"waiting_user",
+                    "updated":now(),"verified":[]}),
+                )?;
+                return Ok(
+                    json!({"state":"opened","window_id":key,"status":"waiting_user","demo":true,"message":"仅模拟打开账号窗口，未访问个人资料。"}),
+                );
+            }
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            return mobile::profile(self, deadline);
+        }
+        if self.app.is_demo() && matches!(kind, "window" | "study") {
+            return self.demo_window(kind, payload);
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        return self.desktop_window(kind, payload);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        return mobile::open(self, kind, payload);
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn desktop_window(&self, kind: &str, payload: &Value) -> Result {
         chromium()?;
         if kind == "exam" {
             crate::exam::desktop::preflight(self)?;
-        } else if kind != "group" {
-            let c = self.course(&string(&payload["course"]))?;
-            if kind == "study" {
-                let seq = selected(
-                    &self.jobs(&c, &string(&payload["chapter"]), true)?,
-                    &string(&payload["job"]),
-                )?;
-                require(
-                    json!(seq) == payload["sequence"],
-                    "STALE",
-                    "学习内容已改变。",
-                )?;
-            } else {
-                require(
-                    self.course_title(&c, &string(&payload["activity"]))? == payload["title"],
-                    "STALE",
-                    "活动信息已改变。",
-                )?;
-            }
+        } else if !matches!(kind, "group" | "liveclass" | "profile") {
+            self.validate_window(kind, payload)?;
         }
         self.app.check_windows(false)?;
         let key = random_id()?;
         let file = name(&key)?;
         self.begin_write()?;
-        let body = if kind == "group" {
+        let private_input = matches!(kind, "group" | "liveclass");
+        let body = if private_input {
             json!(fingerprint(payload)?)
         } else {
             payload.clone()
         };
-        self.app.paths.put(&file,&json!({"scope":self.scope,"mode":kind,"status":"starting","updated":now(),"body":body,"verified":[]}))?;
+        let mut record = if matches!(kind, "study" | "window") {
+            records::initial(self, kind, payload)
+        } else {
+            json!({"scope":self.scope,"mode":kind,"status":"starting","updated":now(),"verified":[]})
+        };
+        record["body"] = body;
+        self.app.paths.put(&file, &record)?;
         let mut proc = Command::new(std::env::current_exe()?);
         use std::os::unix::process::CommandExt;
         proc.process_group(0)
             .args(["window-worker", &key, "--account-id", self.app.account_id()])
             .env("AXXT_HOME", self.app.host_paths().root())
-            .stdin(if kind == "group" {
+            .stdin(if private_input {
                 Stdio::piped()
             } else {
                 Stdio::null()
@@ -417,7 +422,7 @@ impl Client<'_> {
                 return Err(e.into());
             }
         };
-        if kind == "group" {
+        if private_input {
             let sent = worker
                 .stdin
                 .take()
@@ -469,6 +474,10 @@ impl Client<'_> {
             "playing" | "reading" | "waiting_user" => "opened",
             _ => "accepted",
         };
+        if kind == "profile" {
+            return Ok(json!({"state":state,"window_id":key,"status":status,
+                "message":if state=="rejected"{"未能打开账号窗口，请核实登录状态。"}else{"请本人在独立官方页面操作，办完后关闭窗口。"}}));
+        }
         Ok(
             json!({"state":state,"window_id":key,"status":status,"message":"窗口状态不代表学习完成，请使用 window_status 查询平台记录。"}),
         )
@@ -484,8 +493,11 @@ mod tests {
             json!({"job_id":"2","kind":"quiz","state":"pending"}),
             json!({"job_id":"3","kind":"book","state":"pending"}),
         ];
-        assert_eq!(selected(&rows, "").unwrap().len(), 1);
-        assert!(selected(&rows, "2").is_err());
+        assert_eq!(selected(&rows, "", None).unwrap().len(), 1);
+        assert!(selected(&rows, "2", None).is_err());
         assert!(name("../../session").is_err());
     }
 }
+
+#[cfg(test)]
+mod integration;

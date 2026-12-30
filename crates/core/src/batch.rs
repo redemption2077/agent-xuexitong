@@ -52,10 +52,45 @@ pub(crate) const READS: &[&str] = &[
     "attendance",
     "checkin_info",
     "poll",
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     "chats",
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     "messages",
+    "chat_group",
+    "message_search",
+    "message_receipt",
+    "course_library",
+    "course_info",
+    "course_forum",
+    "study_plans",
+    "study_plan_chapter",
+    "course_graph",
+    "ai_practice",
+    "work_review",
+    "peer_reviews",
+    "review_set",
+    "message_bookmarks",
+    "offline_bookmarks",
+    "live_classes",
+    "live_class",
+    "agenda",
+    "planner_events",
+    "planner_reminders",
+    "notice_inbox",
+    "notice_reminders",
+    "course_bulletins",
+    "exam_result",
+    "drive_search",
+    "drive_trash",
+    "drive_quota",
+    "course_insights",
+    "learning_records",
+    "class_points",
+    "score_distribution",
+    "class_form",
+    "notes",
+    "cloud_notebooks",
+    "cloud_notes",
+    "offline_files",
+    "bookshelf",
     "places",
     "inbox",
 ];
@@ -63,6 +98,7 @@ pub(crate) const WRITES: &[&str] = &[
     "prepare_checkin",
     "prepare_poll",
     "prepare_class_quiz",
+    "prepare_class_form",
     "prepare_rating",
     "prepare_buzz",
     "prepare_discussion",
@@ -494,7 +530,7 @@ impl Core {
                 row["error"] = json!(err("OUTPUT_LIMIT", "结果过大，请拆分查询。"));
             } else if result["ok"] == true {
                 ok += 1;
-                let partial = result["data"]["complete"] == false;
+                let partial = incomplete_read(&item.tool, &result["data"]);
                 any_partial |= partial;
                 row["status"] = json!(if partial { "partial" } else { "ok" });
                 row["result"] = result["data"].clone();

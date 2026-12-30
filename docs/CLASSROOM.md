@@ -20,7 +20,7 @@
 | 随堂练习 | `ax_class_quiz`、`ax_classroom_image` | `ax_prepare_class_quiz` | 提交前复查题目版本和时间，提交后核实答卷 |
 | 课堂评分 | `ax_rating` | `ax_prepare_rating` | 本人分数及可读取的分项、评语 |
 | [主题讨论](DISCUSSIONS.md) | `ax_discussion` | `ax_prepare_discussion` | 同一话题、本人、回复层级与实际正文 |
-| [分组任务](GROUPS.md) | `ax_group_task` | `ax_prepare_group_open`、`ax_prepare_group_fill`、`ax_prepare_group_submit` | 本人记录和小组记录分别核对 |
+| [分组任务](GROUPS.md) | `ax_group_task` | `ax_prepare_group_join`、`ax_prepare_group_create`、`ax_prepare_group_open`、`ax_prepare_group_fill`、`ax_prepare_group_draft`、`ax_prepare_group_submit` | 本人记录和小组记录分别核对 |
 | 课堂通知、计时等 | `ax_activities`、`ax_classroom` | 查看列表提供的内容 | 不把浏览记录解释为确认、反馈或参与 |
 
 ## 现场签到与签退

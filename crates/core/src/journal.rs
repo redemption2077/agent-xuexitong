@@ -16,7 +16,7 @@ pub(crate) struct Preview<'a> {
 }
 
 impl Core {
-    fn transact<T>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+    pub(crate) fn transact<T>(&self, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         let file = self.paths.root.join(DB);
         let _file = storage::private_rw(&file)?;
         let mut db = Connection::open(file)?;
@@ -47,6 +47,20 @@ impl Core {
         let result = f(&tx)?;
         tx.commit()?;
         Ok(result)
+    }
+    /// Keep all receipts, including unresolved ones. Only unclaimed previews
+    /// become invalid when the user replaces a login with the same identity.
+    pub(crate) fn retire_previews(&self) -> Result<()> {
+        if !self.paths.root.join(DB).try_exists()? {
+            return Ok(());
+        }
+        self.transact(|tx| {
+            tx.execute(
+                "UPDATE actions SET state='expired',body=NULL WHERE state='pending'",
+                [],
+            )?;
+            Ok(())
+        })
     }
     pub(crate) fn clear_history(&self) -> Result<()> {
         if !self.paths.root.join(DB).try_exists()? {
@@ -121,6 +135,13 @@ impl Client<'_> {
         });
         data["account_name"] = json!(profile.account_name());
         data["account"] = json!(self.who.name);
+        if data["action"]
+            .as_str()
+            .is_some_and(|kind| kind.starts_with("profile_"))
+        {
+            data["account_name"] = json!(crate::profile::safe_text(profile.account_name(), 40));
+            data["account"] = json!(crate::profile::safe_text(&self.who.name, 60));
+        }
     }
 
     // Keep content revisions and one-time location requests on the original
@@ -259,20 +280,62 @@ impl Client<'_> {
         let (kind, body) = self.claim(ticket, label)?;
         let result = match kind.as_str() {
             "draft" | "submit" | "quiz" => self.commit_work(&kind, &body),
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
-            "message" => self.commit_message(&body),
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
-            "window" | "study" => self.open_window(&kind, &body),
-            "exam_open" => self.commit_exam_open(&body),
-            "exam_start" | "exam_page" | "exam_save" | "exam_submit" => {
-                self.commit_exam(&kind, &body)
+            "message" | "message_reply" | "message_file" | "chat_read" => {
+                self.commit_message(&kind, &body)
             }
+            "chat_follow" => self.commit_chat_follow(&body),
+            "chat_mute" | "chat_pin" | "chat_invite" | "chat_remove" | "message_recall" => {
+                self.commit_im_control(&kind, &body)
+            }
+            "chat_create" | "chat_rename" => self.commit_chat_change(&kind, &body),
+            #[cfg(any(
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "ios",
+                target_os = "android"
+            ))]
+            "window" | "study" => self.open_window(&kind, &body),
+            "exam_open" | "exam_review_open" => {
+                self.commit_exam_open(&body, kind == "exam_review_open")
+            }
+            "exam_start"
+            | "exam_page"
+            | "exam_save"
+            | "exam_submit"
+            | "exam_image_upload"
+            | "exam_review_details" => self.commit_exam(&kind, &body),
             "poll" | "class_quiz" => self.commit_poll(&kind, &body),
+            "class_form" => self.commit_class_form(&body),
             "buzz" => self.commit_buzz(&body),
+            "liveclass" => self.commit_live_class(&body),
             "rating" => self.commit_rating(&body),
             "discussion" => self.commit_discussion(&body),
-            "group_open" | "group_fill" | "group_submit" => self.commit_group(&kind, &body),
+            "forum_open" | "forum_post" | "forum_reply" | "forum_like" | "forum_delete" => {
+                self.commit_forum(&kind, &body)
+            }
+            "peer_review" => self.commit_peer_review(&body),
+            "group_open" | "group_fill" | "group_submit" | "group_draft" | "group_join"
+            | "group_create" => self.commit_group(&kind, &body),
             "checkin" => self.commit_checkin(&body),
+            "profile_window" | "profile_bio" | "profile_avatar" | "profile_privacy" => {
+                self.commit_profile(&kind, &body)
+            }
+            "drive_mkdir" | "drive_upload" | "drive_rename" | "drive_move" | "drive_trash"
+            | "drive_restore" | "drive_purge" | "drive_pin" | "drive_share" => {
+                self.commit_drive(&kind, &body)
+            }
+            "course_join"
+            | "course_leave"
+            | "course_pin"
+            | "course_move"
+            | "course_folder_create"
+            | "course_folder_rename"
+            | "course_archive" => self.commit_enrollment(&kind, &body),
+            "notice" => self.commit_notice(&body),
+            "cloud_notebook" | "cloud_note" => self.commit_cloud(&kind, &body),
+            "community_follow" | "community_topic" | "community_reply" => {
+                self.commit_community(&kind, &body)
+            }
             _ => Err(err("UNKNOWN", "未知操作类型。")),
         };
         let mut result = match result {
@@ -296,6 +359,11 @@ impl Client<'_> {
             if !result[k].is_null() {
                 summary[k] = result[k].clone();
             }
+        }
+        // Preserve the two facts, never the original platform body or attendance details.
+        if result["code"] == "RECEIPT_CONFLICT" {
+            summary["response"] = json!("rejected");
+            summary["personal_record"] = json!(true);
         }
         self.app
             .transact(|tx| {
@@ -367,6 +435,18 @@ fn parse_receipt(s: &str) -> &'static str {
     }
 }
 pub(crate) fn readback(reply: &str, verified: bool) -> Value {
+    personal_readback(reply, verified, verified)
+}
+
+/// A personal record can prove the current state without identifying the request
+/// that created it. A concurrent submission must never override an explicit refusal.
+pub(crate) fn personal_readback(reply: &str, recorded: bool, matches: bool) -> Value {
+    if recorded && reply == "rejected" {
+        return json!({"state":"uncertain","verified":false,"response":reply,
+            "code":"RECEIPT_CONFLICT","personal_record":true,
+            "message":"平台拒绝了本次请求，但已查到本人记录。无法确认记录来自本次操作，请核对，勿重复提交。"});
+    }
+    let verified = recorded && matches;
     let state = if verified {
         "verified"
     } else if reply == "rejected" {
@@ -390,5 +470,69 @@ mod tests {
         assert_eq!(parse_receipt("<html>提交成功</html>"), "uncertain");
         assert_eq!(readback("accepted", false)["state"], "uncertain");
         assert_eq!(readback("uncertain", true)["state"], "verified");
+        assert_eq!(readback("rejected", false)["state"], "rejected");
+        assert_eq!(readback("rejected", true)["state"], "uncertain");
+        assert_eq!(
+            personal_readback("rejected", true, false)["response"],
+            "rejected"
+        );
+        assert_eq!(
+            personal_readback("accepted", true, false)["verified"],
+            false
+        );
+    }
+
+    #[test]
+    fn refusal_and_concurrent_personal_record_are_kept_separate() {
+        use crate::{
+            Core,
+            demo::Campus,
+            net::{Stream, Wire},
+        };
+        use std::{
+            io::Cursor,
+            sync::{Arc, atomic::Ordering::SeqCst},
+        };
+        struct Refusal(Arc<Campus>);
+        impl Wire for Refusal {
+            fn exchange(&self, req: reqwest::blocking::Request) -> Result<Stream> {
+                let refused = matches!(
+                    req.url().path(),
+                    "/pptSign/stuSignajax" | "/v2/apis/answer/stuAnswer"
+                );
+                let mut stream = self.0.exchange(req)?;
+                if refused {
+                    // The demo has a new record, as if another client just participated.
+                    stream.body = Box::new(Cursor::new(r#"{"result":0,"msg":"拒绝本次请求"}"#));
+                }
+                Ok(stream)
+            }
+        }
+        for (tool, id, read) in [
+            ("prepare_checkin", "50", "checkin_info"),
+            ("prepare_buzz", "65", "buzz"),
+        ] {
+            let (mut app, campus) = Core::simulated().unwrap();
+            app.fixture = Some(Arc::new(Refusal(campus.clone())));
+            let args = json!({"course":"11:21","activity_id":id});
+            let p = app.call(tool, args.clone());
+            assert_eq!(p["ok"], true, "{p}");
+            let confirm = json!({"ticket":p["data"]["ticket"],"target":p["data"]["target"]});
+            let result = app.call("confirm", confirm.clone());
+            assert_eq!(result["error"]["code"], "UNCERTAIN", "{result}");
+            let data = &result["data"];
+            assert_eq!(data["verified"], false);
+            assert_eq!(data["response"], "rejected");
+            assert_eq!(data["personal_record"], true);
+            assert_eq!(app.call(read, args)["data"]["participated"], true);
+            let log = app.call("actions", json!({"ticket":confirm["ticket"]}));
+            let saved = &log["data"][0]["result"];
+            assert_eq!(saved["code"], "RECEIPT_CONFLICT");
+            assert_eq!(saved["response"], "rejected");
+            assert_eq!(saved["personal_record"], true);
+            assert!(saved["record"].is_null());
+            assert_eq!(app.call("confirm", confirm)["error"]["code"], "NOT_PENDING");
+            assert_eq!(campus.writes.load(SeqCst), 1);
+        }
     }
 }

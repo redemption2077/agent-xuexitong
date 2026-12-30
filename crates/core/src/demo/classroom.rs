@@ -1,7 +1,9 @@
 //! Synthetic classroom transport; all state lives only for this demo session.
 //! Simulate protocol shapes (including non-participation userStatus=1) not just UI return values.
+mod groups;
 use super::*;
 use std::{collections::BTreeMap, sync::Mutex};
+mod student;
 #[derive(Default)]
 pub(crate) struct Lab {
     session: Mutex<Session>,
@@ -17,7 +19,7 @@ struct Session {
     opened: i64,
     records: BTreeMap<String, Value>,
     replies: Vec<Value>,
-    group_editor: Option<String>,
+    groups: groups::Model,
 }
 const LESSONS: &[(u32, u32, u32, &str)] = &[
     (50, 2, 0, "课堂签到"),
@@ -28,6 +30,7 @@ const LESSONS: &[(u32, u32, u32, &str)] = &[
     (67, 11, 0, "分享你的配色思路"),
     (64, 23, 0, "小组海报互评"),
     (68, 35, 0, "校园一角 · 合作海报"),
+    (72, 35, 0, "写生练习 · 自选分组"),
     (61, 14, 0, "本周学习反馈"),
     (51, 2, 5, "签到码签到"),
     (52, 2, 3, "手势签到"),
@@ -41,6 +44,10 @@ const LESSONS: &[(u32, u32, u32, &str)] = &[
     (70, 2, 0, "现场人脸核验"),
     (58, 2, 0, "上节课签到"),
     (59, 2, 5, "下次课签到"),
+    (745, 46, 0, "课堂示范评价"),
+    (746, 68, 0, "画面构图互动练习"),
+    (747, 14, 0, "下周学习计划问卷"),
+    (748, 23, 0, "示范节奏快速评价"),
 ];
 fn icon() -> Result<Stream> {
     let mut image = image::RgbImage::new(400, 180);
@@ -80,7 +87,7 @@ fn question_list(id: &str, changed: bool) -> Value {
             {"type":3,"id":33,"content":"纯度和明度表示同一件事。","answer":[{"name":"T","content":"正确"},{"name":"F","content":"错误"}]},
             {"type":2,"id":34,"content":"补全色彩三要素，色相、____、____。","answer":[{"name":"1"},{"name":"2"}]},
             {"type":4,"id":35,"content":"用一句话说明你会如何突出海报的标题。"}]),
-        _ => Value::Null,
+        _ => student::questions(id, changed),
     }
 }
 fn params(req: &Request) -> Vec<(String, String)> {
@@ -92,43 +99,11 @@ fn params(req: &Request) -> Vec<(String, String)> {
 }
 impl Lab {
     pub(super) fn group_button(&self, wire: &Campus, input: &Value) -> Result {
-        let mut state = self.session.lock().map_err(|_| bad())?;
-        require(
-            int(&input["uid"]) == Some(i64::from(wire.uid))
-                && input["group_id"] == "78"
-                && input["group_name"] == "蓝调组",
-            "WRONG_ACTIVITY",
-            "演示小组或账号不匹配。",
-        )?;
-        let text = string(&input["text"]);
-        let result = match input["op"].as_str() {
-            Some("open") => "opened",
-            Some("inspect") => {
-                state.group_editor = None;
-                "ready"
-            }
-            Some("fill") if !text.is_empty() && state.group_editor.is_none() => {
-                state.group_editor = Some(text);
-                "filled"
-            }
-            Some("check") if state.group_editor.as_ref() == Some(&text) => "filled",
-            Some("click")
-                if state.group_editor.as_ref() == Some(&text)
-                    && !state.records.contains_key("68") =>
-            {
-                wire.writes.fetch_add(1, SeqCst);
-                state.group_editor = None;
-                if !wire.unconfirmed.load(SeqCst) {
-                    state.records.insert("68".to_owned(), json!(text));
-                }
-                if wire.timeout.load(SeqCst) {
-                    return Err(err("NETWORK", "模拟点击超时。"));
-                }
-                "clicked"
-            }
-            _ => "changed",
-        };
-        Ok(json!({"result":result}))
+        self.session
+            .lock()
+            .map_err(|_| bad())?
+            .groups
+            .run(wire, input)
     }
 
     pub(super) fn exchange(&self, wire: &Campus, req: &Request) -> Result<Stream> {
@@ -163,6 +138,29 @@ impl Lab {
                 }
                 let mut items = vec![];
                 if param("courseId") == "11" && param("classId") == "21" {
+                    items.extend(wire.live_activities(
+                        t,
+                        param("showNotStartedActive") == "1",
+                        closed,
+                    ));
+                    for (id, title, kind, uuid) in [
+                        (
+                            771,
+                            "颜色与情绪 · 作品分析",
+                            1,
+                            "00000000-1111-4222-8333-111111111111",
+                        ),
+                        (
+                            772,
+                            "模拟讲解 · 展览导览",
+                            0,
+                            "00000000-1111-4222-8333-222222222222",
+                        ),
+                    ] {
+                        items.push(json!({"id":id,"activeType":77,"nameOne":title,
+                            "status":if closed {2}else{1},"startTime":t-60_000,"endTime":t+7_200_000,
+                            "content":json!({"sourceConfig":json!({"courseId":11,"clazzId":21,"libraryType":kind,"publishRelationUuid":uuid}).to_string()}).to_string()}));
+                    }
                     for (index, &(id, ty, sub, title)) in LESSONS.iter().enumerate() {
                         if id == 59 && param("showNotStartedActive") != "1" {
                             continue;
@@ -182,6 +180,7 @@ impl Lab {
                         items.push(json!({"id":id,"activeType":ty,"nameOne":title,"startTime":if id==59{t+48*3_600_000}else{t},
                             "endTime":if id==58{t+10000}else if id==59{t+49*3_600_000}else{t+7*60_000+(index as i64)*5*60_000},"otherId":sub.to_string(),
                             "userStatus":1,"status":status,"releaseNum":28,"attendNum":12,
+                            "url":if matches!(id,745..=747){format!("https://mobilelearn.chaoxing.com/widget/question/toAnswer?activeId={id}&classId=21&courseId=11")}else{String::new()},
                             "content":if id==69{"颜料、水桶和调色盘请记得带齐。"}else{""}}));
                     }
                 }
@@ -192,6 +191,23 @@ impl Lab {
                     items.push(json!({"id":71,"activeType":42,"nameOne":"阅读材料 · 安全示例","status":2,"userStatus":1,"endTime":t-3000}));
                 }
                 json!({"result":1,"data":{"activeList":items}})
+            }
+            "/mooc2-ans/ai-evaluate/v2/answer/load-data" => {
+                require(
+                    param("courseid") == "11" && param("clazzid") == "21" && param("cpi") == "300",
+                    "BAD_PRACTICE",
+                    "AI 实践标识不一致。",
+                )?;
+                match param("publishRelationUuid") {
+                    "00000000-1111-4222-8333-111111111111" => {
+                        json!({"data":{"puid":wire.uid,"answerCount":1,"answerUuid":"example-private","answerScore":0,"scoreCount":1,"remainAnswerCount":2,
+                      "publishSetting":{"reachStandard":75},"rules":[{"extensions":[".jpg","png"]}],"answerRecords":[{"score":0,"status":2}]}})
+                    }
+                    "00000000-1111-4222-8333-222222222222" => {
+                        json!({"data":{"puid":wire.uid,"answerCount":0,"remainAnswerCount":3}})
+                    }
+                    _ => return Err(bad()),
+                }
             }
             "/v2/apis/signStat/getActiveList" => {
                 if param("puid") != wire.uid.to_string() {
@@ -226,6 +242,11 @@ impl Lab {
                     "signOutPublishTimeStamp":t+3_600_000,"content":"请根据课堂展示给出评价。"});
                 if a == "64" {
                     active["normList"] = json!([{"content":"色彩运用","score":if changed{50}else{60}},{"content":"版面构图","score":"40"}]);
+                }
+                if a == "748" {
+                    active["content"] = json!("请对本节课的示范节奏评分。");
+                    active["maxScore"] = json!(5);
+                    active["isanony"] = json!(true);
                 }
                 json!({"result":1,"data":active})
             }
@@ -267,6 +288,7 @@ impl Lab {
                     json!({"result":0,"msg":"输入错误"})
                 }
             }
+            "/widget/question/toAnswer" => return student::page(a, changed),
             "/v2/apis/quiz/quizDetail" => {
                 let mut qs = question_list(a, changed);
                 let saved = state.records.get(a);
@@ -282,7 +304,11 @@ impl Lab {
                     }
                 }
                 let att = saved.map(|_| json!({"activeId":a,"status":3,"uid":uid}));
-                json!({"result":1,"data":{"pptActive":{"id":a,"clazzid":if a=="71"{23}else{21},"isanony":a=="61"},"puid":wire.uid,"pptUserAttend":att,"questionlist":qs}})
+                let kind = LESSONS
+                    .iter()
+                    .find(|(id, _, _, _)| id.to_string() == a)
+                    .map_or(42, |r| r.1);
+                json!({"result":1,"data":{"pptActive":{"id":a,"activeType":kind,"clazzid":if a=="71"{23}else{21},"isanony":matches!(a,"61"|"745"|"747")},"puid":wire.uid,"pptUserAttend":att,"questioncount":qs.as_array().map(Vec::len),"questionlist":qs}})
             }
             "/star3/axxt-colors.png" => return icon(),
             "/pptTestPaperStu/checkActiveStatus" => {
@@ -306,6 +332,11 @@ impl Lab {
                 match a {
                     "60" if path.starts_with("/widget/") && param("questionId") == "12" => {
                         saved["12"] = json!(param("option"))
+                    }
+                    "745" | "746" | "747"
+                        if path.ends_with("/doQuestion") && param("preventsubmit") == "1" =>
+                    {
+                        saved = student::record(a, &args)?;
                     }
                     "61" if path.ends_with("/doQuestion") => {
                         for (_, id) in args.iter().filter(|(k, _)| k == "questionId") {
@@ -368,7 +399,7 @@ impl Lab {
             }
             "/v2/apis/score/stuSubmitAnswer" => {
                 require(
-                    req.method() == "POST" && matches!(a, "63" | "64"),
+                    req.method() == "POST" && matches!(a, "63" | "64" | "748"),
                     "BAD_FORM",
                     "评分对象错误。",
                 )?;
@@ -376,8 +407,8 @@ impl Lab {
                 let parts =
                     serde_json::from_str::<Vec<u32>>(param("scoreList")).map_err(|_| bad())?;
                 require(
-                    if a == "63" {
-                        parts.is_empty()
+                    if matches!(a, "63" | "748") {
+                        parts.is_empty() && (a != "748" || total <= 5)
                     } else {
                         parts.len() == 2 && parts.iter().sum::<u32>() == total
                     },
@@ -395,6 +426,7 @@ impl Lab {
             }
             "/course/topic/sunset/getTopic" => {
                 json!({"status":true,"datas":{"id":41,"bbsid":"school","uuid":"sunset",
+                "content_imgs":[{"url":"https://image.chaoxing.com/star3/axxt-colors.png"}],
                 "title":"怎样用颜色表现黄昏？","content":if changed{"讨论内容有更新。"}else{"你会选择哪两种颜色？说说这样搭配的原因。"},
                 "lock_reply":0,"allowViewReply":1,"replywordnum":4,"myReplysCount":state.replies.len()}})
             }
@@ -438,26 +470,21 @@ impl Lab {
             }
             "/v2/apis/taskStu/getActiveInfoForMe" => {
                 require(
-                    a == "68" && param("courseId") == "11" && req.method() == "GET",
+                    matches!(a, "68" | "72") && param("courseId") == "11" && req.method() == "GET",
                     "BAD_FORM",
                     "演示任务不匹配。",
                 )?;
-                json!({"result":1,"data":{"activeId":a,"courseId":11,"classId":if self.tamper.load(SeqCst){22}else{21},
-                "isNorm":1,"toAnswerPage":i32::from(!records(a)),"useNoteEditor":1,"onlyLeaderSubmit":1,
-                "content":if changed{"新的海报要求。"}else{"以小组为单位，设计一张介绍校园建筑的海报，附一段配色说明。"}}})
+                state.groups.active(a, self.tamper.load(SeqCst), changed)
             }
             "/v2/apis/taskStu/getMyGroupInfo" => {
                 require(
-                    a == "68" && param("puid") == wire.uid.to_string() && req.method() == "GET",
+                    matches!(a, "68" | "72")
+                        && param("puid") == wire.uid.to_string()
+                        && req.method() == "GET",
                     "BAD_FORM",
                     "演示小组账号不匹配。",
                 )?;
-                let att = state.records.get(a).map(|text| {
-                    json!({"uid":uid,"status":3,"activeId":a,
-                    "answer": if self.mismatch.load(SeqCst){json!("其他正文")}else{text.clone()}})
-                });
-                json!({"result":1,"data":{"activeId":a,"pptUserAttend":att,
-                "taskGroupInfo":{"id":78,"name":"蓝调组","leaderPuid":uid,"ifMark":0,"submitStatus":i32::from(records(a))}}})
+                state.groups.detail(a, uid, self.mismatch.load(SeqCst))
             }
             _ => return Err(err("DEMO_ONLY", "演示数据没有此操作，未访问网络。")),
         };

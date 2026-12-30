@@ -1,5 +1,7 @@
-//! Scoped companion requests. The phone can only answer its own pending requests.
+//! Scoped companion requests and explicitly approved handoffs. Each device sees only
+//! its own requests and cannot browse host files, credentials or other profiles.
 //! Invitations, device tokens and operator keys are never returned through MCP.
+pub(crate) mod delivery;
 mod location;
 use crate::{
     Core,
@@ -77,6 +79,10 @@ struct Database {
     invite: Option<Invitation>,
     devices: Vec<Device>,
     queue: Vec<Transfer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    orders: Vec<delivery::Order>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    receipts: Vec<delivery::Receipt>,
 }
 fn denied() -> Problem {
     err("FORBIDDEN", "配对凭据无效、已使用或已撤销。")
@@ -94,6 +100,7 @@ fn validate_line(raw: &str, max: usize) -> Result<()> {
 impl Database {
     fn purge(&mut self) {
         let t = now();
+        self.purge_deliveries(t);
         if self.invite.as_ref().is_some_and(|v| v.expires <= t) {
             self.invite = None;
         }
@@ -115,6 +122,7 @@ impl Database {
         )?;
         self.devices.retain(|v| v.id != id);
         self.queue.retain(|r| r.device_id != id);
+        self.revoke_deliveries(id);
         Ok(json!({"revoked":true}))
     }
     fn device(&self, secret: &str) -> Result<&Device> {
@@ -196,6 +204,10 @@ impl Core {
         if expected.is_some() && profile.paths.get::<Remote>(REMOTE)?.as_ref() != expected {
             return Err(err("STALE", "设备连接已改变，请刷新后重试。"));
         }
+        profile.links(true, |db| {
+            db.receipts.clear();
+            Ok(())
+        })?;
         profile.paths.remove(REMOTE)
     }
     // External calls do not pass through Core::run's account lock. Take that lock once
@@ -208,15 +220,33 @@ impl Core {
     fn links<T>(&self, write: bool, f: impl FnOnce(&mut Database) -> Result<T>) -> Result<T> {
         let _lock = self.paths.lock("links.lock")?;
         let mut data = self.paths.get::<Database>(PAIRS)?.unwrap_or_default();
+        let before = write.then(|| data.handoff_files());
         data.purge();
         let result = f(&mut data)?;
-        if write {
-            self.paths.put(PAIRS, &data)?;
+        if let Some(files) = before {
+            if data.invite.is_none()
+                && data.devices.is_empty()
+                && data.queue.is_empty()
+                && data.orders.is_empty()
+                && data.receipts.is_empty()
+            {
+                self.paths.remove(PAIRS)?;
+            } else {
+                self.paths.put(PAIRS, &data)?;
+            }
+            for retired in files.difference(&data.handoff_files()) {
+                self.paths.remove(retired)?;
+            }
         }
         Ok(result)
     }
     pub(crate) fn clear_links(&self) -> Result<()> {
         let _lock = self.paths.lock("links.lock")?;
+        if let Some(db) = self.paths.get::<Database>(PAIRS)? {
+            for name in db.handoff_files() {
+                self.paths.remove(&name)?;
+            }
+        }
         self.paths.remove(PAIRS)
     }
     /// Reject foreign or unknown credentials before opening a profile's writable locks.

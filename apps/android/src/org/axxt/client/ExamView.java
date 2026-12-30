@@ -2,7 +2,6 @@ package org.axxt.client;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -27,16 +26,17 @@ import org.json.JSONObject;
 final class ExamView {
     private static native String fetch();
     private static native void deliver(String reply);
-    private static final String ACCOUNT = "https://passport2.chaoxing.com/mooc/accountManage";
-    private static final String LIST = "https://mooc1-api.chaoxing.com/exam-ans/exam/test/examcode/examlist";
+    private static final String ACCOUNT = OfficialPage.ACCOUNT;
+    private static final String LIST = OfficialPage.LIST;
     private final Activity activity;
     private final FrameLayout root;
     private final WebView local;
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView exam;
     private LinearLayout bar;
+    private Button switcher;
     private String window = "";
-    private String taskUrl;
+    private volatile OfficialPage page;
     private boolean busy;
     private String stage = "";
     private JSONObject pending;
@@ -47,23 +47,12 @@ final class ExamView {
         height=Math.round(48*owner.getResources().getDisplayMetrics().density);
         main.post(poll);
     }
-    private static boolean official(Uri u) {
-        return u!=null && "https".equals(u.getScheme()) && u.getPort()==-1 && u.getUserInfo()==null &&
-            ("mooc1-api.chaoxing.com".equals(u.getHost())||"mooc1.chaoxing.com".equals(u.getHost())) &&
-            u.getPath()!=null && u.getPath().startsWith("/exam-ans/");
-    }
-    // Only the canonical Rust task_page address can become a group window.
-    private static boolean isTaskUrl(String text){
-        String action="(?:ForAnswer|AndAnsDetail)";
-        String page="(?:stu/taskDetailStu"+action+"|notGroup/taskDetailStu"+action+"NotGroup)";
-        return text.matches("https://mobilelearn[.]chaoxing[.]com/page/(?:renwu/"+page+"|renwuNew/"+page+"_new)"+
-            "[?]activeId=[0-9]{1,24}&courseId=[0-9]{1,24}&classId=[0-9]{1,24}&fid=[0-9]{1,24}&returnType=3");
-    }
     private static boolean taskCurrent(JSONObject job){
         return System.currentTimeMillis()/1000L < job.optLong("deadline",0);
     }
     private boolean matchesPage(String value){
-        return value!=null && (taskUrl==null ? official(Uri.parse(value)) : taskUrl.equals(value));
+        OfficialPage current=page;
+        return current!=null && current.allows(value);
     }
     private static void reply(JSONObject job, JSONObject value) {
         try {
@@ -76,6 +65,12 @@ final class ExamView {
     private static JSONObject rejected(){
         try {return new JSONObject().put("failed_before_open",true);}catch(JSONException e){return new JSONObject();}
     }
+    private void reveal(){
+        if(switcher==null||switcher.isEnabled())return;
+        exam.setVisibility(View.VISIBLE);
+        switcher.setEnabled(true);
+        switcher.setText("返回客户端");
+    }
     private final Runnable poll = new Runnable() {
         @Override public void run(){
             if(activity.isDestroyed())return;
@@ -85,8 +80,12 @@ final class ExamView {
                     if(raw!=null) {
                         JSONObject job=new JSONObject(raw);
                         if("launch".equals(job.optString("kind")))launch(job);
-                        else if("evaluate".equals(job.optString("kind")) && window.equals(job.optString("window"))
-                            && pending==null && stage.equals(job.optString("purpose")))runPage(job);
+                        else if(page!=null && window.equals(job.optString("window")) && page.purpose.equals(job.optString("purpose"))){
+                            if("close".equals(job.optString("kind")) && page.closable)close();
+                            else if("navigate".equals(job.optString("kind")) && pending==null && "study".equals(stage))navigate(job);
+                            else if("evaluate".equals(job.optString("kind")) && pending==null && stage.equals(page.purpose) && page.scripted)runPage(job);
+                            else reply(job,error());
+                        }
                         else reply(job,error());
                     }
                 }
@@ -97,17 +96,20 @@ final class ExamView {
     private void launch(JSONObject job) throws JSONException {
         final String purpose=job.optString("purpose");
         final String target=job.optString("url");
-        final boolean group="group".equals(purpose) && isTaskUrl(target) && taskCurrent(job) && !job.has("script");
-        if(!window.isEmpty() || !ACCOUNT.equals(job.optString("account")) ||
-            (!group && !("exam".equals(purpose) && LIST.equals(target)))){
+        final OfficialPage entry=OfficialPage.create(purpose,target);
+        final boolean paper="exam".equals(purpose);
+        if(!window.isEmpty() || !ACCOUNT.equals(job.optString("account")) || entry==null ||
+            (!paper && (!taskCurrent(job) || job.has("script")))){
             reply(job,rejected());return;
         }
         window=job.getString("window");
-        taskUrl=group ? target : null;
+        page=entry;
         final String opened=window;
         pending=job;
         stage="account";
         exam=new WebView(activity);
+        // Never flash the account-verification page before identity is known.
+        exam.setVisibility(View.INVISIBLE);
         WebSettings settings=exam.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(false);
@@ -127,21 +129,21 @@ final class ExamView {
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){
                 // shouldOverrideUrlLoading is skipped for POST and app-initiated loads.
-                if(group && request.isForMainFrame()){
+                if(!paper && request.isForMainFrame()){
                     String url=request.getUrl().toString();
-                    if(!target.equals(url) && !ACCOUNT.equals(url))
+                    if(!matchesPage(url) && !ACCOUNT.equals(url))
                         return new WebResourceResponse("text/plain","utf-8",null);
                 }
                 return null;
             }
-            private void failGroup(WebView view,WebResourceRequest request){
-                if(group && request.isForMainFrame() && view==exam && window.equals(opened) && pending!=null)abort();
+            private void failPage(WebView view,WebResourceRequest request){
+                if(!paper && request.isForMainFrame() && view==exam && window.equals(opened) && pending!=null)abort();
             }
             @Override public void onReceivedError(WebView view,WebResourceRequest request,WebResourceError error){
-                failGroup(view,request);
+                failPage(view,request);
             }
             @Override public void onReceivedHttpError(WebView view,WebResourceRequest request,WebResourceResponse response){
-                failGroup(view,request);
+                failPage(view,request);
             }
             @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail){
                 if(view==exam && window.equals(opened)){
@@ -156,24 +158,36 @@ final class ExamView {
                 if(!window.equals(opened)||pending==null||view!=exam||url==null||!url.equals(view.getUrl()))return;
                 if(stage.equals("account")&&url.equals(ACCOUNT)){
                     stage="verify";
-                    view.evaluateJavascript("document.querySelector('#uid')?.textContent.trim()",result->{
+                    view.evaluateJavascript("document.querySelectorAll('#uid').length===1 && document.querySelector('#uid').textContent.trim()",result->{
                         if(!window.equals(opened)||pending==null)return;
-                        if(!ACCOUNT.equals(view.getUrl()) || (group && !taskCurrent(pending)) ||
+                        if(!ACCOUNT.equals(view.getUrl()) || (!paper && !taskCurrent(pending)) ||
                             pending.optString("uid").isEmpty() ||
                             !JSONObject.quote(pending.optString("uid")).equals(result)) {abort();return;}
-                        stage=group ? "task" : "list";exam.loadUrl(target);
+                        if("profile".equals(purpose)){
+                            stage="profile";JSONObject source=pending;pending=null;
+                            reveal();
+                            long delay=Math.max(0L,source.optLong("deadline")*1000L-System.currentTimeMillis());
+                            main.postDelayed(()->{if(window.equals(opened))close();},delay);
+                            try{reply(source,new JSONObject().put("opened",true));}
+                            catch(JSONException e){reply(source,error());}
+                            return;
+                        }
+                        switcher.setText("正在打开页面…");
+                        stage=paper ? "list" : "task";exam.loadUrl(target);
                     });
-                }else if(stage.equals("task") && group && target.equals(url)){
-                    stage="group";JSONObject source=pending;pending=null;
+                }else if(stage.equals("task") && !paper && matchesPage(url)){
+                    stage=purpose;JSONObject source=pending;pending=null;
+                    reveal();
                     try{reply(source,new JSONObject().put("opened",true));}
                     catch(JSONException e){reply(source,error());}
-                }else if(stage.equals("list")&&official(Uri.parse(url))&&Uri.parse(LIST).getPath().equals(Uri.parse(url).getPath())){
+                }else if(stage.equals("list")&&paper&&matchesPage(url)&&java.net.URI.create(LIST).getPath().equals(java.net.URI.create(url).getPath())){
                     stage="exam";JSONObject source=pending;pending=null;
+                    reveal();
                     view.evaluateJavascript(source.optString("script"),result->{
                         if(!window.equals(opened))return;
                         try{
                             if(result!=null&&!"null".equals(result)&&!new JSONObject(result).optBoolean("clicked")){
-                                reply(source,rejected());close();return;
+                                close(source,rejected());return;
                             }
                             reply(source,new JSONObject().put("clicked",true));
                         }catch(JSONException e){reply(source,error());}
@@ -183,18 +197,20 @@ final class ExamView {
         });
         bar=new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        Button toggle=new Button(activity);toggle.setText("返回客户端");
-        Button close=new Button(activity);close.setText(group ? "关闭分组任务" : "关闭考试窗口");
+        Button toggle=new Button(activity);toggle.setText("正在核对账号…");toggle.setEnabled(false);
+        switcher=toggle;
+        Button close=new Button(activity);close.setText("关闭"+entry.name);
         toggle.setOnClickListener(v->{
             final boolean wasVisible=local.getVisibility()!=View.VISIBLE;
             local.setVisibility(wasVisible?View.VISIBLE:View.INVISIBLE);
             exam.setVisibility(wasVisible?View.INVISIBLE:View.VISIBLE);
-            toggle.setText(wasVisible ? (group ? "查看官方任务" : "查看官方试卷") : "返回客户端");
+            if("study".equals(purpose)){
+                if(wasVisible)exam.onPause();else exam.onResume();
+            }
+            toggle.setText(wasVisible ? (paper ? "查看官方试卷" : "查看"+entry.name) : "返回客户端");
         });
         close.setOnClickListener(v->new AlertDialog.Builder(activity)
-            .setTitle(group ? "关闭分组任务？" : "关闭考试窗口？")
-            .setMessage(group ? "关闭不会替你提交，未保存的内容可能丢失。请先核对本人和小组的提交记录。" :
-                "关闭不会替你保存或交卷，平台倒计时可能继续。请先核对考试记录。")
+            .setTitle("关闭"+entry.name+"？").setMessage(entry.warning())
             .setNegativeButton("返回",null).setPositiveButton("关闭窗口",(d,i)->{
                 if(window.equals(opened))close();
             }).show());
@@ -214,7 +230,7 @@ final class ExamView {
             if(!window.equals(opened)||pending==null)return;
             setCookies(opened,rows,0);
         });
-        main.postDelayed(()->{if(window.equals(opened)&&pending!=null)abort();},50000);
+        main.postDelayed(()->{if(window.equals(opened)&&pending==job)abort();},50000);
     }
     private void setCookies(String opened,JSONArray list,int i){
         if(!window.equals(opened)||pending==null)return;
@@ -222,25 +238,34 @@ final class ExamView {
         JSONObject c=list.optJSONObject(i);
         if(c==null){abort();return;}
         String domain=c.optString("domain").replaceFirst("^\\.","");
-        boolean site=taskUrl==null ? domain.equals("mooc1-api.chaoxing.com")||domain.equals("mooc1.chaoxing.com") :
-            domain.equals("mobilelearn.chaoxing.com");
-        if(!(domain.equals("chaoxing.com")||domain.equals("passport2.chaoxing.com")||site)){abort();return;}
+        if(!page.acceptsCookie(domain)){abort();return;}
         String cookie=c.optString("name")+"="+c.optString("value")+"; Secure; Path="+c.optString("path","/")+
             (c.optBoolean("hostOnly")?"":"; Domain=."+domain)+(c.optBoolean("httpOnly")?"; HttpOnly":"");
         CookieManager.getInstance().setCookie("https://"+domain+"/",cookie,ok->{
             if(!window.equals(opened)||pending==null)return;
-            if(!ok && taskUrl!=null){abort();return;}
+            if(!ok && !"exam".equals(page.purpose)){abort();return;}
             setCookies(opened,list,i+1);
         });
     }
-    private void runPage(JSONObject job){
+    private void navigate(JSONObject job) throws JSONException {
+        OfficialPage next=page.nextCard(job.optString("url"));
+        if(next==null){reply(job,error());return;}
+        if(!exam.isShown() && switcher!=null)switcher.performClick();
+        if(!exam.isShown()){reply(job,new JSONObject().put("hidden",true));return;}
+        page=next;pending=job;stage="task";
+        exam.loadUrl(next.address);
+        main.postDelayed(()->{if(pending==job)abort();},22000);
+    }
+    private void runPage(JSONObject job) throws JSONException {
         if(exam==null||!matchesPage(exam.getUrl())){reply(job,error());return;}
         String script=job.optString("script");
         String opened=window;
-        if(taskUrl!=null){
-            // The group adapter is synchronous. Do not expose even a temporary
-            // results property to other scripts in the document.
-            if(!exam.isShown()){reply(job,error());return;}
+        if(!"exam".equals(stage) && !exam.isShown()){
+            reply(job,new JSONObject().put("result","blocked").put("hidden",true));return;
+        }
+        if("study".equals(stage)){
+            // The study adapter is synchronous. Do not expose
+            // temporary results to other scripts in the document.
             busy=true;
             exam.evaluateJavascript(script,result->{
                 if(!window.equals(opened))return;
@@ -271,19 +296,24 @@ final class ExamView {
         });
     }
     private void abort(){
-        if(pending!=null)reply(pending,"task".equals(stage) ? error() : rejected());
-        close();
+        close(pending,"task".equals(stage) ? error() : rejected());
     }
-    private void close(){
+    private void close(){close(null,null);}
+    private void close(JSONObject source,JSONObject response){
         if(window.isEmpty())return;
-        try{deliver(new JSONObject().put("event","closed").put("window",window).toString());}catch(JSONException ignored){}
-        window="";stage="";pending=null;busy=false;taskUrl=null;
+        final String closed=window;
+        window="";stage="";pending=null;busy=false;page=null;
         if(exam!=null){exam.stopLoading();root.removeView(exam);exam.destroy();exam=null;}
         if(bar!=null)root.removeView(bar);
-        bar=null;
+        bar=null;switcher=null;
         local.setLayoutParams(new FrameLayout.LayoutParams(-1,-1));
         local.setVisibility(View.VISIBLE);
-        CookieManager.getInstance().removeAllCookies(null);
+        // A login request must not inherit cookies or race the asynchronous
+        // cleanup. Rust releases its reservation only after this callback.
+        CookieManager.getInstance().removeAllCookies(done->{
+            if(source!=null)reply(source,response);
+            try{deliver(new JSONObject().put("event","closed").put("window",closed).toString());}catch(JSONException ignored){}
+        });
     }
     void destroy(){main.removeCallbacksAndMessages(null);close();}
 }

@@ -11,7 +11,7 @@ use crate::{
     classroom::{check_detail, check_open, display_time, response},
     common::*,
     courses::Course,
-    journal::{Preview, readback, receipt},
+    journal::{Preview, personal_readback, receipt},
     net::{MOBILE, safe},
 };
 use media::Image;
@@ -22,7 +22,8 @@ use std::collections::BTreeMap;
 fn qr_error() -> Problem {
     err("QR_MISMATCH", "请输入与当前活动一致的完整现场二维码。")
 }
-fn qr_input(link: &str, aid: &str) -> Result<String> {
+pub(crate) use media::{scan_capture, scan_staged};
+pub(crate) fn qr_input(link: &str, aid: &str) -> Result<String> {
     let link = link.trim();
     require(
         link.len() <= 4096 && !link.chars().any(|c| c.is_control() || c.is_whitespace()),
@@ -124,8 +125,18 @@ impl Client<'_> {
         )?;
         Ok(row.clone())
     }
-    pub fn prepare_checkin(&self, q: PrepareCheckin) -> Result {
+    pub fn prepare_checkin(&self, mut q: PrepareCheckin) -> Result {
         let c = self.course(&q.course)?;
+        if !q.scan_ref.is_empty() {
+            require(
+                q.qr_link.is_empty() && q.qr_file.is_empty(),
+                "INPUT_REQUIRED",
+                "现场二维码只能选择一种来源。",
+            )?;
+            q.qr_link = self
+                .app
+                .captured_signin(&q.scan_ref, &q.activity_id, &c, &self.who.uid)?;
+        }
         let aid = q.activity_id.clone();
         let info = self.checkin(&c, &aid)?;
         eligible(&info)?;
@@ -336,10 +347,9 @@ impl Client<'_> {
                 "message":"未能核实本人的考勤记录，请先核对平台状态，勿重复提交。"}));
                 }
             };
-        let ok = matches!(int(&current["status_code"]), Some(1 | 9))
-            && current["participated"] == true
-            && current["activity_id"] == aid;
-        let mut result = readback(reply, ok);
+        let recorded = current["participated"] == true && current["activity_id"] == aid;
+        let matched = matches!(int(&current["status_code"]), Some(1 | 9));
+        let mut result = personal_readback(reply, recorded, matched);
         result["record"] = current;
         result["photo_uploaded"] = json!(uploaded);
         Ok(result)

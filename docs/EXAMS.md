@@ -13,8 +13,12 @@
 | 独立能力 | MCP 工具 | 返回内容或执行条件 |
 | --- | --- | --- |
 | 查考试 | `ax_exams` | 考试名称、时间、时长、作答记录、成绩和本次选择用的 `exam_key` |
+| 核对成绩 | `ax_exam_result` | 按 `exam_key` 核对本人记录、分数和试卷回看入口，不会打开窗口 |
+| 预览回看 | `ax_prepare_exam_review` | 仅允许已交考试的回看入口。确认后用 `ax_exam_paper` 读取已公布的内容 |
 | 预览进入 | `ax_prepare_exam_open` | 核对账号、考试和时间段。确认后打开入口并返回 `window_id`，部分考试可能立即计时 |
 | 查看试卷 | `ax_exam_paper` | 读取已打开的窗口。返回阶段、当前题目、可见选项、答题卡、页面剩余时间和 `revision` |
+| 查看题图 | `ax_exam_image` | 传当前 `window_id`、`revision` 和图片 `ref`，返回重新编码的 PNG |
+| 预览图片作答 | `ax_prepare_exam_image` | 传当前 `window_id`、`revision`、`question_id` 和待交文件名 `file`，确认后才向本题的上传框提供图像 |
 | 预览开考 | `ax_prepare_exam_start` | 仅在说明页存在可用的开考入口时提供。承诺、身份和环境验证由本人在官方页面完成 |
 | 切页或看整卷 | `ax_prepare_exam_page` | `previous`、`next`、`overview` 或 `back`。只接受当前页面实际提供的操作 |
 | 预览暂存 | `ax_prepare_exam_save` | 按题号传一题或一组本页答案。确认后填写并尝试暂存，不触发交卷 |
@@ -37,6 +41,21 @@
 
 选择题按显示给用户的选项字母匹配。多选可以使用数组，填空按空位顺序传数组。已保存的问题可以不再传入。发生题目变化、题号重复或试卷不一致时，应回到原页面核实。
 
+## 查看本人分数和批阅结果
+
+在考试列表中选择一场考试，点击「核对成绩」。命令行使用 `axxt exam-result --exam-key <编号>`。`published` 表示列表已给出分数或等级，零分照常显示。`pending` 表示待批阅，`unreleased` 表示已交但列表未显示成绩，`unconfirmed` 表示无法从列表确认已交。答卷记录与考试结束时间单独判断。
+
+只有同一条已交记录出现唯一可识别的回看按钮时，才提供「预览回看试卷」。确认后打开官方窗口。若已经在原考试窗口的交卷结果页，`report.can_review=true` 时可选择「预览试卷详情」，或向 `ax_prepare_exam_review` 同时传入 `exam_key`、`window_id` 和 `revision`。已有窗口时请优先复用，避免打开多个窗口。
+
+窗口显示 `submitted` 时，`report` 记录本页可见的总分和评语。试题的 `feedback` 可包含 `mine`、`reference`、`analysis`、`score`、`comment`。空白字段表示本页没有显示对应内容。不会从正确性标记倒推答案，不提取折叠或隐藏的解析，也不会构造详情网址。当前没有详情按钮时，可能是教师未开放、页面有变化或入口未识别。
+
+## 材料、小题和图片
+
+- 阅读理解、完形填空等材料题保留大题，`kind=compound` 的 `children` 为本页可见小题。逐项使用返回的子题编号，例如 `{"42.1":"B","42.2":["A","C"]}`。整卷答题卡按大题计数。隐藏小题、无法唯一定位的输入框、特殊字体及未支持的题型请在官方页面处理。
+- 题干、选项和已公布批阅内容的 `images` 带有显示位置和临时引用。客户端仅按当前页面版本获取可核对的静态图片，核对每次跳转，不向图片站点发送账号凭据。返回值为限制尺寸的 PNG，原始链接和签名不随试卷输出。
+- 本人作答图片只支持明确允许图片且可唯一识别的空闲文件控件。先从「待交文件」选择，或在题目下选择本机文件。准备阶段只读本机副本。单张 PNG 或 JPEG 源文件最多 12 MiB，去除元数据并按方向重新编码，长边最多 4096 像素，必要时继续缩小到 5 MiB 以内。较大图片以每段最多 256 KiB 传给独立窗口，每次核对控件与片段顺序，完整校验后才触发一次文件选择事件。以确认页展示的文件名、尺寸、大小为准。确认时重新核对文件内容、账号、题目和页面版本。
+- 图片交给官方控件后，平台可能自动上传。`page_matched=true` 仅说明本题出现了新附件，不能证明服务端已保存。图片或录音已经存在时，停止覆盖编辑。相机专用控件、录音、平台要求的验证以及无法回查的上传需在官方窗口处理。
+
 ## 如何判断是否成功
 
 - 进入窗口的 `opened` 只代表窗口已打开。`instructions` 为说明阶段，`answering` 表示已进入作答页。倒计时展示为读取时的快照，请以平台页面为准。
@@ -52,6 +71,18 @@
 
 标准无浏览器容器可以查询考试列表，进行离线演示。真实网页作答需要支持图形界面的 Chromium 主机或移动端原生考试窗口。手机文件回传和考试窗口各自独立，配对不会远程接管考试。请勿在两台设备上同时作答同一份试卷。
 
-当前适配标准网页五类题型。复杂复合题、特殊字体、仅图片的题目、音视频附件、验证码、监考和专用客户端要求由用户在对应页面处理。客户端不会构造计时结果、生成平台签名、代勾承诺或替代身份核验。没有真实考试联调记录，实际可用性取决于学校页面版本。
+独立考试支持标准单选、多选、判断、填空和简答控件，以及可逐题识别的材料题。客户端不会构造计时结果、生成平台签名、代勾承诺或替代身份核验。没有真实考试联调记录，实际可用性取决于学校页面版本。
+
+## 离线验证与公开资料
+
+`cargo test --locked --offline -p axxt-core --lib exam::` 检查提交状态、账号与版本绑定、材料分项、文件替换和回看权限。另用 `-- --ignored --test-threads=1` 在私有 Chromium 的空白页验证合成考试控件与隐藏答案。`scripts/test-exam-ui.cjs` 和 `scripts/test-exam-review-ui.cjs` 覆盖 1280、390、340 像素宽度的演示界面。演示分数来自四道虚构客观题，每题 20 分，简答题显示待批阅。演示图片不会发送到平台。
+
+以下资料只用于核对页面行为和字段含义，未复制上游实现、题库或个人答卷。
+
+- [上海理工大学学生考试指南，第 14 页](https://jwc.usst.edu.cn/_upload/article/files/a5/a6/c4b9b2394c5ea38b0dd05ddf0146/41ba6a32-6f42-4bef-882d-f5682ddb38ad.pdf#page=14) 说明主观题图片作答和整卷预览。[超星教学平台学生手册](https://jiaowuchu.huayu.edu.cn/__local/9/78/F6/BBC8313A31DB054A16A536B1E8C_D79BB017_2164B7.pdf#page=14) 说明考后查看成绩。
+- [qianbkk/chaoxing-helper · 3c0f10c](https://github.com/qianbkk/chaoxing-helper/blob/3c0f10ce9e04a984231c2089c4397d92be4fe7b8/src/tools/exam-probe/README.md) 用于区分交卷成功页与批阅详情页，核对已公布答案的可见控件。[brofea/chaoxing-to-anki · dd5f952](https://github.com/brofea/chaoxing-to-anki/blob/dd5f9522c916ae85f7eda12125e1fc6775a7a95d/docs.md) 用于核对答案解析区域。
+- [Zerius486/chaoxing_mcp · 08f0a10](https://github.com/Zerius486/chaoxing_mcp/blob/08f0a105c3b415987de701cea7e2466ef313ef81/tests/test_v05_features.py) 用于区分继续考试和回看链接。[Seitensaku/XXTAssistant · d7c99a3](https://github.com/Seitensaku/XXTAssistant/blob/d7c99a3914fca3bc90cadecdac2f7250abc60a20/core/scripts.py) 仅用于核对阅读理解、完形填空的小题容器名称。客户端只处理用户提供的答案。
 
 [实现目录](../crates/core/src/exam/) · [来源与署名](../THIRD_PARTY.md) · [实际验证范围](REVIEW.md)
+
+已交考试详情页支持逐题[加入本机错题本](REVIEW_SET.md)。只有已公布的文字参与本机复习，未开放的正确答案不会用于自动核对。`node scripts/test-exam-images.cjs` 在本地模拟页面验证大图分段、顺序、摘要、控件变化和仅一次文件选择事件。另有合成 JPEG 测试检查相机方向校正与去除元数据。没有使用真实考试、真人照片或手机实机上传。

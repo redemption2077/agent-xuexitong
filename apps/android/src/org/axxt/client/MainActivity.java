@@ -18,6 +18,9 @@ public final class MainActivity extends Activity {
     private static native String start(String privateRoot, boolean demo);
     private WebView view;
     private ExamView examView;
+    private SignInPane signIn;
+    private OfflineFiles offline;
+    private LocalAlerts alerts;
     private volatile Uri origin;
     private ValueCallback<Uri[]> picker;
     private static final int PICK = 501, POSITION = 502;
@@ -55,7 +58,17 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         view.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) {
-                return !allowed(request.getUrl());
+                Uri dest = request.getUrl();
+                if (request.isForMainFrame() && request.hasGesture() && !request.isRedirect() &&
+                    "GET".equals(request.getMethod()) && web.getUrl() != null && allowed(Uri.parse(web.getUrl())) &&
+                    dest.toString().matches("https://(?:book[.]chaoxing[.]com/ebook/read_[0-9a-f]{41}[.]html|ssvideo[.]superlib[.]com/pc/video/play[?]sid=[0-9]{10}&d=[0-9a-f]{32})")) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, dest).addCategory(Intent.CATEGORY_BROWSABLE)); }
+                    catch (ActivityNotFoundException | SecurityException ignored) {
+                        android.widget.Toast.makeText(MainActivity.this, "未找到可用的浏览器，请复制地址。", android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                    return true;
+                }
+                return !allowed(dest);
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView web, WebResourceRequest request) {
                 Uri u = request.getUrl();
@@ -68,6 +81,16 @@ public final class MainActivity extends Activity {
             }
         });
         view.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onJsPrompt(WebView web, String source, String message, String value, JsPromptResult result) {
+                if (LocalAlerts.PROMPT.equals(message)) {
+                    if (alerts == null || !alerts.handle(web, source, value, result)) result.cancel();
+                    return true;
+                }
+                if (!OfflineFiles.PROMPT.equals(message)) return false;
+                if (offline != null && offline.begin(web, source, value)) result.confirm("started");
+                else result.cancel();
+                return true;
+            }
             @Override public void onGeolocationPermissionsShowPrompt(String source, GeolocationPermissions.Callback cb){
                 if(source==null || !allowed(Uri.parse(source)) || view.getUrl()==null ||
                    !allowed(Uri.parse(view.getUrl())) || positionPrompt!=null){
@@ -113,7 +136,10 @@ public final class MainActivity extends Activity {
                     setContentView(message);return;
                 }
                 origin=Uri.parse(url);
+                offline=new OfflineFiles(this,view,origin);
+                if (!demo) alerts=new LocalAlerts(this,view,origin);
                 examView=new ExamView(this,root,view);
+                if (!demo) signIn=new SignInPane(this,root,view);
                 view.loadUrl(url);
             });
         },"axxt-start").start();
@@ -128,6 +154,10 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);
+        if (code == LocalAlerts.PERMISSION) {
+            if (alerts != null) alerts.permissionResult();
+            return;
+        }
         if(code!=POSITION||positionPrompt==null)return;
         GeolocationPermissions.Callback answer=positionPrompt;
         String source=positionOrigin;
@@ -137,6 +167,10 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
+        if (code == OfflineFiles.CREATE) {
+            if (offline != null) offline.result(result, data);
+            return;
+        }
         if (code!=PICK || picker==null) return;
         revokeUriPermission(CaptureProvider.PHOTO,Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         Uri uri=null;
@@ -147,8 +181,10 @@ public final class MainActivity extends Activity {
         picker.onReceiveValue(uri==null?null:new Uri[]{uri});picker=null;
     }
     @Override protected void onDestroy(){
+        if(alerts!=null)alerts.destroy();
         if(positionPrompt!=null)positionPrompt.invoke(positionOrigin,false,false);
         positionPrompt=null;positionOrigin=null;
+        if(signIn!=null)signIn.destroy();
         if(examView!=null)examView.destroy();
         if(picker!=null)picker.onReceiveValue(null);
         if(view!=null)view.destroy();

@@ -35,6 +35,11 @@ pub(crate) struct Qr {
     // authenticated QR state so swapping two profiles' files cannot swap their display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     image_sha256: Option<String>,
+    // A renewal must still be replacing exactly the session the user approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replacing: Option<String>,
+    #[serde(default)]
+    challenge: String,
 }
 impl Qr {
     fn path(&self) -> Result<&'static str> {
@@ -43,6 +48,13 @@ impl Qr {
             "jpg" => Ok("login-qr.jpg"),
             _ => Err(bad()),
         }
+    }
+    fn check(&self, expected: &str) -> Result<()> {
+        require(
+            self.challenge == expected,
+            "QR_CHANGED",
+            "扫码请求已被替换，请使用最新二维码。",
+        )
     }
     fn active(&self) -> bool {
         (0..LIFETIME).contains(&now().saturating_sub(self.at))
@@ -227,12 +239,40 @@ impl Core {
             "此账号已保存登录，请先退出或新建其他账号。",
         )
     }
-    pub(crate) fn save_login(&self, h: &Http, previous: Option<&Identity>, agent: &str) -> Result {
+    pub(crate) fn login_scope(&self, renew: bool) -> Result<Option<String>> {
+        if !renew {
+            self.ensure_no_session()?;
+            return Ok(None);
+        }
+        let s = self.session()?;
+        Ok(Some(fingerprint(&(&s.identity.owner()?, &s.generation))?))
+    }
+    pub(crate) fn check_scope(&self, replacing: Option<&str>) -> Result<()> {
+        require(
+            self.login_scope(replacing.is_some())?.as_deref() == replacing,
+            "LOGIN_CHANGED",
+            "登录已变化，未替换会话。",
+        )
+    }
+    fn save_login(&self, h: &Http, previous: Option<&Identity>, agent: &str) -> Result {
+        self.finish_login(h, previous, agent, None)
+    }
+    pub(crate) fn finish_login(
+        &self,
+        h: &Http,
+        previous: Option<&Identity>,
+        agent: &str,
+        replacing: Option<&str>,
+    ) -> Result {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         self.check_windows(false)?;
         #[cfg(any(target_os = "android", target_os = "ios"))]
         crate::exam::native::preflight()?;
+        self.check_scope(replacing)?;
         let who = identify(h)?;
+        if replacing.is_some() {
+            assert_same(&self.session()?.identity, &who)?;
+        }
         if let Some(old) = previous {
             assert_same(old, &who)?;
         }
@@ -245,12 +285,18 @@ impl Core {
             generation: random_id()?,
             saved: now(),
         };
-        self.ensure_no_session()?;
+        self.check_scope(replacing)?;
         self.paths.check_credential_write()?;
         self.bind_account(&s.identity)?;
         self.paths.put(SESSION, &s)?;
-        clear_qr(&self.paths)?;
-        Ok(json!({"status":"verified","account":s.identity,"account_id":self.account_id()}))
+        // Session publication is the commit point. Do not claim renewal failed
+        // on a subsequent cleanup error. A stale QR cannot replace this generation.
+        let qr_cleared = clear_qr(&self.paths).is_ok();
+        let cleaned = replacing.is_none() || self.retire_previews().is_ok();
+        Ok(
+            json!({"status":"verified","account":s.identity,"account_id":self.account_id(),
+            "renewed":replacing.is_some(),"cleanup_pending":!qr_cleared || !cleaned}),
+        )
     }
     /// CLI-only migration. The previously installed client and its data are never modified.
     pub fn import_session(&self, path: &Path) -> Result {
@@ -295,13 +341,13 @@ impl Core {
         }
         Ok(out)
     }
-    pub(crate) fn start_qr(&self) -> Result {
-        self.ensure_no_session()?;
+    pub(crate) fn start_qr(&self, renew: bool) -> Result {
+        let replacing = self.login_scope(renew)?;
         self.paths.check_credential_write()?;
         let wire = self.wire()?;
         if let Some(cookies) = wire.as_ref().and_then(|w| w.demo_cookies()) {
             let h = Http::new(&cookies, "axxt-offline", wire)?;
-            let mut data = self.save_login(&h, None, "axxt-offline")?;
+            let mut data = self.finish_login(&h, None, "axxt-offline", replacing.as_deref())?;
             data["demo"] = json!(true);
             return Ok(data);
         }
@@ -349,6 +395,8 @@ impl Core {
             approved: false,
             ext: ext.into(),
             image_sha256: Some(digest(&bytes)),
+            replacing,
+            challenge: random_id()?,
         };
         clear_qr(&self.paths)?;
         self.paths.write(state.path()?, &bytes)?;
@@ -357,13 +405,16 @@ impl Core {
             return Err(e);
         }
         Ok(
-            json!({"status":"waiting","account_id":self.account_id(),"path":self.paths.root.join(state.path()?),"expires_in":LIFETIME,
+            json!({"status":"waiting","challenge":state.challenge,"renew":renew,"account_id":self.account_id(),"path":self.paths.root.join(state.path()?),"expires_in":LIFETIME,
             "instruction":"用本人设备扫码。请勿上传或转发二维码。"}),
         )
     }
     pub fn qr_image(&self) -> Result<Vec<u8>> {
+        self.qr_image_for("")
+    }
+    pub fn qr_image_for(&self, challenge: &str) -> Result<Vec<u8>> {
         if self.account_id().is_empty() {
-            return self.account_core("")?.qr_image();
+            return self.account_core("")?.qr_image_for(challenge);
         }
         self.check_account()?;
         let state = self
@@ -371,6 +422,8 @@ impl Core {
             .get::<Qr>(QR)?
             .filter(Qr::active)
             .ok_or_else(|| err("NO_QR", "没有有效的登录二维码。"))?;
+        state.check(challenge)?;
+        self.check_scope(state.replacing.as_deref())?;
         let bytes = read_private(&self.paths.root.join(state.path()?), MIB)?;
         require(
             state.image_sha256.is_none_or(|d| d == digest(&bytes)),
@@ -379,12 +432,13 @@ impl Core {
         )?;
         Ok(bytes)
     }
-    pub(crate) fn poll_qr(&self) -> Result {
-        self.ensure_no_session()?;
-        let mut state = self
-            .paths
-            .get::<Qr>(QR)?
-            .ok_or_else(|| err("NO_QR", "没有正在等待的二维码。"))?;
+    pub(crate) fn poll_qr(&self, challenge: &str) -> Result {
+        let Some(mut state) = self.paths.get::<Qr>(QR)? else {
+            self.ensure_no_session()?;
+            return Err(err("NO_QR", "没有正在等待的二维码。"));
+        };
+        state.check(challenge)?;
+        self.check_scope(state.replacing.as_deref())?;
         if !state.active() {
             clear_qr(&self.paths)?;
             return Err(err("EXPIRED", "二维码已过期。"));
@@ -416,12 +470,19 @@ impl Core {
                 };
             }
         }
-        let saved = self.save_login(&h, None, AGENT);
+        let saved = self.finish_login(&h, None, AGENT, state.replacing.as_deref());
         if matches!(&saved, Err(e) if matches!(e.code, "ACCOUNT_CHANGED" | "ACCOUNT_EXISTS" | "ACCOUNT_UNVERIFIED"))
         {
             clear_qr(&self.paths)?;
         }
         saved
+    }
+    pub(crate) fn cancel_challenge(&self, challenge: &str) -> Result {
+        if let Some(qr) = self.paths.get::<Qr>(QR)? {
+            qr.check(challenge)?;
+        }
+        clear_qr(&self.paths)?;
+        Ok(json!({"state":"cancelled","session_removed":false,"account_id":self.account_id()}))
     }
     pub fn cancel_login(&self) -> Result<()> {
         if self.account_id().is_empty() {
@@ -437,7 +498,10 @@ impl Core {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         self.check_windows(true)?;
         #[cfg(any(target_os = "android", target_os = "ios"))]
-        crate::exam::native::preflight()?;
+        {
+            crate::exam::native::preflight()?;
+            self.clear_mobile_windows(true)?;
+        }
         // Legacy installations have no registry binding yet. Keep this identity reserved
         // when the session is removed so the retained inbox cannot be reassigned.
         if let Some(existing) = existing {
@@ -445,6 +509,11 @@ impl Core {
         }
         self.clear_history()?;
         self.paths.remove("places.json")?;
+        self.paths.remove("message-bookmarks.json")?;
+        self.paths.remove("course-archive.json")?;
+        self.paths.remove("notice-state.json")?;
+        self.clear_scan_cache();
+        self.paths.remove("forum-follows.json")?;
         self.clear_links()?;
         clear_qr(&self.paths)?;
         self.paths.remove(SESSION)?;
@@ -463,7 +532,9 @@ impl Core {
                 self.paths.remove(&name)?;
             }
         }
-        Ok(json!({"local_session":"removed","note":"已退出本机 Rust 会话，保留待交文件与下载。"}))
+        Ok(
+            json!({"local_session":"removed","note":"已退出当前账号，保留待交文件、下载、本机笔记、错题本、书架与日程。"}),
+        )
     }
 }
 fn clear_qr(paths: &Paths) -> Result<()> {
@@ -547,21 +618,29 @@ mod tests {
         );
         let id = second["data"]["id"].as_str().unwrap();
         assert_ne!(pinned.account_id(), id);
-        assert!(pinned.qr_image().is_ok());
+        assert!(
+            pinned
+                .qr_image_for(start["data"]["challenge"].as_str().unwrap())
+                .is_ok()
+        );
         assert!(app.qr_image().is_err());
         assert_eq!(app.call("login_poll", json!({}))["error"]["code"], "NO_QR");
         assert_eq!(
-            pinned.call("login_poll", json!({}))["data"]["status"],
+            pinned.call(
+                "login_poll",
+                json!({"challenge":start["data"]["challenge"]})
+            )["data"]["status"],
             "verified"
         );
         assert_eq!(
             app.call("status", json!({}))["data"]["stored_session"],
             false
         );
-        assert_eq!(app.call("login_qr", json!({}))["data"]["account_id"], id);
+        let next = app.call("login_qr", json!({}));
+        assert_eq!(next["data"]["account_id"], id);
         // The second synthetic QR resolves to the same identity. Never keep duplicate logins.
         assert_eq!(
-            app.call("login_poll", json!({}))["error"]["code"],
+            app.call("login_poll", json!({"challenge":next["data"]["challenge"]}))["error"]["code"],
             "ACCOUNT_EXISTS"
         );
         assert!(app.qr_image().is_err());
@@ -579,13 +658,19 @@ mod tests {
         let qr = app.call("login_qr", json!({}));
         assert_eq!(qr["ok"], true, "{qr}");
         assert!(!qr.to_string().contains("untrusted-id"));
-        assert!(app.qr_image().is_ok());
+        let key = qr["data"]["challenge"].as_str().unwrap();
+        assert!(app.qr_image_for(key).is_ok());
+        assert_eq!(app.qr_image().unwrap_err().code, "QR_CHANGED");
         assert_eq!(
-            app.call("login_poll", json!({}))["data"]["status"],
+            app.call("login_poll", json!({}))["error"]["code"],
+            "QR_CHANGED"
+        );
+        assert_eq!(
+            app.call("login_poll", json!({"challenge":qr["data"]["challenge"]}))["data"]["status"],
             "confirm_on_phone"
         );
         assert!(app.session().is_err());
-        let done = app.call("login_poll", json!({}));
+        let done = app.call("login_poll", json!({"challenge":key}));
         assert_eq!(done["data"]["status"], "verified", "{done}");
         assert!(app.qr_image().is_err());
         assert_eq!(app.session().unwrap().identity.fid, "42");
@@ -613,9 +698,10 @@ mod tests {
             app.call("status", json!({}))["data"]["credentials"]["qr"],
             "aes_256_gcm"
         );
-        let original = app.qr_image().unwrap();
+        let id = qr["data"]["challenge"].as_str().unwrap();
+        let original = app.qr_image_for(id).unwrap();
         app.paths.write("login-qr.png", b"different").unwrap();
-        assert_eq!(app.qr_image().unwrap_err().code, "QR_IMAGE_CHANGED");
+        assert_eq!(app.qr_image_for(id).unwrap_err().code, "QR_IMAGE_CHANGED");
         app.paths.write("login-qr.png", &original).unwrap();
         let mut missing = app.clone();
         missing.paths.key_file = None;
@@ -635,12 +721,12 @@ mod tests {
         );
         assert_eq!(fs::read(app.paths.root.join(QR)).unwrap(), pending);
         assert_eq!(
-            app.call("login_poll", json!({}))["data"]["status"],
+            app.call("login_poll", json!({"challenge":qr["data"]["challenge"]}))["data"]["status"],
             "confirm_on_phone"
         );
         assert_ne!(fs::read(app.paths.root.join(QR)).unwrap(), pending);
         assert_eq!(
-            app.call("login_poll", json!({}))["data"]["status"],
+            app.call("login_poll", json!({"challenge":qr["data"]["challenge"]}))["data"]["status"],
             "verified"
         );
         assert!(!app.paths.root.join(QR).exists());
@@ -661,6 +747,108 @@ mod tests {
     }
 
     #[test]
+    fn renewing_checks_the_exact_generation_and_account_before_replacing_login() {
+        let demo = Core::demo().unwrap();
+        let a = demo.account_core("primary").unwrap();
+        let b = demo.account_core("demo2").unwrap();
+        let prior = a.session().unwrap();
+        let other = b.session().unwrap();
+        let wrong = Http::new(&other.cookies, &other.agent, b.wire().unwrap()).unwrap();
+        let scope = a.login_scope(true).unwrap().unwrap();
+        let file = a.paths.root.join(SESSION);
+        let bytes = std::fs::read(&file).unwrap();
+        assert_eq!(
+            a.finish_login(&wrong, None, &other.agent, Some(&scope))
+                .unwrap_err()
+                .code,
+            "ACCOUNT_CHANGED"
+        );
+        assert_eq!(
+            a.finish_login(&wrong, None, &other.agent, Some("obsolete"))
+                .unwrap_err()
+                .code,
+            "LOGIN_CHANGED"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        let pending = a.call(
+            "prepare_checkin",
+            json!({"course":"11:21","activity_id":"50"}),
+        );
+        assert_eq!(pending["data"]["state"], "preview");
+        let done = a.call("login_qr", json!({"renew":true}));
+        assert_eq!(done["data"]["renewed"], true);
+        assert_eq!(done["data"]["cleanup_pending"], false);
+        let fresh = a.session().unwrap();
+        assert_eq!(
+            fresh.identity.owner().unwrap(),
+            prior.identity.owner().unwrap()
+        );
+        assert_ne!(fresh.generation, prior.generation);
+        assert_eq!(b.session().unwrap().generation, other.generation);
+        let lookup = json!({"ticket":pending["data"]["ticket"]});
+        assert_eq!(a.call("actions", lookup)["data"][0]["state"], "expired");
+        let confirm =
+            json!({"ticket":pending["data"]["ticket"],"target":pending["data"]["target"]});
+        assert_eq!(
+            a.call("confirm", confirm)["error"]["code"],
+            "UNKNOWN_TICKET"
+        );
+        assert_eq!(
+            a.call("login_qr", json!({}))["error"]["code"],
+            "ALREADY_LOGGED_IN"
+        );
+        assert_eq!(b.call("logout", json!({}))["ok"], true);
+        assert_eq!(
+            b.call("login_qr", json!({"renew":true}))["error"]["code"],
+            "LOGIN_REQUIRED"
+        );
+    }
+
+    #[test]
+    fn qr_renewal_is_cancellable_and_cannot_approve_another_tabs_request() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = Core {
+            paths: Paths::new(tmp.path().join("app"), tmp.path().join("files")).unwrap(),
+            fixture: Some(Arc::new(QrService(AtomicUsize::new(1)))),
+        };
+        let first = app.call("login_qr", json!({}));
+        let wait = json!({"challenge":first["data"]["challenge"]});
+        assert_eq!(
+            app.call("login_poll", wait.clone())["data"]["renewed"],
+            false
+        );
+        let raw = std::fs::read(app.paths.root.join(SESSION)).unwrap();
+        let renew = app.call("login_qr", json!({"renew":true}));
+        let key = renew["data"]["challenge"].as_str().unwrap();
+        assert_eq!(key.len(), 32);
+        assert_ne!(wait["challenge"], key);
+        assert!(app.qr_image_for(key).is_ok());
+        assert_eq!(app.qr_image_for("other").unwrap_err().code, "QR_CHANGED");
+        assert_eq!(
+            app.call("login_poll", json!({}))["error"]["code"],
+            "QR_CHANGED"
+        );
+        assert_eq!(
+            app.call("login_cancel", wait.clone())["error"]["code"],
+            "QR_CHANGED"
+        );
+        assert_eq!(app.call("login_poll", wait)["error"]["code"], "QR_CHANGED");
+        assert_eq!(
+            app.call("login_cancel", json!({"challenge":key}))["data"]["session_removed"],
+            false
+        );
+        assert_eq!(std::fs::read(app.paths.root.join(SESSION)).unwrap(), raw);
+        assert!(app.qr_image().is_err());
+        let renew = app.call("login_qr", json!({"renew":true}));
+        let answer = app.call(
+            "login_poll",
+            json!({"challenge":renew["data"]["challenge"]}),
+        );
+        assert_eq!(answer["data"]["renewed"], true);
+        assert_ne!(std::fs::read(app.paths.root.join(SESSION)).unwrap(), raw);
+    }
+
+    #[test]
     fn expired_qr_removed_on_status() {
         let app = Core::demo().unwrap();
         let qr = Qr {
@@ -670,6 +858,8 @@ mod tests {
             approved: false,
             ext: "png".into(),
             image_sha256: None,
+            replacing: None,
+            challenge: "expired".into(),
             cookies: vec![],
         };
         app.paths.put(QR, &qr).unwrap();

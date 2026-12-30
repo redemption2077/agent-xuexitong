@@ -14,26 +14,16 @@ final class ExamPane: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var timer: Timer?
     private var stage = ""
     private var busy = false
-    private var taskURL: String?
-    // No redirects, user-selected hosts or extra parameters. Match task_page in Rust.
-    static func isTaskURL(_ text: String) -> Bool {
-        let action = "(?:ForAnswer|AndAnsDetail)"
-        let page = "(?:stu/taskDetailStu\(action)|notGroup/taskDetailStu\(action)NotGroup)"
-        let path = "https://mobilelearn[.]chaoxing[.]com/page/(?:renwu/\(page)|renwuNew/\(page)_new)"
-        let query = #"\?activeId=[0-9]{1,24}&courseId=[0-9]{1,24}&classId=[0-9]{1,24}&fid=[0-9]{1,24}&returnType=3"#
-        return text.range(of: path + query, options: .regularExpression) == text.startIndex..<text.endIndex
-    }
+    private var page: OfficialPage?
+    private let account = OfficialPage.account
+    private let list = OfficialPage.list
     private func taskCurrent(_ job: [String: Any]) -> Bool {
         guard let deadline = job["deadline"] as? NSNumber else { return false }
         return Date().timeIntervalSince1970 < deadline.doubleValue
     }
     private func matchesPage(_ url: URL) -> Bool {
-        if let taskURL { return url.absoluteString == taskURL }
-        return isExamURL(url)
+        page?.allows(url) == true
     }
-    private let account = "https://passport2.chaoxing.com/mooc/accountManage"
-    private let list = "https://mooc1-api.chaoxing.com/exam-ans/exam/test/examcode/examlist"
-
     init(parent: UIViewController, client: WKWebView) {
         self.parent = parent
         self.client = client
@@ -65,14 +55,26 @@ final class ExamPane: NSObject, WKNavigationDelegate, WKUIDelegate {
               let purpose = job["purpose"] as? String else { return }
         if kind == "launch" {
             guard active.isEmpty, job["account"] as? String == account, let target = job["url"] as? String,
-                  (purpose == "exam" && target == list) ||
-                  (purpose == "group" && Self.isTaskURL(target) && taskCurrent(job) && job["script"] == nil)
+                  let launchPage = OfficialPage(purpose, target),
+                  purpose == "exam" || (taskCurrent(job) && job["script"] == nil)
             else { reply(job, ["failed_before_open": true]); return }
-            launch(job, window: window, task: purpose == "group" ? target : nil)
+            launch(job, window: window, target: launchPage)
+        } else if kind == "close", window == active, purpose == page?.purpose, page?.closable == true {
+            dismiss()
+        } else if kind == "navigate", window == active, purpose == "study", stage == purpose, pending == nil,
+                  let text = job["url"] as? String, let next = page?.nextCard(text),
+                  let target = URL(string: text), let pane = exam {
+            guard parent?.presentedViewController == nil else { reply(job, ["hidden": true]); return }
+            if pane.isHidden { switchPane() }
+            page = next
+            pending = job
+            stage = "task"
+            pane.load(URLRequest(url: target))
+            launchTimeout(window: window, job: job, seconds: 22)
         } else if kind == "evaluate", window == active, purpose == stage, pending == nil, let pane = exam,
-                  let url = pane.url, matchesPage(url), let script = job["script"] as? String {
-            if taskURL != nil && (pane.isHidden || parent?.presentedViewController != nil) {
-                reply(job, ["result": "blocked"]); return
+                  page?.scripted == true, let url = pane.url, matchesPage(url), let script = job["script"] as? String {
+            if purpose != "exam" && (pane.isHidden || parent?.presentedViewController != nil) {
+                reply(job, ["result": "blocked", "hidden": true]); return
             }
             busy = true
             pane.callAsyncJavaScript("return await (\(script))", arguments: [:], in: nil, in: .page) { [weak self] result in
@@ -85,24 +87,31 @@ final class ExamPane: NSObject, WKNavigationDelegate, WKUIDelegate {
         } else { reply(job, ["code": "OFFICIAL_REQUIRED"]) }
     }
 
-    private func launch(_ job: [String: Any], window: String, task: String?) {
+    private func launch(_ job: [String: Any], window: String, target: OfficialPage) {
         guard let root = parent?.view, let client else { reply(job, ["failed_before_open": true]); return }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        if ["study","live"].contains(target.purpose) {
+            config.allowsInlineMediaPlayback = true
+            config.allowsPictureInPictureMediaPlayback = false
+        }
         let pane = WKWebView(frame: .zero, configuration: config)
+        // Never flash the account-verification page before identity is known.
+        pane.isHidden = true
         pane.navigationDelegate = self
         pane.uiDelegate = self
         self.exam = pane
         self.active = window
-        self.taskURL = task
+        self.page = target
         self.pending = job
         stage = "account"
         let toggle = UIButton(type: .system)
-        toggle.setTitle("返回客户端", for: .normal)
+        toggle.setTitle("正在核对账号…", for: .normal)
+        toggle.isEnabled = false
         toggle.addTarget(self, action: #selector(switchPane), for: .touchUpInside)
         self.toggle = toggle
         let close = UIButton(type: .system)
-        close.setTitle(task == nil ? "关闭考试窗口" : "关闭分组任务", for: .normal)
+        close.setTitle("关闭" + target.name, for: .normal)
         close.addTarget(self, action: #selector(closePressed), for: .touchUpInside)
         let strip = UIStackView(arrangedSubviews: [toggle, close])
         strip.distribution = .fillEqually
@@ -126,7 +135,7 @@ final class ExamPane: NSObject, WKNavigationDelegate, WKUIDelegate {
         client.isHidden = true
         let group = DispatchGroup()
         let jar = config.websiteDataStore.httpCookieStore
-        let sites = task == nil ? ["mooc1.chaoxing.com","mooc1-api.chaoxing.com"] : ["mobilelearn.chaoxing.com"]
+        let sites = target.sites
         for c in job["cookies"] as? [[String: Any]] ?? [] {
             guard let name = c["name"] as? String, let value = c["value"] as? String,
                   let host = c["domain"] as? String, let path = c["path"] as? String else { continue }
@@ -152,15 +161,14 @@ final class ExamPane: NSObject, WKNavigationDelegate, WKUIDelegate {
             self.pending?.removeValue(forKey: "cookies")
             pane.load(URLRequest(url: URL(string: self.account)!))
         }
-        DispatchQueue.main.asyncAfter(deadline: .now()+50) { [weak self] in
-            guard let self, self.active == window, self.pending != nil else { return }
+        launchTimeout(window: window, job: job, seconds: 50)
+    }
+    private func launchTimeout(window: String, job: [String: Any], seconds: TimeInterval) {
+        guard let request = job["id"] as? String else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, self.active == window, self.pending?["id"] as? String == request else { return }
             self.abortBeforeEntry()
         }
-    }
-
-    private func isExamURL(_ url: URL) -> Bool {
-        guard let host = url.host, url.scheme == "https", url.user == nil, url.password == nil, url.port == nil else { return false }
-        return ["mooc1-api.chaoxing.com","mooc1.chaoxing.com"].contains(host) && url.path.hasPrefix("/exam-ans/")
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -178,10 +186,10 @@ final class ExamPane: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         guard webView === exam else { decisionHandler(.cancel); return }
-        guard let taskURL, response.isForMainFrame else { decisionHandler(.allow); return }
-        let expected = stage == "account" ? account : taskURL
-        guard let http = response.response as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode), http.url?.absoluteString == expected else {
+        guard page?.purpose != "exam", response.isForMainFrame else { decisionHandler(.allow); return }
+        guard let http = response.response as? HTTPURLResponse, let url = http.url,
+              (200..<300).contains(http.statusCode),
+              (stage == "account" ? url.absoluteString == account : matchesPage(url)) else {
             decisionHandler(.cancel)
             if pending != nil { abortBeforeEntry() }
             return
@@ -190,34 +198,56 @@ final class ExamPane: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                  withError error: Error) {
-        if webView === exam && taskURL != nil && pending != nil { abortBeforeEntry() }
+        if webView === exam && page?.purpose != "exam" && pending != nil { abortBeforeEntry() }
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if webView === exam && taskURL != nil && pending != nil { abortBeforeEntry() }
+        if webView === exam && page?.purpose != "exam" && pending != nil { abortBeforeEntry() }
+    }
+    private func reveal() {
+        guard toggle?.isEnabled == false else { return }
+        exam?.isHidden = false
+        toggle?.isEnabled = true
+        toggle?.setTitle("返回客户端", for: .normal)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === exam, let job = pending else { return }
         let window = active
         if stage == "account", webView.url?.absoluteString == account {
             stage = "verify"
-            webView.evaluateJavaScript("document.querySelector('#uid')?.textContent.trim()") { [weak self] value, _ in
+            webView.evaluateJavaScript("document.querySelectorAll('#uid').length===1 && document.querySelector('#uid').textContent.trim()") { [weak self] value, _ in
                 guard let self, self.active == window, self.pending != nil else { return }
                 guard webView.url?.absoluteString == self.account,
                       let id = value as? String, !id.isEmpty, id == job["uid"] as? String,
-                      self.taskURL == nil || self.taskCurrent(job),
-                      let target = URL(string: self.taskURL ?? self.list)
+                      let page = self.page, page.purpose == "exam" || self.taskCurrent(job),
+                      let target = URL(string: page.address)
                 else { self.abortBeforeEntry(); return }
-                self.stage = self.taskURL == nil ? "list" : "task"
+                if page.purpose == "profile" {
+                    self.stage = "profile"
+                    self.pending = nil
+                    self.reveal()
+                    if let end = job["deadline"] as? NSNumber {
+                        let delay = max(0, end.doubleValue - Date().timeIntervalSince1970)
+                        DispatchQueue.main.asyncAfter(deadline: .now()+delay) { [weak self] in
+                            if self?.active == window { self?.dismiss() }
+                        }
+                    }
+                    self.reply(job, ["opened": true])
+                    return
+                }
+                self.toggle?.setTitle("正在打开页面…", for: .normal)
+                self.stage = page.purpose == "exam" ? "list" : "task"
                 webView.load(URLRequest(url: target))
             }
-        } else if stage == "task", let taskURL, webView.url?.absoluteString == taskURL {
-            stage = "group"
+        } else if stage == "task", let page, let url = webView.url, page.allows(url) {
+            stage = page.purpose
             pending = nil
+            reveal()
             reply(job, ["opened": true])
-        } else if stage == "list", let url = webView.url, isExamURL(url),
+        } else if stage == "list", let url = webView.url, matchesPage(url),
                   url.path == URL(string: list)?.path, let script = job["script"] as? String {
             stage = "exam"
             pending = nil
+            reveal()
             webView.evaluateJavaScript(script) { [weak self] value, _ in
                 guard let self, self.active == window else { return }
                 if let result = value as? [String: Any], result["clicked"] as? Bool == false {
@@ -236,7 +266,8 @@ final class ExamPane: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let exam else { return }
         exam.isHidden.toggle()
         client?.isHidden = !exam.isHidden
-        let label = taskURL == nil ? "查看官方试卷" : "查看官方任务"
+        if exam.isHidden && page?.purpose == "study" { exam.pauseAllMediaPlayback() }
+        let label = page?.purpose == "exam" ? "查看官方试卷" : "查看" + (page?.name ?? "官方任务")
         toggle?.setTitle(exam.isHidden ? label : "返回客户端", for: .normal)
         layout()
     }
@@ -247,9 +278,9 @@ final class ExamPane: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
     @objc private func closePressed() {
         let window = active
-        let title = taskURL == nil ? "关闭考试窗口？" : "关闭分组任务？"
-        let message = taskURL == nil ? "关闭不会替你保存或交卷，平台倒计时可能继续。请先核对考试记录。" :
-            "关闭不会替你提交，未保存的内容可能丢失。请先核对本人和小组的提交记录。"
+        guard let page else { return }
+        let title = "关闭" + page.name + "？"
+        let message = page.warning
         let dialog = UIAlertController(title:title, message:message, preferredStyle:.alert)
         dialog.addAction(UIAlertAction(title:"返回",style:.cancel))
         dialog.addAction(UIAlertAction(title:"关闭窗口",style:.destructive) { [weak self] _ in
@@ -260,7 +291,7 @@ final class ExamPane: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func dismiss() {
         if !active.isEmpty { post(["event":"closed","window":active]) }
         active = ""
-        taskURL = nil
+        page = nil
         pending = nil
         busy = false
         stage = ""

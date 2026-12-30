@@ -1,0 +1,199 @@
+.lib-tabs,
+.lib-search,
+.lib-pages {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.lib-tabs {
+  width: fit-content;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 14px;
+  padding: 4px;
+  gap: 2px;
+}
+.lib-tabs button {
+  border-radius: 10px;
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.lib-active {
+  background: var(--tint);
+  color: var(--blue);
+}
+.lib-search input {
+  flex: 1;
+  min-height: 44px;
+}
+.lib-search select {
+  width: 120px;
+  min-height: 44px;
+}
+.lib-search button {
+  min-height: 44px;
+}
+.lib-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+}
+.lib-card {
+  display: flex;
+  gap: 15px;
+  min-width: 0;
+  align-items: flex-start;
+  padding: 15px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #fcfdff;
+}
+.lib-card:hover {
+  border-color: #aec9f8;
+  background: #f7faff;
+}
+.lib-spine {
+  flex: none;
+  width: 58px;
+  min-height: 80px;
+  border-radius: 4px 7px 7px 4px;
+  display: grid;
+  place-items: center;
+  background: #245aa5;
+  color: #fff;
+  border-left: 6px solid #0002;
+  border-bottom: 3px double #fff9;
+  box-shadow: 1px 3px 5px #12345615;
+}
+.lib-tone-1 {
+  background: #347770;
+}
+.lib-tone-2 {
+  background: #985b3c;
+}
+.lib-tone-3 {
+  background: #5a528e;
+}
+.lib-tone-4 {
+  background: #3a6381;
+}
+.lib-copy {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lib-copy strong {
+  font-size: 16px;
+  line-height: 1.45;
+}
+.lib-summary {
+  font-size: 13px;
+  color: #4f6078;
+  line-height: 1.6;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.lib-categories {
+  margin: 0;
+}
+.lib-categories summary {
+  font-weight: 550;
+  color: var(--blue);
+  cursor: pointer;
+}
+.lib-categories .row {
+  gap: 7px;
+  margin-top: 10px;
+}
+.lib-chip {
+  padding: 8px 10px;
+  color: #3c557c;
+  background: #f2f6fb;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.lib-pages {
+  justify-content: center;
+}
+.lib-pages span {
+  font-size: 13px;
+  color: var(--quiet);
+  padding-inline: 8px;
+}
+.lib-reader {
+  width: 100%;
+  height: 64dvh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+}
+#sheet:has(.lib-reader) {
+  width: min(1160px, 96vw);
+  max-width: 96vw;
+}
+@media (max-width: 540px) {
+  .lib-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 0.7fr 0.7fr 1fr 1fr 1fr;
+  }
+  .lib-tabs button {
+    font-size: 13px;
+    padding: 10px 0;
+    white-space: nowrap;
+  }
+  .lib-search {
+    gap: 6px;
+  }
+  .lib-search select {
+    width: 91px;
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .lib-search input {
+    padding-inline: 9px;
+    font-size: 14px;
+  }
+  .lib-search button {
+    padding-inline: 12px;
+    font-size: 13px;
+  }
+  .lib-search button .ic {
+    display: none;
+  }
+  .lib-card {
+    padding: 13px;
+    gap: 12px;
+  }
+  .lib-grid {
+    gap: 10px;
+  }
+  .lib-copy strong {
+    font-size: 15px;
+  }
+  .lib-spine {
+    width: 46px;
+    min-height: 68px;
+  }
+}
+
+.lib-chip.lib-chosen {
+  color: white;
+  background: var(--blue);
+}
+.lib-lecture {
+  align-items: center;
+  justify-content: space-between;
+}
+.lib-lecture > .ic {
+  color: var(--quiet);
+}
+.lib-lecture .lib-copy {
+  gap: 9px;
+}

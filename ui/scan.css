@@ -1,0 +1,39 @@
+.scan-pick {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.scan-tile {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px 5px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.scan-tile .ic,
+.scan-result .ic {
+  width: 28px;
+  height: 28px;
+  color: var(--blue);
+}
+.scan-tile:first-child {
+  background: var(--tint);
+  border-color: var(--tint);
+  color: var(--blue);
+}
+.scan-result,
+.scan-invite {
+  display: grid;
+  gap: 10px;
+  background: var(--tint);
+  border-radius: 14px;
+  padding: 18px;
+}
+.scan-result {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}

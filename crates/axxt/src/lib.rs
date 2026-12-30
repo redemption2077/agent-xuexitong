@@ -1,7 +1,10 @@
 //! Authenticated local application and Streamable HTTP host.
 #![forbid(unsafe_code)]
+mod assets;
 mod companion;
 pub mod mcp;
+mod offline;
+mod trailer;
 use axum::{
     Json, Router,
     body::Bytes,
@@ -30,6 +33,7 @@ use url::Url;
 struct App {
     service: Service,
     links: Arc<Mutex<Option<Endpoint>>>,
+    players: trailer::Players,
     key: Arc<str>,
     hosts: Vec<String>,
     origins: Vec<String>,
@@ -76,6 +80,7 @@ impl FromRequestParts<App> for Account {
 #[derive(Default, Clone)]
 pub struct Options {
     pub read_only: bool,
+    pub compact_mcp: bool,
     pub public_origin: Option<String>,
     pub lan: Option<SocketAddrV4>,
     pub container: bool,
@@ -132,7 +137,7 @@ async fn boundary(State(app): State<App>, request: Request, next: Next) -> Respo
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    h.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org"));
+    h.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; frame-src 'self' https://book.chaoxing.com/ebook/; object-src 'none'; base-uri 'none'; form-action 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org"));
     res
 }
 async fn auth(State(app): State<App>, request: Request, next: Next) -> Response {
@@ -178,6 +183,22 @@ async fn info(State(app): State<App>, Account(core): Account) -> Response {
         "companion_only":app.local&&core.companion_mode().unwrap_or(false),"remote":remote,"pair_host":host,"lan_hint":if app.local{address_hint()}else{None}}),
     )
 }
+async fn appearance(app: App, input: Option<Value>) -> Response {
+    if !app.local || app.read_only {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    response(
+        tokio::task::spawn_blocking(move || app.service.core.appearance(input))
+            .await
+            .unwrap_or_else(|_| Err(Problem::new("IO_ERROR", "无法读取或保存本机外观偏好。"))),
+    )
+}
+async fn read_appearance(State(app): State<App>) -> Response {
+    appearance(app, None).await
+}
+async fn save_appearance(State(app): State<App>, Json(input): Json<Value>) -> Response {
+    appearance(app, Some(input)).await
+}
 async fn role(State(app): State<App>, Json(enabled): Json<bool>) -> Response {
     response(
         app.service
@@ -217,8 +238,15 @@ async fn call(State(app): State<App>, Path(name): Path<String>, req: Request) ->
     }
     Json(app.service.invoke(name, args).await).into_response()
 }
-async fn image(Account(core): Account) -> Response {
-    match core.qr_image() {
+async fn image(Account(core): Account, headers: HeaderMap) -> Response {
+    let challenge = match headers.get("x-axxt-challenge") {
+        Some(v) => match v.to_str() {
+            Ok(s) if s.len() == 32 => s,
+            _ => return fault("INVALID_INPUT", "扫码请求编号无效。"),
+        },
+        None => "",
+    };
+    match core.qr_image_for(challenge) {
         Ok(v) => {
             let mime = if v.starts_with(b"\x89PNG") {
                 "image/png"
@@ -229,6 +257,43 @@ async fn image(Account(core): Account) -> Response {
         }
         Err(e) => response(Err(e)),
     }
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignIn {
+    renew: bool,
+}
+
+/// A local user opens the platform's own login page. No submitted form values
+/// or website cookies are accepted through the HTTP API.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "ios",
+    target_os = "android"
+))]
+async fn web_login(Account(core): Account, Json(input): Json<SignIn>) -> Response {
+    if core.is_demo() {
+        return fault("DEMO_ONLY", "演示模式不连接真实登录页。");
+    }
+    response(
+        tokio::task::spawn_blocking(move || core.browser_sign_in(input.renew))
+            .await
+            .unwrap_or_else(|_| {
+                Err(Problem::new(
+                    "LOGIN_FAILED",
+                    "登录请求中断，请核对当前会话。",
+                ))
+            }),
+    )
+}
+
+async fn scan_image(Account(core): Account, body: Bytes) -> Response {
+    response(
+        tokio::task::spawn_blocking(move || core.scan_image(body.into()))
+            .await
+            .unwrap_or_else(|_| Err(Problem::new("BAD_QR", "二维码图片未能识别。"))),
+    )
 }
 async fn stage(Account(core): Account, headers: HeaderMap, body: Bytes) -> Response {
     let Ok(file) = companion::filename(&headers) else {
@@ -243,10 +308,18 @@ async fn stage(Account(core): Account, headers: HeaderMap, body: Bytes) -> Respo
 fn mount(app: App, opts: &Options) -> Router {
     let mut api = Router::new()
         .route("/api/info", get(info))
+        .route(
+            "/api/trailer/start",
+            post(trailer::start).layer(DefaultBodyLimit::max(512)),
+        )
         .route("/api/tool/{name}", post(call));
     if !opts.read_only {
         api = api
             .route("/api/qr", get(image))
+            .route("/api/offline/{id}", get(offline::export))
+            .route("/api/offline/{id}/preview", get(offline::preview))
+            .route("/api/offline-existing", get(offline::existing))
+            .route("/api/offline-existing/{id}", post(offline::adopt))
             .route(
                 "/api/position/{id}",
                 post(companion::local_position).layer(DefaultBodyLimit::max(2048)),
@@ -259,8 +332,31 @@ fn mount(app: App, opts: &Options) -> Router {
             .route("/api/invite/cancel", post(companion::cancel))
             .route("/api/revoke/{id}", post(companion::revoke));
         if app.local {
+            api = api.route(
+                "/api/appearance",
+                get(read_appearance)
+                    .post(save_appearance)
+                    .layer(DefaultBodyLimit::max(512)),
+            );
+            #[cfg(any(
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "ios",
+                target_os = "android"
+            ))]
+            if !app.service.core.is_demo() {
+                api = api.route(
+                    "/api/login/browser",
+                    post(web_login).layer(DefaultBodyLimit::max(128)),
+                );
+            }
             api = api
+                .route(
+                    "/api/scan/image",
+                    post(scan_image).layer(DefaultBodyLimit::max(12 * 1024 * 1024)),
+                )
                 .route("/api/role", post(role))
+                .merge(companion::delivery::local_routes())
                 .route("/api/link/join", post(companion::join))
                 .route(
                     "/api/link/scan",
@@ -281,7 +377,7 @@ fn mount(app: App, opts: &Options) -> Router {
             .with_max_request_body_bytes(1100000)
             .with_allowed_hosts(app.hosts.clone())
             .with_allowed_origins(app.origins.clone());
-        let svc = app.service.clone();
+        let svc = app.service.clone().compact(opts.compact_mcp);
         let server: StreamableHttpService<Service, LocalSessionManager> =
             StreamableHttpService::new(move || Ok(svc.clone()), Default::default(), cfg);
         api = api.route_service("/mcp", server);
@@ -297,96 +393,9 @@ fn mount(app: App, opts: &Options) -> Router {
             "/",
             get(|| async { axum::response::Html(include_str!("../../../ui/index.html")) }),
         )
-        .route(
-            "/ui.css",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-                    include_str!("../../../ui/ui.css"),
-                )
-            }),
-        )
-        .route(
-            "/accounts.css",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-                    include_str!("../../../ui/accounts.css"),
-                )
-            }),
-        )
-        .route(
-            "/accounts.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../../../ui/accounts.js"),
-                )
-            }),
-        )
-        .route(
-            "/app.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../../../ui/app.js"),
-                )
-            }),
-        )
-        .route(
-            "/classroom.css",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-                    include_str!("../../../ui/classroom.css"),
-                )
-            }),
-        )
-        .route(
-            "/groups.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../../../ui/groups.js"),
-                )
-            }),
-        )
-        .route(
-            "/map.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../../../ui/map.js"),
-                )
-            }),
-        )
-        .route(
-            "/classroom.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../../../ui/classroom.js"),
-                )
-            }),
-        )
-        .route(
-            "/exams.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../../../ui/exams.js"),
-                )
-            }),
-        )
-        .route(
-            "/brand.svg",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "image/svg+xml")],
-                    include_str!("../../../ui/brand.svg"),
-                )
-            }),
-        )
+        .merge(assets::routes())
+        .merge(offline::assets())
+        .merge(trailer::routes(app.players.clone()))
         .route(
             "/health",
             get(|| async { Json(json!({"ok":true,"version":VERSION})) }),
@@ -432,6 +441,7 @@ impl Host {
         }
         let app = App {
             service: Service::new(core, opts.read_only),
+            players: trailer::Players::default(),
             key: key.clone().into(),
             hosts,
             origins,

@@ -297,6 +297,7 @@ fn groups_recheck_saved_answers_and_report_partial_progress() {
             id: random_id().unwrap(),
             key: digest("case"),
             owner: "101".into(),
+            review_only: false,
             bound: None,
         };
         let rev = t.inspect().unwrap().revision("scope").unwrap();
@@ -328,4 +329,196 @@ fn groups_recheck_saved_answers_and_report_partial_progress() {
             assert_eq!(r["matched_ids"].as_array().unwrap().len(), 28);
         }
     }
+}
+
+#[test]
+fn result_and_review_use_published_records_only_and_cannot_restart() {
+    let c = Core::demo().unwrap();
+    let key = call(&c, "exams", json!({}))["items"][0]["exam_key"].clone();
+    let lookup = json!({"exam_key":key});
+    let r = call(&c, "exam_result", lookup.clone());
+    assert_eq!(r["state"], "unconfirmed");
+    assert_eq!(r["can_review"], false);
+    assert_eq!(
+        failure(&c, "prepare_exam_review", lookup.clone()),
+        "NOT_SUBMITTED"
+    );
+    assert_eq!(failure(&c, "exam_paper", json!({})), "NO_WINDOW");
+    let p = start(&c);
+    assert!(!p.to_string().contains("referenceAnswer"));
+    assert!(p["questions"][0]["feedback"].is_null());
+    let save = preview(&c, "prepare_exam_save", &p, json!({"answers":{"101":"B"}}));
+    call(&c, "confirm", save);
+    let submission = preview(
+        &c,
+        "prepare_exam_submit",
+        &page(&c),
+        json!({"allow_incomplete":true}),
+    );
+    call(&c, "confirm", submission);
+    let recorded = call(&c, "exam_result", lookup.clone());
+    assert_eq!(recorded["state"], "published", "{recorded}");
+    assert_eq!(recorded["score"], "客观题 20 / 80 分");
+    assert_eq!(recorded["can_review"], true);
+    let summary = page(&c);
+    assert_eq!(summary["questions"], json!([]));
+    let view = preview(&c, "prepare_exam_review", &summary, lookup.clone());
+    assert_eq!(page(&c)["questions"], json!([]));
+    call(&c, "confirm", view.clone());
+    assert_eq!(failure(&c, "confirm", view), "NOT_PENDING");
+    let shown = page(&c);
+    assert_eq!(shown["phase"], "submitted");
+    assert_eq!(shown["questions"][0]["feedback"]["mine"], "B");
+    assert_eq!(shown["questions"][0]["feedback"]["reference"], "B");
+    assert!(!string(&shown["questions"][0]["feedback"]["analysis"]).is_empty());
+    assert_eq!(shown["questions"][4]["feedback"]["score"], "待批阅");
+    assert_eq!(
+        failure(
+            &c,
+            "prepare_exam_save",
+            json!({"window_id":shown["window_id"],"revision":shown["revision"],"answers":{"101":"A"}})
+        ),
+        "NOT_ANSWERING"
+    );
+    let p = call(&c, "prepare_exam_review", lookup);
+    let r = call(
+        &c,
+        "confirm",
+        json!({"ticket":p["ticket"],"target":p["target"]}),
+    );
+    assert_eq!(r["action"], "exam_review_open");
+    assert_eq!(page(&c)["questions"].as_array().unwrap().len(), 5);
+}
+
+#[test]
+fn score_hides_suppressed_elements_and_does_not_confuse_retake_with_review() {
+    fn inspect(link: &str, score: &str) -> Value {
+        let html = format!(
+            r#"<table><tr><td>1</td><td>课</td><td>时</td><td>20</td><td>结束</td><td>已交卷</td><td>{score}</td><td>在线</td><td>{link}</td></tr></table>"#
+        );
+        let doc = scraper::Html::parse_fragment(&html);
+        let mut row = json!({"answer":"已交卷"});
+        list_details(doc.select(&crate::dom::sel("tr")).next().unwrap(), &mut row);
+        row
+    }
+    let good = r#"<a href="/exam-ans/exam/test/look?examId=123&amp;courseId=3&amp;classId=9">查看试卷</a>"#;
+    let v = inspect(
+        good,
+        r#"<i style="display: none">秘密分数</i>0分<span hidden>教师批注</span>"#,
+    );
+    assert_eq!(v["score"], "0分");
+    assert_eq!(v["course_key"], "3:9");
+    assert_eq!(v["can_review"], true);
+    for link in [
+        r#"<a href="/exam-ans/exam/test/reVersionTestStartNew">查看试卷</a>"#,
+        r#"<a href="https://example.invalid/exam-ans/exam/test/look">查看试卷</a>"#,
+        r#"<button>重新考试</button>"#,
+        r#"<button hidden>查看试卷</button>"#,
+        r#"<button>查看试卷</button><button>查看成绩</button>"#,
+    ] {
+        let r = inspect(link, r#"<i aria-hidden="true">100分</i>"#);
+        assert_eq!(r["can_review"], false);
+        assert_eq!(r["score"], "");
+    }
+}
+
+#[test]
+fn question_images_are_bound_to_revision_and_upload_rechecks_the_staged_file() {
+    use crate::storage;
+    use std::io::Cursor;
+    let c = Core::demo().unwrap();
+    let p = start(&c);
+    let im = &p["questions"][0]["images"][0];
+    assert!(!p.to_string().contains("demo:exam-colors"));
+    let data = json!({"window_id":p["window_id"],"revision":p["revision"],"ref":im["ref"]});
+    let image = call(&c, "exam_image", data.clone());
+    assert_eq!(image["mime"], "image/png");
+    assert_eq!(image["width"], 360);
+    let all = navigate(&c, &p, "overview");
+    assert_eq!(failure(&c, "exam_image", data), "STALE");
+    let folder = c.paths.inbox().unwrap();
+    let file = "drawing.png";
+    let stage = |color: u8| {
+        let pixels = image::RgbImage::from_pixel(12, 24, image::Rgb([1, 22, color]));
+        let mut out = Cursor::new(vec![]);
+        pixels.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        storage::store(
+            &folder,
+            file,
+            Cursor::new(out.into_inner()),
+            1024 * 100,
+            None,
+        )
+        .unwrap();
+    };
+    stage(100);
+    let args = json!({"window_id":all["window_id"],"revision":all["revision"],"question_id":"105","file":file});
+    let mut wrong = args.clone();
+    wrong["question_id"] = json!("102");
+    assert_eq!(
+        failure(&c, "prepare_exam_image", wrong),
+        "UPLOAD_UNAVAILABLE"
+    );
+    let prepare = || {
+        let data = call(&c, "prepare_exam_image", args.clone());
+        assert_eq!(data["preview"]["photo"]["width"], 12);
+        assert!(!data.to_string().contains("encoded"));
+        json!({"ticket":data["ticket"],"target":data["target"]})
+    };
+    let first = prepare();
+    assert_eq!(page(&c)["questions"][4]["answer_media"], false);
+    std::fs::remove_file(folder.join(file)).unwrap();
+    stage(200);
+    assert_eq!(failure(&c, "confirm", first), "STALE");
+    let confirmed = prepare();
+    call(&c, "confirm", confirmed.clone());
+    assert_eq!(failure(&c, "confirm", confirmed), "NOT_PENDING");
+    let now = page(&c);
+    assert_eq!(now["questions"][4]["answer_media"], true);
+    assert_eq!(now["questions"][4]["upload"], json!([]));
+    assert_eq!(
+        failure(
+            &c,
+            "prepare_exam_save",
+            json!({"window_id":now["window_id"],
+        "revision":now["revision"],"answers":{"105":"覆盖"}})
+        ),
+        "UNKNOWN_WIDGET"
+    );
+}
+
+#[test]
+fn partial_material_answers_do_not_mark_the_whole_question_complete() {
+    let c = Core::demo().unwrap();
+    start(&c);
+    let client = Client::connect(&c, false).unwrap();
+    let mut s = demo::inspect(&client, "").unwrap();
+    s.page.total = Some(1);
+    s.page.sheet.truncate(1);
+    s.page.sheet[0].answered = true;
+    s.page.questions = serde_json::from_value(
+        json!([{"id":"42","kind":"compound","stem":"材料","children":[
+        {"id":"42.1","kind":"text","stem":"子题甲","answer":"已答"},
+        {"id":"42.2","kind":"text","stem":"子题乙"}]}]),
+    )
+    .unwrap();
+    let view = s.show(&client.scope).unwrap();
+    assert_eq!(view["missing"], json!([1]));
+    let rev = string(&view["revision"]);
+    assert_eq!(
+        s.validate(
+            &client.scope,
+            &rev,
+            Operation::Submit {
+                allow_incomplete: false
+            }
+        )
+        .unwrap_err()
+        .code,
+        "INCOMPLETE"
+    );
+    let op = Operation::Save(serde_json::from_value(json!({"42.2":"补全"})).unwrap());
+    assert_eq!(s.validate(&client.scope, &rev, op.clone()).unwrap(), op);
+    s.page.questions[0].children[1].id = "42.1".into();
+    assert_eq!(s.verify().unwrap_err().code, "EXAM_STRUCTURE");
 }

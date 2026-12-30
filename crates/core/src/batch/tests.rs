@@ -137,6 +137,79 @@ fn explicit_reads_preserve_selection_and_incomplete_pages() {
 }
 
 #[test]
+fn filtered_message_pages_and_forum_continuations_remain_partial() {
+    let (c, wire) = Core::simulated().unwrap();
+    let result = call(
+        &c,
+        "batch_read",
+        json!({"items":[
+            item("primary","course_forum",json!({"course":"11:21","limit":1})),
+            item("primary","messages",json!({"chat_id":"701","limit":1,"query":"未命中"})),
+            item("primary","message_search",json!({"chat_ids":["701"],"limit":1,"query":"未命中"})),
+            item("demo2","messages",json!({"chat_id":"701","limit":50})),
+            item("demo2","message_search",json!({"chat_ids":["701"],"limit":50,"query":"未命中"})),
+            item("demo2","exams",json!({})),
+        ]}),
+    );
+    assert_eq!(result["status"], "partial");
+    assert_eq!(result["complete"], false);
+    let items = result["items"].as_array().unwrap();
+    assert_eq!(items[0]["result"]["next_offset"], 1);
+    assert_eq!(items[1]["result"]["page_full"], true);
+    assert_eq!(items[1]["result"]["items"], json!([]));
+    assert_eq!(items[2]["result"]["full_pages"], 1);
+    assert_eq!(items[2]["result"]["items"], json!([]));
+    assert!(items[3]["result"]["next_before"].is_number());
+    assert_eq!(items[3]["result"]["page_full"], false);
+    assert_eq!(items[4]["result"]["full_pages"], 0);
+    assert!(items[..3].iter().all(|r| r["status"] == "partial"));
+    assert!(items[3..].iter().all(|r| r["status"] == "ok"));
+    assert_eq!(wire.writes.load(SeqCst), 0);
+}
+
+#[test]
+fn malformed_exam_row_and_missed_course_are_visible_to_aggregators() {
+    use crate::{
+        demo::Campus,
+        net::{Stream, Wire},
+    };
+    struct IncompleteExam(Arc<Campus>);
+    impl Wire for IncompleteExam {
+        fn exchange(&self, req: reqwest::blocking::Request) -> Result<Stream> {
+            let exam = req.url().as_str() == crate::exam::LIST;
+            let mut reply = self.0.exchange(req)?;
+            if exam {
+                use std::io::{Cursor, Read};
+                let mut html = String::new();
+                reply.body.read_to_string(&mut html)?;
+                html.push_str("<table><tr class='dataTr'><td>未能解析的考试行</td></tr></table>");
+                reply.body = Box::new(Cursor::new(html));
+            }
+            Ok(reply)
+        }
+    }
+    let (mut c, wire) = Core::simulated().unwrap();
+    c.fixture = Some(Arc::new(IncompleteExam(wire.clone())));
+    wire.classroom.partial.store(true, SeqCst);
+    let result = call(
+        &c,
+        "batch_read",
+        json!({"items":[item("primary","exams",json!({})),item("primary","classroom",json!({}))]}),
+    );
+    let items = &result["items"];
+    assert_eq!(items[0]["status"], "partial");
+    assert_eq!(items[0]["result"]["unparsed"], 1);
+    assert!(!items[0]["result"]["items"].as_array().unwrap().is_empty());
+    assert_eq!(items[1]["status"], "partial");
+    assert_eq!(items[1]["result"]["errors"][0]["course"], "12:22");
+    assert_eq!(result["complete"], false);
+    let search = call(&c, "search", json!({"sources":["exams"],"query":"色彩"}));
+    assert_eq!(search["complete"], false);
+    assert_eq!(search["more"][0]["unparsed"], 1);
+    assert_eq!(wire.writes.load(SeqCst), 0);
+}
+
+#[test]
 fn two_accounts_same_activity_use_independent_wires_and_survive_a_switch() {
     let (c, w) = Core::simulated().unwrap();
     let p = plan(
